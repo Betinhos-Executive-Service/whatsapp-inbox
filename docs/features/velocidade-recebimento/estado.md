@@ -1,11 +1,11 @@
 # Velocidade e garantia de recebimento e envio, e o "Atualizando"
 
 - Nível: 2 (desempenho em servidor, banco e interface; usuário com muitas mensagens)
-- Etapa: 4 de 7 Go
-- Próximo passo: Go no card · com você
+- Etapa: 5 de 7 Construir
+- Próximo passo: tarefa 1 (fila sem retenção) · sozinho
 - Branch e PR: t3/velocidade-recebimento · ainda não
 - Protótipo: A, selo com contagem ("Recebendo N mensagens" → "Tudo em dia · N recebidas" por 3 s)
-- Go: pendente
+- Go: 01/12/2026 11:14 por Renan (card)
 - PROD: ainda não
 - Atualizado: 01/12/2026 11:03
 
