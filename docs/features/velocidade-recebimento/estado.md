@@ -3,7 +3,7 @@
 - Nível: 2 (desempenho em servidor, banco e interface; usuário com muitas mensagens)
 - Etapa: 7 de 7 Entregar
 - Próximo passo: decidir merge sem print do selo e a regra da IA em Aguardando · com você
-- Branch e PR: t3/velocidade-recebimento · PR a abrir
+- Branch e PR: t3/velocidade-recebimento · https://github.com/Betinhos-Executive-Service/whatsapp-inbox/pull/147
 - Protótipo: A, selo com contagem ("Recebendo N mensagens" → "Tudo em dia · N recebidas" por 3 s)
 - Go: 01/12/2026 11:14 por Renan (card)
 - PROD: ainda não
