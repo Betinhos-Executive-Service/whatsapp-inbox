@@ -192,7 +192,7 @@ test("sem pausa nem aviso: o teto encerra a fila", async () => {
 });
 
 test("queda no meio da fila: o tique para e nada do socket antigo vaza para o novo", async () => {
-  const { wa, inner, diag, open } = setup({ tick: 10, idle: 150 });
+  const { wa, inner, diag, open } = setup({ tick: 10, idle: 60_000 });
   const old = fakeSock(wa);
   open(old.sock);
   old.ev.emit("messages.upsert", { messages: [msg("A")], type: "append" });
