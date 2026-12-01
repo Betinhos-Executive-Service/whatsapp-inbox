@@ -31,6 +31,10 @@ import QRCode from "qrcode";
 import { type Chat, type IncomingMessage, type Message, type MessageKeyRef, type QuotedRef, type Store, WAITING_TEXT } from "./db.ts";
 import type { DeliveryEntry } from "./delivery-log.ts";
 import { caseSafeAppStateKeys } from "./app-state-keys.ts";
+import { latestVersion, newest, parseVersion, type WaVersion } from "./wa-version.ts";
+
+const VERSION_REJECTED =
+  "O WhatsApp está recusando a versão do app (erro 405). O app segue tentando com a versão mais nova que encontrar; se não voltar, confira a internet ou atualize o app.";
 import { buildVcard, extractContacts } from "./contacts.ts";
 import { arrivalAt, chronological, isLiveArrival } from "./history.ts";
 import { sendPreview } from "./link-preview.ts";
@@ -260,6 +264,9 @@ export class WhatsApp extends EventEmitter<{
   /** Contatos bloqueados (JID da conversa), lidos ao conectar e mantidos pelos eventos. */
   private blocked = new Set<string>();
   private retries = 0;
+  /** Último fechamento foi 405 (versão recusada) e quantos seguidos. */
+  private versionRejected = false;
+  private rejections = 0;
   private stopped = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -791,28 +798,23 @@ export class WhatsApp extends EventEmitter<{
   /**
    * Versão do WhatsApp Web a anunciar. A consulta ao GitHub ficava no caminho da conexão
    * (segundos sem internet boa); agora vale a última conhecida e a nova fica para a próxima vez.
-   * A fonte é o próprio WhatsApp Web (sw.js): a versão do repositório do Baileys fica semanas
-   * atrás e o servidor passou a recusá-la com 405. Depois de um 405 a versão guardada é
-   * descartada e a nova é esperada antes de reconectar.
+   * Fontes: o próprio WhatsApp Web (sw.js) e o repositório do Baileys, que fica semanas atrás;
+   * vale a mais nova e a guardada nunca regride (a do Baileys já foi recusada com 405).
+   * Sem versão guardada, ou depois de um 405, espera a consulta (até 6 s) antes de conectar.
    */
-  private async waVersion(): Promise<[number, number, number] | undefined> {
-    const cached = this.store.getSetting("wa_version");
-    const refresh = fetchLatestWaWebVersion()
-      .then((r) => (r.isLatest ? r : fetchLatestBaileysVersion()))
-      .then((r) => {
-        if (r.isLatest) this.store.setSetting("wa_version", JSON.stringify(r.version));
-        return r.version as [number, number, number];
+  private async waVersion(): Promise<WaVersion | undefined> {
+    const cached = parseVersion(this.store.getSetting("wa_version"));
+    const refresh = latestVersion([fetchLatestWaWebVersion, fetchLatestBaileysVersion])
+      .then((fresh) => {
+        const best = newest(parseVersion(this.store.getSetting("wa_version")), fresh);
+        if (best) this.store.setSetting("wa_version", JSON.stringify(best));
+        return best;
       })
       .catch(() => undefined);
-    if (cached) {
-      try {
-        return JSON.parse(cached) as [number, number, number];
-      } catch {
-        this.store.setSetting("wa_version", null);
-      }
-    }
-    // Primeira vez: espera no máximo 4 s; sem resposta, usa a versão embutida na biblioteca.
-    return Promise.race([refresh, new Promise<undefined>((r) => setTimeout(r, 4000, undefined).unref())]);
+    if (cached && !this.versionRejected) return cached;
+    this.versionRejected = false;
+    // Sem resposta, fica a última conhecida; sem nenhuma, a embutida na biblioteca.
+    return (await refresh) ?? cached;
   }
 
   async start(): Promise<void> {
@@ -831,6 +833,7 @@ export class WhatsApp extends EventEmitter<{
     if (state.creds.me?.id) this.checkAccount(jidNormalizedUser(state.creds.me.id));
     this.store.keepArchived = !state.creds.accountSettings?.unarchiveChats;
     const version = await this.waVersion();
+    this.diag(`versão anunciada: ${version?.join(".") ?? "padrão da biblioteca"}`);
     const sock = makeWASocket({
       ...(version ? { version } : {}),
       auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(caseSafeAppStateKeys(keys, (ids) => this.askKeys(ids)), logger) },
@@ -881,6 +884,7 @@ export class WhatsApp extends EventEmitter<{
       }
       if (u.connection === "open") {
         this.retries = 0;
+        this.rejections = 0;
         this.offlineCount = 0;
         this.openedAt = Date.now();
         this.diag("conectado; recebendo a fila offline");
@@ -921,11 +925,13 @@ export class WhatsApp extends EventEmitter<{
           void this.start();
           return;
         }
-        // 405: o WhatsApp recusou a versão anunciada; a próxima tentativa busca a atual.
-        if (code === 405) this.store.setSetting("wa_version", null);
+        // 405: o WhatsApp recusou a versão anunciada; a próxima tentativa espera a consulta da atual.
+        this.versionRejected = code === 405;
+        this.rejections = code === 405 ? this.rejections + 1 : 0;
         this.retries++;
         const wait = Math.min(30000, 1000 * 2 ** Math.min(this.retries - 1, 5));
-        this.setState({ status: "reconectando", error: u.lastDisconnect?.error?.message ?? null, syncing: false });
+        const error = this.rejections >= 3 ? VERSION_REJECTED : (u.lastDisconnect?.error?.message ?? null);
+        this.setState({ status: "reconectando", error, syncing: false });
         this.retryTimer = setTimeout(() => void this.start().catch((e) => this.setState({ status: "desconectado", error: String(e) })), wait);
       }
     });
