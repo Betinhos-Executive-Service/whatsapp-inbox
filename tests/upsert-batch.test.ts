@@ -192,7 +192,7 @@ test("regra da IA da fila: conversa resolvida ou arquivada antes da fila fica de
   assert.equal(offlineAiAllowed({ lastAt: 1, status: "resolvida", archived: false }), false);
   assert.equal(offlineAiAllowed({ lastAt: 1, status: "aberta", archived: true }), false);
   assert.equal(offlineAiAllowed({ lastAt: 1, status: "aberta", archived: false }), true);
-  assert.equal(offlineAiAllowed({ lastAt: 1, status: "aguardando", archived: false }), true);
+  assert.equal(offlineAiAllowed({ lastAt: 1, status: "aguardando", archived: false }), false);
   assert.equal(offlineAiAllowed(null), true);
 });
 

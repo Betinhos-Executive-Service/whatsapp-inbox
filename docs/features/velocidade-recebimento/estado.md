@@ -22,6 +22,7 @@
 | 01/12/2026 | "Atualizando" com progresso real ("Recebendo N mensagens"), que some quando param de chegar, com o app livre para uso | hoje espera 90 s à toa | Renan |
 | 01/12/2026 | Escopo: abrir rápido e Atualizando real; receber em lote; envio rápido para grupo e índice do reenvio; lista leve | mapeamento de gargalos (itens 1 a 5) | Renan |
 | 01/12/2026 | IA (classificação e transcrição) das mensagens que chegaram com o app fechado: só nas conversas abertas | economiza tokens e tempo na abertura | Renan |
+| 01/12/2026 | IA da fila só em conversas que estavam Abertas (Aguardando fica de fora); conversa nova conta como Aberta | economizar; corrige a leitura da tarefa 2, que incluía Aguardando | Renan |
 | 01/12/2026 | Garantia de envio continua como hoje (relógio, tique, aviso com Reenviar); sem fila persistente | escolha do Renan | Renan |
 
 ## Tarefas e provas
