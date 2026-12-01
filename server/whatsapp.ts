@@ -4,6 +4,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   generateWAMessageContent,
   generateWAMessageFromContent,
   getContentType,
@@ -790,10 +791,14 @@ export class WhatsApp extends EventEmitter<{
   /**
    * Versão do WhatsApp Web a anunciar. A consulta ao GitHub ficava no caminho da conexão
    * (segundos sem internet boa); agora vale a última conhecida e a nova fica para a próxima vez.
+   * A fonte é o próprio WhatsApp Web (sw.js): a versão do repositório do Baileys fica semanas
+   * atrás e o servidor passou a recusá-la com 405. Depois de um 405 a versão guardada é
+   * descartada e a nova é esperada antes de reconectar.
    */
   private async waVersion(): Promise<[number, number, number] | undefined> {
     const cached = this.store.getSetting("wa_version");
-    const refresh = fetchLatestBaileysVersion()
+    const refresh = fetchLatestWaWebVersion()
+      .then((r) => (r.isLatest ? r : fetchLatestBaileysVersion()))
       .then((r) => {
         if (r.isLatest) this.store.setSetting("wa_version", JSON.stringify(r.version));
         return r.version as [number, number, number];
@@ -916,6 +921,8 @@ export class WhatsApp extends EventEmitter<{
           void this.start();
           return;
         }
+        // 405: o WhatsApp recusou a versão anunciada; a próxima tentativa busca a atual.
+        if (code === 405) this.store.setSetting("wa_version", null);
         this.retries++;
         const wait = Math.min(30000, 1000 * 2 ** Math.min(this.retries - 1, 5));
         this.setState({ status: "reconectando", error: u.lastDisconnect?.error?.message ?? null, syncing: false });
