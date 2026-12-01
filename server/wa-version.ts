@@ -27,6 +27,9 @@ export function newest(...versions: (WaVersion | undefined)[]): WaVersion | unde
  * Fonte que falhou, demorou mais que `timeoutMs` ou devolveu só a versão embutida (isLatest=false) não conta.
  */
 export async function latestVersion(sources: Source[], timeoutMs = 6000): Promise<WaVersion | undefined> {
-  const results = await Promise.allSettled(sources.map((s) => s({ signal: AbortSignal.timeout(timeoutMs) })));
+  // O prazo vale mesmo para a fonte que ignora o `signal` (a consulta do Baileys ao GitHub ignora):
+  // sem ele, uma resposta presa segurava a abertura da conexão em "Iniciando" por minutos.
+  const late = () => new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs).unref());
+  const results = await Promise.allSettled(sources.map((s) => Promise.race([s({ signal: AbortSignal.timeout(timeoutMs) }), late()])));
   return newest(...results.map((r) => (r.status === "fulfilled" && r.value.isLatest ? parseVersion(JSON.stringify(r.value.version)) : undefined)));
 }

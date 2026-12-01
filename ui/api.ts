@@ -324,7 +324,7 @@ export const api = {
   sendPendingDraft: (jid: string) => request<Chat>("POST", `${chatPath(jid)}/pending-draft/send`, {}),
   clearPendingDraft: (jid: string) => request<Chat>("DELETE", `${chatPath(jid)}/pending-draft`, {}),
   pendingDraftMediaUrl: (jid: string) => `${chatPath(jid)}/pending-draft/media`,
-  send: (jid: string, text: string, opts: { quotedId?: string; quotedChat?: string; mentions?: string[]; mentionAll?: boolean } = {}) =>
+  send: (jid: string, text: string, opts: { quotedId?: string; quotedChat?: string; mentions?: string[]; mentionAll?: boolean; id?: string } = {}) =>
     request<Chat>("POST", `${chatPath(jid)}/send`, { text, ...opts }),
   sendLog: () => request<{ file: string; lines: string[] }>("GET", "/api/send-log"),
   sendPoll: (jid: string, poll: { question: string; options: string[]; multiple: boolean }) => request<Chat>("POST", `${chatPath(jid)}/poll`, poll),

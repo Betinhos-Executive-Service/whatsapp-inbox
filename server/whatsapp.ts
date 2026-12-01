@@ -32,9 +32,12 @@ import { type Chat, type IncomingMessage, type Message, type MessageKeyRef, type
 import type { DeliveryEntry } from "./delivery-log.ts";
 import { caseSafeAppStateKeys } from "./app-state-keys.ts";
 import { latestVersion, newest, parseVersion, type WaVersion } from "./wa-version.ts";
+import { connectionErrorText, OFFLINE_TIMEOUT, sendErrorText, streamErrorDetail, VERSION_REJECTED } from "./connection-errors.ts";
 
-const VERSION_REJECTED =
-  "O WhatsApp está recusando a versão do app (erro 405). O app segue tentando com a versão mais nova que encontrar; se não voltar, confira a internet ou atualize o app.";
+/** Ler a sessão e consultar a versão leva segundos; passou disso, a tentativa recomeça. */
+const PRE_SOCKET_LIMIT_MS = 30_000;
+/** Envio feito durante uma reconexão espera a conexão voltar por até este tempo. */
+const RECONNECT_WAIT_MS = 60_000;
 import { buildVcard, extractContacts } from "./contacts.ts";
 import { arrivalAt, chronological, isLiveArrival } from "./history.ts";
 import { sendPreview } from "./link-preview.ts";
@@ -137,7 +140,14 @@ function isConversation(jid: string | null | undefined): jid is string {
 /** `viewOnce`: visualização única (só foto, vídeo e voz); o destinatário abre uma vez e a mídia some. */
 export type OutgoingFile = { body: Buffer; mimetype: string; fileName: string; caption?: string; ptt?: boolean; seconds?: number; sticker?: boolean; viewOnce?: boolean; /** Voz: 64 amostras 0..100 (o Baileys só calcula com audio-decode, que não está instalado). */ waveform?: number[] };
 /** Resposta a uma mensagem (citação), menções com @ e, ao encaminhar, o score para o selo "Encaminhada". */
-export type SendOptions = { quoted?: MessageKeyRef | null; mentions?: string[]; mentionAll?: boolean; forwardingScore?: number };
+export type SendOptions = {
+  quoted?: MessageKeyRef | null;
+  mentions?: string[];
+  mentionAll?: boolean;
+  forwardingScore?: number;
+  /** Id escolhido por quem envia: "Reenviar" usa o mesmo, e o WhatsApp não duplica a mensagem. */
+  id?: string;
+};
 
 /** `contextInfo` do selo "Encaminhada" (o Baileys mescla no conteúdo da mensagem). */
 function forwardedContext(opts: SendOptions) {
@@ -264,9 +274,13 @@ export class WhatsApp extends EventEmitter<{
   /** Contatos bloqueados (JID da conversa), lidos ao conectar e mantidos pelos eventos. */
   private blocked = new Set<string>();
   private retries = 0;
+  /** Quanto um envio espera a conexão voltar (público para os testes). */
+  reconnectWaitMs = RECONNECT_WAIT_MS;
   /** Último fechamento foi 405 (versão recusada) e quantos seguidos. */
   private versionRejected = false;
   private rejections = 0;
+  /** Tentativa de abertura em curso; uma mais nova descarta as anteriores. */
+  private attempt = 0;
   private stopped = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -817,7 +831,34 @@ export class WhatsApp extends EventEmitter<{
     return (await refresh) ?? cached;
   }
 
+  /**
+   * Abre a conexão. Erro ao abrir (antes só ia para o stderr e deixava a tela em "Iniciando" para sempre)
+   * vira nova tentativa com espera crescente, com o motivo no conexao.log e na tela.
+   */
   async start(): Promise<void> {
+    const attempt = ++this.attempt;
+    try {
+      await this.open(attempt);
+    } catch (error) {
+      if (attempt !== this.attempt || this.stopped) return;
+      const message = error instanceof Error ? error.message : String(error);
+      this.diag(`falha ao abrir a conexão: ${message}`);
+      this.scheduleRetry(`Não foi possível abrir a conexão com o WhatsApp (${message}). O app tenta de novo sozinho.`);
+    }
+  }
+
+  /** Nova tentativa com espera crescente (1 s, 2 s, 4 s... até 30 s). */
+  private scheduleRetry(error: string | null) {
+    // A tentativa em curso (ex.: presa antes do socket) não pode abrir um socket depois disto.
+    this.attempt++;
+    this.retries++;
+    const wait = Math.min(30000, 1000 * 2 ** Math.min(this.retries - 1, 5));
+    this.setState({ status: "reconectando", error, syncing: false });
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => void this.start(), wait);
+  }
+
+  private async open(attempt: number): Promise<void> {
     this.stopped = false;
     recoveryListeners.add(this.onRecoveryLog);
     this.retryTimer = null;
@@ -827,13 +868,23 @@ export class WhatsApp extends EventEmitter<{
     this.keyTimer = null;
     this.setState({ status: this.retries ? "reconectando" : "iniciando", qr: null, error: null, syncing: false });
     this.diag(this.retries ? `reconectando (tentativa ${this.retries})` : "iniciando conexão");
+    // Antes do socket não há prazo do Baileys: se uma etapa local travar, a tentativa recomeça.
+    const watchdog = setTimeout(() => {
+      if (attempt !== this.attempt || this.stopped || this.sock) return;
+      this.diag(`a abertura travou antes de conectar (${PRE_SOCKET_LIMIT_MS / 1000} s); tentando de novo`);
+      this.scheduleRetry("A conexão com o WhatsApp demorou para abrir. O app tenta de novo sozinho.");
+    }, PRE_SOCKET_LIMIT_MS);
+    watchdog.unref?.();
     const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
+    if (attempt !== this.attempt || this.stopped) return clearTimeout(watchdog);
     const keys = { ...state.keys, set: (data: SignalDataSet) => this.trackWrite(Promise.resolve(state.keys.set(data))) };
     // Sessão salva de outro número (ex.: data/auth trocado): separa antes de qualquer evento.
     if (state.creds.me?.id) this.checkAccount(jidNormalizedUser(state.creds.me.id));
     this.store.keepArchived = !state.creds.accountSettings?.unarchiveChats;
     const version = await this.waVersion();
-    this.diag(`versão anunciada: ${version?.join(".") ?? "padrão da biblioteca"}`);
+    clearTimeout(watchdog);
+    if (attempt !== this.attempt || this.stopped) return;
+    this.diag(`versão anunciada: ${version?.join(".") ?? "padrão da biblioteca"}; abrindo o socket`);
     const sock = makeWASocket({
       ...(version ? { version } : {}),
       auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(caseSafeAppStateKeys(keys, (ids) => this.askKeys(ids)), logger) },
@@ -913,7 +964,10 @@ export class WhatsApp extends EventEmitter<{
         if (this.syncTimer) clearTimeout(this.syncTimer);
         this.failPending("A conexão com o WhatsApp caiu antes da confirmação.");
         const code = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
-        this.diag(`conexão caiu (código ${code ?? "-"}): ${u.lastDisconnect?.error?.message ?? "sem motivo"}`);
+        const reason = u.lastDisconnect?.error?.message;
+        // O detalhe do erro do servidor (ex.: o nó <ack> da queda de 50 em 50 min) ia só para o stdout.
+        const detail = streamErrorDetail(u.lastDisconnect?.error);
+        this.diag(`conexão caiu (código ${code ?? "-"}): ${reason ?? "sem motivo"}${detail ? ` ${detail}` : ""}`);
         if (this.stopped) return;
         if (code === DisconnectReason.loggedOut) {
           // Aparelho desconectado no celular: limpa a sessão e mostra QR novo.
@@ -928,11 +982,7 @@ export class WhatsApp extends EventEmitter<{
         // 405: o WhatsApp recusou a versão anunciada; a próxima tentativa espera a consulta da atual.
         this.versionRejected = code === 405;
         this.rejections = code === 405 ? this.rejections + 1 : 0;
-        this.retries++;
-        const wait = Math.min(30000, 1000 * 2 ** Math.min(this.retries - 1, 5));
-        const error = this.rejections >= 3 ? VERSION_REJECTED : (u.lastDisconnect?.error?.message ?? null);
-        this.setState({ status: "reconectando", error, syncing: false });
-        this.retryTimer = setTimeout(() => void this.start().catch((e) => this.setState({ status: "desconectado", error: String(e) })), wait);
+        this.scheduleRetry(this.rejections >= 3 ? VERSION_REJECTED : connectionErrorText(code, reason));
       }
     });
 
@@ -1113,10 +1163,10 @@ export class WhatsApp extends EventEmitter<{
       this.sock.end(new Error(reason));
       return;
     }
-    if (!this.retryTimer) return;
-    clearTimeout(this.retryTimer);
+    // Sem socket: esperando a próxima tentativa ou presa antes de conectar. Recomeça já; a antiga é descartada.
+    if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
-    void this.start().catch((e) => this.setState({ status: "desconectado", error: String(e) }));
+    void this.start();
   }
 
   private applyContact(c: { id?: string; lid?: string; phoneNumber?: string; name?: string; notify?: string; verifiedName?: string; imgUrl?: string | null }) {
@@ -1259,13 +1309,41 @@ export class WhatsApp extends EventEmitter<{
   private async tracked(kind: string, jid: string, run: () => Promise<string | null>): Promise<string | null> {
     const startedAt = Date.now();
     try {
+      await this.waitConnected();
       const id = await run();
       this.emit("delivery", { kind, jid, id, ok: true, ms: Date.now() - startedAt });
       return id;
     } catch (error) {
-      this.emit("delivery", { kind, jid, ok: false, ms: Date.now() - startedAt, error: (error as Error).message });
-      throw error;
+      // O log guarda o erro técnico; a tela recebe o motivo em português e o que fazer.
+      const message = (error as Error).message;
+      this.emit("delivery", { kind, jid, ok: false, ms: Date.now() - startedAt, error: message });
+      throw new Error(sendErrorText(message));
     }
+  }
+
+  /**
+   * Envio feito enquanto a conexão volta (queda de rede, a do WhatsApp de 50 em 50 min) espera ela reabrir,
+   * em vez de falhar na hora. Sem conexão em `reconnectWaitMs`, falha com o motivo.
+   */
+  private waitConnected(): Promise<void> {
+    if (this.sock && this.state.status === "conectado") return Promise.resolve();
+    if (this.stopped || this.state.status === "qr" || this.state.status === "desconectado") {
+      return Promise.reject(new Error("O WhatsApp não está conectado."));
+    }
+    return new Promise((resolve, reject) => {
+      const finish = (ok: boolean) => {
+        clearTimeout(timer);
+        this.off("connection", onState);
+        if (ok) resolve();
+        else reject(new Error(OFFLINE_TIMEOUT));
+      };
+      const onState = (s: ConnectionState) => {
+        if (s.status === "conectado" && this.sock) finish(true);
+        else if (s.status === "qr" || s.status === "desconectado") finish(false);
+      };
+      const timer = setTimeout(() => finish(false), this.reconnectWaitMs);
+      this.on("connection", onState);
+    });
   }
 
   private failPending(reason: string) {
@@ -1318,6 +1396,8 @@ export class WhatsApp extends EventEmitter<{
 
   private async sendText(jid: string, text: string, opts: SendOptions): Promise<string | null> {
     const sock = this.ready();
+    // "Reenviar" de algo que o WhatsApp confirmou depois de a tela dar como falha: já saiu, não manda de novo.
+    if (opts.id && (this.store.getMessage(jid, opts.id)?.ack ?? 0) >= SERVER_ACK) return opts.id;
     const all = opts.mentionAll && isJidGroup(jid);
     // "@todos": marca o grupo (nonJidMentions) e menciona cada participante, para todos serem
     // notificados também nos aparelhos que ainda não conhecem a menção ao grupo.
@@ -1326,7 +1406,11 @@ export class WhatsApp extends EventEmitter<{
     const mentions = list.length || all ? { ...(list.length ? { mentions: list } : {}), ...(all ? { mentionAll: true } : {}) } : {};
     // Prévia do primeiro link (título, descrição e miniatura), como o WhatsApp faz ao digitar.
     const preview = await sendPreview(text).catch(() => null);
-    const sent = await sock.sendMessage(jid, { text, ...mentions, ...(preview ? { linkPreview: preview } : {}), ...forwardedContext(opts) }, this.sendOptions(jid, opts.quoted));
+    const sent = await sock.sendMessage(
+      jid,
+      { text, ...mentions, ...(preview ? { linkPreview: preview } : {}), ...forwardedContext(opts) },
+      { ...this.sendOptions(jid, opts.quoted), ...(opts.id ? { messageId: opts.id } : {}) },
+    );
     return (await this.confirm(sent)).key.id ?? null;
   }
 

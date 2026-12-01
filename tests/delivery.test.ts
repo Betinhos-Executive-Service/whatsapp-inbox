@@ -124,6 +124,10 @@ test("cada tentativa vira uma entrada de log, com sucesso ou erro", async () => 
   const { wa, inner } = setup();
   const entries: { kind: string; ok: boolean; error?: string; id?: string | null }[] = [];
   wa.on("delivery", (e) => entries.push(e));
+  // Conectado: o envio não espera reconexão (isso está em reconnect.test.ts).
+  const live = wa as unknown as { sock: unknown; setState(p: Record<string, unknown>): void };
+  live.sock = { end: () => undefined };
+  live.setState({ status: "conectado" });
   assert.equal(await inner.tracked("texto", PN, async () => "X1"), "X1");
   await assert.rejects(inner.tracked("imagem", PN, async () => { throw new Error("O WhatsApp não está conectado."); }), /não está conectado/);
   assert.equal(entries.length, 2);
