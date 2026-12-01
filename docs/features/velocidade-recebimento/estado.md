@@ -1,8 +1,8 @@
 # Velocidade e garantia de recebimento e envio, e o "Atualizando"
 
 - Nível: 2 (desempenho em servidor, banco e interface; usuário com muitas mensagens)
-- Etapa: 1 de 7 Alinhar
-- Próximo passo: fechar o alinhamento com o mapeamento de gargalos · sozinho
+- Etapa: 2 de 7 Protótipo
+- Próximo passo: escolher a variação do "Atualizando" · com você
 - Branch e PR: t3/velocidade-recebimento · ainda não
 - Protótipo: pendente
 - Go: pendente
@@ -20,6 +20,8 @@
 | 01/12/2026 | Dores a atacar: demora para abrir, mensagem que chega tarde ou some, envio que falha ou demora | relato do power user | Renan |
 | 01/12/2026 | Volume de referência: 1 a 3 mil conversas | conta do power user | Renan |
 | 01/12/2026 | "Atualizando" com progresso real ("Recebendo N mensagens"), que some quando param de chegar, com o app livre para uso | hoje espera 90 s à toa | Renan |
+| 01/12/2026 | Escopo: abrir rápido e Atualizando real; receber em lote; envio rápido para grupo e índice do reenvio; lista leve | mapeamento de gargalos (itens 1 a 5) | Renan |
+| 01/12/2026 | IA (classificação e transcrição) das mensagens que chegaram com o app fechado: só nas conversas abertas | economiza tokens e tempo na abertura | Renan |
 | 01/12/2026 | Garantia de envio continua como hoje (relógio, tique, aviso com Reenviar); sem fila persistente | escolha do Renan | Renan |
 
 ## Tarefas e provas
@@ -28,6 +30,8 @@
 
 ## Pendências e fora de escopo
 - Fila de envio que sobrevive a fechar o app: fora de escopo (decisão de 01/12/2026).
+- fsync por chave de sessão (H3): fora de escopo, é a proteção do PR #142; risco alto.
+- Busca FTS e virtualização da conversa aberta: fora de escopo, não são dores do power user.
 
 ## Retro
 -
