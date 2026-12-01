@@ -365,6 +365,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   };
 
   function startAgent(jid: string, step: AgentStep): AgentJob {
+    // Desligado em Configurações: o servidor também recusa (não só a tela esconde o botão), pelo app ou pelo MCP.
+    if (!readPrefs(store).useClaudeAgent) throw new Error("O botão Claude está desligado em Configurações › Geral › Funções.");
     const chat = store.getChat(jid);
     if (!chat) throw new Error("Conversa não encontrada.");
     const current = agentJobs.get(jid);

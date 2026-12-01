@@ -31,6 +31,11 @@ test("funções de IA desligadas: servidor recusa classificar e gerar perfil", a
     assert.match(await classify.text(), /classificação por IA está desligada/);
     const persona = await call("POST", `/api/chats/${jid}/persona`, {});
     assert.match(await persona.text(), /perfil por IA está desligado/);
+    // Botão Claude desligado: a rota não roda o Claude Code (nem consulta o Dataverse).
+    await call("PUT", "/api/settings", { prefs: { useClaudeAgent: false } });
+    const agent = await call("POST", `/api/chats/${jid}/agent`, { step: "analisar" });
+    assert.ok(agent.status >= 400, `esperava recusa, veio ${agent.status}`);
+    assert.match(await agent.text(), /botão Claude está desligado/);
   } finally {
     await app.close();
   }
