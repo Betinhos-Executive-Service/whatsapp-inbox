@@ -198,6 +198,8 @@ ul, ol { margin: 0; padding: 0; }
   white-space: nowrap;
 }
 .pill { align-self: flex-start; }
+.connection-help { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bt-space-2); }
+.connection-help .hint { flex: 1 1 14rem; margin: 0; }
 .pill__dot { width: 8px; height: 8px; border-radius: var(--bt-radius-full); background-color: currentColor; }
 .pill--success { color: var(--bt-color-success); background-color: var(--bt-color-success-soft); }
 .pill--warning { color: var(--bt-color-warning); background-color: var(--bt-color-warning-soft); }

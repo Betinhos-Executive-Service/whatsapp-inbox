@@ -183,6 +183,12 @@ function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) =>
   );
 }
 
+/** Id no formato do WhatsApp Web (3EB0 + 18 hex), gerado uma vez por mensagem para as novas tentativas reusarem. */
+function newMessageId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  return `3EB0${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+}
+
 function ConnectionPill({ connection, online }: { connection: Connection; online: boolean }) {
   if (!online) {
     return (
@@ -211,6 +217,47 @@ function ConnectionPill({ connection, online }: { connection: Connection; online
     <span className={`pill pill--${tone}`} role="status">
       {busy ? <LoaderCircle className="spin" size={14} aria-hidden /> : <span className="pill__dot" aria-hidden />} {label}
     </span>
+  );
+}
+
+/**
+ * Sem conexão (ou abrindo há mais de 15 s): o motivo em português e um botão para tentar já,
+ * sem esperar a próxima tentativa automática.
+ */
+function ConnectionHelp({ connection, online, onReconnect }: { connection: Connection; online: boolean; onReconnect: () => void }) {
+  const [slow, setSlow] = useState(false);
+  const [asked, setAsked] = useState(false);
+  const starting = connection.status === "iniciando";
+  useEffect(() => {
+    setSlow(false);
+    if (!starting) return;
+    const t = setTimeout(() => setSlow(true), 15_000);
+    return () => clearTimeout(t);
+  }, [starting]);
+  useEffect(() => {
+    if (!asked) return;
+    const t = setTimeout(() => setAsked(false), 3_000);
+    return () => clearTimeout(t);
+  }, [asked]);
+  const show = online && (connection.status === "reconectando" || connection.status === "desconectado" || (starting && slow));
+  if (!show) return null;
+  const text = connection.error ?? (starting ? "A conexão com o WhatsApp está demorando para abrir." : "Sem conexão com o WhatsApp.");
+  return (
+    <div className="connection-help" role="status">
+      <p className="hint hint--warning">{text}</p>
+      <Button
+        variant="secondary"
+        size="compact"
+        icon={<RefreshCw size={14} aria-hidden />}
+        disabled={asked}
+        onClick={() => {
+          setAsked(true);
+          onReconnect();
+        }}
+      >
+        Reconectar agora
+      </Button>
+    </div>
   );
 }
 
@@ -613,6 +660,7 @@ function ChatList(props: {
           </div>
         </div>
         <ConnectionPill connection={props.connection} online={props.online} />
+        <ConnectionHelp connection={props.connection} online={props.online} onReconnect={props.onRefresh} />
         <SearchBox
           ref={searchInput}
           id="chat-search"
@@ -1225,7 +1273,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   jevReady: boolean;
   classifierName: string;
   onBack: () => void;
-  notify: (kind: Toast["kind"], text: string) => void;
+  notify: (kind: Toast["kind"], text: string, action?: Toast["action"]) => void;
   onChat: (chat: Chat) => void;
 }) {
   const [messages, setMessages] = useState<Message[] | null>(null);
@@ -1539,7 +1587,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     [chat.jid],
   );
 
-  type Outgoing = { text: string; quotedId?: string; quotedChat?: string; mentions: string[]; mentionAll?: boolean; failed?: boolean };
+  // `waId`: id da mensagem no WhatsApp, fixo entre as tentativas; "Reenviar" não duplica o que já tinha saído.
+  type Outgoing = { text: string; waId: string; quotedId?: string; quotedChat?: string; mentions: string[]; mentionAll?: boolean; failed?: boolean };
   // Payload de cada bolha otimista, para "Tentar de novo".
   const outbox = useRef(new Map<string, Outgoing>());
   // Id real (do WhatsApp) -> id da bolha local que ele substituiu, enquanto o envio não foi confirmado.
@@ -1765,12 +1814,13 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       };
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        // O servidor espera até 20 s pela confirmação do WhatsApp; sem resposta em 30 s, confere se saiu antes de marcar falha.
+        // O servidor espera a conexão voltar (até 60 s) e a confirmação do WhatsApp (até 20 s); sem resposta em 95 s,
+        // confere se saiu antes de marcar falha.
         const timeout = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("O app não respondeu ao envio.")), 30_000);
+          timer = setTimeout(() => reject(new Error("O app não respondeu ao envio. Clique em Reenviar.")), 95_000);
         });
         const updated = await Promise.race([
-          api.send(chat.jid, out.text, { quotedId: out.quotedId, quotedChat: out.quotedChat, mentions: out.mentions.length ? out.mentions : undefined, mentionAll: out.mentionAll }),
+          api.send(chat.jid, out.text, { id: out.waId, quotedId: out.quotedId, quotedChat: out.quotedChat, mentions: out.mentions.length ? out.mentions : undefined, mentionAll: out.mentionAll }),
           timeout,
         ]);
         clearTimeout(timer);
@@ -1799,7 +1849,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         out.failed = true;
         // Também a real que o SSE pôs no lugar e o servidor já tirou (o aviso de remoção pode não ter chegado).
         setMessages((list) => list && list.map((x) => ((x.id === localId && x.pending === "sending") || real.includes(x.id) ? { ...x, id: localId, ack: null, pending: "failed" } : x)));
-        notify("error", `Mensagem não enviada. ${(e as Error).message}`);
+        notify("error", `Mensagem não enviada. ${(e as Error).message}`, { label: "Reenviar", run: () => void deliver(localId) });
       }
     },
     [chat.jid, chat.name, notify, onChat, toDraft],
@@ -1845,7 +1895,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         : null;
       // "@todos" (ou "@all") digitado à mão também menciona o grupo inteiro.
       const mentionAll = chat.isGroup && (withMentions.mentionAll || /(^|\s)@(todos|all)(?=$|[\s.,;:!?])/i.test(text));
-      outbox.current.set(localId, { text: withMentions.text, quotedId, quotedChat, mentions: withMentions.mentions, mentionAll: mentionAll || undefined });
+      outbox.current.set(localId, { text: withMentions.text, waId: newMessageId(), quotedId, quotedChat, mentions: withMentions.mentions, mentionAll: mentionAll || undefined });
       setMessages((list) => [
         ...(list ?? []),
         { chatJid: chat.jid, id: localId, fromMe: true, at: Date.now(), text: withMentions.text, kind: "text", media: null, contacts: null, quoted, deleted: false, sender: null, ack: null, editedAt: null, reactions: [], extra: null, poll: null, starred: false, forwarded: 0, pending: "sending" },

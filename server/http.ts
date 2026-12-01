@@ -45,7 +45,7 @@ export type Api = {
   token: string;
   state: () => unknown;
   /** `quotedChat`: a mensagem citada é de outra conversa (responder em particular a alguém do grupo). */
-  send: (jid: string, text: string, opts: { quotedId?: string; quotedChat?: string; mentions?: string[]; mentionAll?: boolean }) => Promise<void>;
+  send: (jid: string, text: string, opts: { quotedId?: string; quotedChat?: string; mentions?: string[]; mentionAll?: boolean; id?: string }) => Promise<void>;
   sendMedia: (jid: string, file: { body: Buffer; mimetype: string; fileName: string; caption?: string; ptt?: boolean; seconds?: number }, quotedId?: string) => Promise<void>;
   /** Álbum de fotos/vídeos (≥ 2): o destinatário vê uma bolha só. */
   sendAlbum: (jid: string, files: { body: Buffer; mimetype: string; fileName: string; caption?: string }[], quotedId?: string) => Promise<void>;
@@ -349,6 +349,8 @@ const sendSchema = z.object({
   mentions: z.array(z.string().regex(/^[\w.:-]+@(s\.whatsapp\.net|lid)$/, "Menção inválida.")).max(256).optional(),
   /** "@todos": menciona o grupo inteiro. */
   mentionAll: z.boolean().optional(),
+  /** Id da mensagem no WhatsApp, gerado pela tela: "Reenviar" manda o mesmo e não duplica. */
+  id: z.string().regex(/^[0-9A-F]{16,32}$/, "Id de mensagem inválido.").optional(),
 });
 
 /** JID de conversa, contato ou participante na URL. */
@@ -600,9 +602,9 @@ export function createHandler(api: Api) {
         return json(res, 200, store.getChat(jid));
       }
       if (action === "/send" && method === "POST") {
-        const { text, quotedId, quotedChat, mentions, mentionAll } = parse(sendSchema, await readJson(req));
+        const { text, quotedId, quotedChat, mentions, mentionAll, id } = parse(sendSchema, await readJson(req));
         if (quotedId && !store.messageKey(quotedChat ?? jid, quotedId)) throw new HttpError(404, "A mensagem respondida não está mais salva.");
-        await api.send(jid, text, { quotedId, quotedChat, mentions, mentionAll });
+        await api.send(jid, text, { quotedId, quotedChat, mentions, mentionAll, id });
         return json(res, 200, store.getChat(jid));
       }
       if (action === "/poll" && method === "POST") {

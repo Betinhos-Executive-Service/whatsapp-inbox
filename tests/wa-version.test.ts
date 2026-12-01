@@ -21,10 +21,12 @@ test("vale a fonte mais nova; fonte que falhou ou só devolveu a embutida não c
   assert.equal(await latestVersion([ok([2, 3000, 9], false), fail]), undefined);
 });
 
-test("fonte que não responde é abandonada no prazo", async () => {
+test("fonte que não responde é abandonada no prazo, mesmo ignorando o signal", async () => {
   const hang = (o: RequestInit) => new Promise<never>((_, reject) => o.signal?.addEventListener("abort", () => reject(new Error("timeout"))));
+  // Como o fetchLatestBaileysVersion: não repassa o signal ao fetch.
+  const deaf = () => new Promise<never>(() => undefined);
   const t = Date.now();
-  assert.deepEqual(await latestVersion([hang, ok([2, 3000, 5])], 50), [2, 3000, 5]);
+  assert.deepEqual(await latestVersion([hang, deaf, ok([2, 3000, 5])], 50), [2, 3000, 5]);
   assert.ok(Date.now() - t < 2000);
 });
 

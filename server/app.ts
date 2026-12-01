@@ -646,7 +646,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     distDir: options.distDir,
     state: publicState,
     send: async (jid, text, opts) => {
-      await connected().send(jid, text, { quoted: opts.quotedId ? store.messageKey(opts.quotedChat ?? jid, opts.quotedId) : null, mentions: opts.mentions, mentionAll: opts.mentionAll });
+      await connected().send(jid, text, { quoted: opts.quotedId ? store.messageKey(opts.quotedChat ?? jid, opts.quotedId) : null, mentions: opts.mentions, mentionAll: opts.mentionAll, id: opts.id });
     },
     sendMedia,
     sendAlbum,
