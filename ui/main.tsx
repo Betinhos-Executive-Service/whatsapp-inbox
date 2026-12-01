@@ -56,7 +56,7 @@ import { mediaUrl, photoUrl, api, type OutgoingMedia, type AppState, type Chat, 
 import { ChatItemMenu, drafts, isMuted, useDraft, isSnoozed, MessageHits, ShortcutsDialog, untilLabel } from "./organize.tsx";
 import { Avatar, refreshAvatars } from "./avatar.tsx";
 import { mergeChats } from "./chat-list.ts";
-import { createSyncDone, syncBadge } from "./sync-badge.ts";
+import { createSyncDone, createSyncEnd, syncBadge } from "./sync-badge.ts";
 import { AiQuickPicker } from "./ai-quick.tsx";
 import { Button, Menu, SearchBox, Select } from "./ds/index.ts";
 import { LocationDialog, MessageInfoDialog, NewGroupDialog, PollDialog, StarredDialog, StickerDialog } from "./dialogs.tsx";
@@ -3342,14 +3342,12 @@ function App() {
     return () => window.removeEventListener("online", onOnline);
   }, []);
 
-  // Fim da fila offline: só a conversa aberta relê o fim. A lista já recebeu cada mudança por "chat",
-  // "message" e "reload" durante a fila; reler 1 a 3 mil conversas aqui só custaria tempo e redesenho.
-  const syncing = connection.status === "conectado" && !!connection.syncing;
-  const wasSyncing = useRef(false);
+  // Fim da fila offline: relê a lista uma vez (com `mergeChats`, só redesenha as conversas que mudaram)
+  // e a conversa aberta (o `reload` dispara o inbox:resync).
+  const syncEnd = useMemo(() => createSyncEnd(reloadSoon), [reloadSoon]);
   useEffect(() => {
-    if (wasSyncing.current && !syncing) window.dispatchEvent(new Event("inbox:resync"));
-    wasSyncing.current = syncing;
-  }, [syncing]);
+    syncEnd(connection);
+  }, [syncEnd, connection.status, connection.syncing]);
 
   useEffect(() => {
     if (connection.status !== "conectado") return;

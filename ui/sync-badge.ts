@@ -43,9 +43,10 @@ export function createSyncDone(onChange: (done: number | null) => void, ms = SYN
       if (syncing) {
         clear();
         last = c.received ?? 0;
-      } else if (wasSyncing && c.status === "conectado" && last > 0) {
+      } else if (wasSyncing && c.status === "conectado" && (c.received ?? last) > 0) {
+        // O N vale o do estado final: a fila curta pode terminar (aviso) antes do 1º tique mandar a contagem.
         showing = true;
-        onChange(last);
+        onChange(c.received ?? last);
         timer = setTimeout(() => {
           timer = null;
           showing = false;
@@ -61,5 +62,19 @@ export function createSyncDone(onChange: (done: number | null) => void, ms = SYN
       timer = null;
       showing = false;
     },
+  };
+}
+
+/**
+ * Fim da fila offline (sincronizando → conectado sem fila): chama `onEnd` uma vez por fila, para a tela
+ * reler a lista. Um `reload` no meio da fila pode ter trazido um retrato velho, e o que mudou entre o 1º
+ * `reload` e a abertura do `EventSource` não chega por evento. Queda no meio da fila não é fim.
+ */
+export function createSyncEnd(onEnd: () => void) {
+  let wasSyncing = false;
+  return (c: SyncInput) => {
+    const syncing = c.status === "conectado" && !!c.syncing;
+    if (wasSyncing && !syncing && c.status === "conectado") onEnd();
+    wasSyncing = syncing;
   };
 }

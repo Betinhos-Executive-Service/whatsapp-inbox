@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { makeEventBuffer } from "@whiskeysockets/baileys";
+import pino from "pino";
 import { Store } from "../server/db.ts";
 import { WhatsApp } from "../server/whatsapp.ts";
 
@@ -94,4 +97,21 @@ test("rawMessage: a consulta usa o índice messages_id, num banco novo e num ban
   const again = new DatabaseSync(file);
   assert.match(plan(again), /messages_id/);
   again.close();
+});
+
+test("groups.update com a lista completa (groupFetchAllParticipating, aviso dirty) guarda; parcial descarta", async () => {
+  const { inner, calls } = setup(() => meta(["rede@s.whatsapp.net"]));
+  const ev = makeEventBuffer(pino({ level: "silent" }) as never);
+  const sock = { ev, ws: new EventEmitter(), groupMetadata: (inner.sock as { groupMetadata: unknown }).groupMetadata };
+  inner.sock = sock;
+  (inner as unknown as { listen(sock: unknown, saveCreds: () => Promise<void>): void }).listen(sock, async () => undefined);
+  // O Baileys emite groups.update com todos os grupos, participantes inclusos, ao buscar a lista inteira.
+  ev.emit("groups.update", [meta(["a@s.whatsapp.net", "b@s.whatsapp.net"])]);
+  assert.equal((await inner.cachedGroup(GROUP))?.participants.length, 2);
+  assert.equal(calls.length, 0, "a lista completa ficou guardada");
+  // Mudança de assunto (sem participantes): o guardado pode ter ficado velho.
+  ev.emit("groups.update", [{ id: GROUP, subject: "Equipe nova" }]);
+  assert.equal((await inner.cachedGroup(GROUP))?.participants[0].id, "rede@s.whatsapp.net");
+  assert.equal(calls.length, 1);
+  ev.destroy();
 });

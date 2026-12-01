@@ -150,6 +150,21 @@ test("lote que chega enquanto outro grava espera a vez; recibo também; o stop()
   assert.equal(ids.at(-1), "TARDE", "o 2º lote entrou depois do 1º inteiro");
 });
 
+test("banco fechado no meio do lote (stop() passou do teto e o app fechou o banco): o laço das fatias termina", async () => {
+  const { store, wa, inner } = setup();
+  const diag: string[] = [];
+  wa.on("diag", (l: string) => diag.push(l));
+  let done = false;
+  const rest = inner.ingestUpsert(burst(3000), true, true);
+  assert.ok(rest, "lote em fatias");
+  void rest.then(() => (done = true));
+  store.db.close();
+  await new Promise((r) => setTimeout(r, 300));
+  const failed = diag.filter((l) => l.startsWith("fatia de 0")).length;
+  assert.ok(done, `laço preso: ${failed} linhas "fatia de 0" no log em 300 ms`);
+  assert.ok(failed <= 1, `${failed} linhas de fatia que não gravou`);
+});
+
 // ---- IA da fila offline (incoming.ts)
 
 const fakeMessage = (id: string, extra: Partial<Message> = {}) => ({ id, fromMe: false, kind: "text", media: null, ...extra }) as Message;

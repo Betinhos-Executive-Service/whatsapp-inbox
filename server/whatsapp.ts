@@ -92,6 +92,12 @@ export const UPSERT_SLICE = 200;
 const UPSERT_SLICE_MS = 50;
 /** Eventos do socket que não esperam o lote em andamento: conexão e credenciais (não leem mensagens) e presença (só repassa). */
 const UNORDERED_EVENTS = new Set<keyof BaileysEventMap>(["connection.update", "creds.update", "presence.update"]);
+/**
+ * Eco de um envio deste aparelho (`emitOwnEvents` emite como "append"): só o envio local sai com status
+ * PENDING; o que vem decifrado do servidor, inclusive o que eu mandei pelo celular com o app fechado, chega
+ * como SERVER_ACK e faz parte da fila. Na dúvida conta: contar a mais só adia o fim, contar a menos o adiantaria.
+ */
+const sentHere = (m: WAMessage) => !!m.key?.fromMe && m.status === proto.WebMessageInfo.Status.PENDING;
 /** A agenda é pedida de novo a cada 6 h: nomes salvos no celular depois chegam sozinhos. */
 const CONTACTS_RESYNC_MS = 6 * 60 * 60 * 1000;
 /**
@@ -461,11 +467,13 @@ export class WhatsApp extends EventEmitter<{
    * Lote do `messages.upsert` (fila offline com milhares): uma transação por fatia (ver `UPSERT_SLICE`), em vez
    * de uma por mensagem, cedendo o loop entre as fatias para o servidor responder à lista e ao envio. A 1ª fatia
    * grava na hora; se sobrar, devolve a promessa do resto (o `on` faz os eventos seguintes esperarem por ela).
-   * Uma fatia que não grava (erro no commit) vai para o log e não leva as outras junto.
+   * Uma fatia que não grava (erro no commit) vai para o log e não leva as outras junto. Fatia que não
+   * avança (o `begin` falhou: banco fechado pelo app depois do teto do `stop()`) encerra o lote, senão o
+   * laço giraria para sempre com uma linha de log por volta.
    */
   private ingestUpsert(list: WAMessage[], live: boolean, offline: boolean): Promise<void> | undefined {
     let next = 0;
-    const slice = () => {
+    const slice = (): boolean => {
       const from = next;
       const started = performance.now();
       try {
@@ -475,15 +483,16 @@ export class WhatsApp extends EventEmitter<{
           }
         });
       } catch (error) {
-        this.diag(`fatia de ${next - from} mensagem(ns) não foi gravada: ${error instanceof Error ? (error.stack ?? error.message) : error}`);
+        const lost = next === from ? `; ${list.length - next} mensagem(ns) do lote ficaram de fora` : "";
+        this.diag(`fatia de ${next - from} mensagem(ns) não foi gravada${lost}: ${error instanceof Error ? (error.stack ?? error.message) : error}`);
       }
+      return next > from;
     };
-    slice();
-    if (next >= list.length) return;
+    if (!slice() || next >= list.length) return;
     return (async () => {
       while (next < list.length) {
         await new Promise((resolve) => setImmediate(resolve));
-        slice();
+        if (!slice()) return;
       }
     })();
   }
@@ -997,6 +1006,11 @@ export class WhatsApp extends EventEmitter<{
       cachedGroupMetadata: (jid) => this.cachedGroup(jid),
     });
     this.sock = sock;
+    this.listen(sock, saveCreds);
+  }
+
+  /** Liga os tratadores dos eventos do socket (fora de `open()` para os testes usarem um socket falso). */
+  private listen(sock: WASocket, saveCreds: () => Promise<void>) {
     // O Baileys repassa os eventos acumulados (a fila offline inteira ao reabrir) num laço sem proteção:
     // um erro num tratador interrompia o laço e os eventos seguintes do lote nunca chegavam.
     const on = <E extends keyof BaileysEventMap>(event: E, handler: (arg: BaileysEventMap[E]) => unknown) => {
@@ -1156,7 +1170,9 @@ export class WhatsApp extends EventEmitter<{
     on("groups.upsert", (list) => this.rememberGroups(list));
     on("groups.update", (list) =>
       list.forEach((g) => {
-        // Atualização parcial: o que está guardado pode ter ficado velho (assunto, modo de endereçamento).
+        // Lista completa (o `groupFetchAllParticipating` emite todos os grupos, com participantes, também no
+        // aviso "dirty"): guarda. Sem participantes é atualização parcial e o guardado pode ter ficado velho.
+        if (g.id && Array.isArray(g.participants)) return this.rememberGroups([g as GroupMetadata]);
         if (g.id) this.forgetGroup(g.id);
         this.setGroupName(g.id, g.subject);
       }),
@@ -1166,9 +1182,13 @@ export class WhatsApp extends EventEmitter<{
     on("lid-mapping.update", (map) => this.learnLid(map.lid, map.pn));
     on("contacts.upsert", (list) => list.forEach((c) => this.applyContact(c)));
     on("contacts.update", (list) => list.forEach((c) => this.applyContact(c)));
+    // A fila offline conta quando sai do socket, não quando chega a vez de gravar (`ordered`): um lote que
+    // espera outro gravar já é atividade e entra no "Recebendo N" na hora.
+    sock.ev.on("messages.upsert", ({ messages, type }) => {
+      if (type === "append") this.countOffline(sock, messages.filter((m) => !sentHere(m)).length);
+    });
     on("messages.upsert", ({ messages, type }) => {
       // "append" = fila offline (o que chegou com o app fechado) ou reenvio atrasado: conta como não lida, sem notificar.
-      if (type === "append") this.countOffline(sock, messages.length);
       return this.ingestUpsert(messages, type === "notify" || type === "append", type === "append");
     });
     on("presence.update", ({ id, presences }) => {
@@ -1266,14 +1286,19 @@ export class WhatsApp extends EventEmitter<{
     }
     const now = Date.now();
     if (now - this.openedAt >= this.syncMaxMs) return this.endSync(sock, "teto");
+    // Lote ainda gravando ou esperando a vez (fila `ordered` não vazia) também é atividade.
+    if (this.backlog) this.lastOfflineAt = now;
     if (now - this.lastOfflineAt >= this.syncIdleMs) return this.endSync(sock, "inatividade");
     if (this.state.received !== this.offlineCount) this.setState({ received: this.offlineCount });
   }
 
-  /** Mensagens da fila offline ("append"): só elas adiam o fim. As ao vivo ("notify") não contam. */
+  /**
+   * Mensagens da fila offline ("append"), contadas ao sair do socket: só elas adiam o fim. As ao vivo
+   * ("notify") e o eco dos envios deste aparelho não contam.
+   */
   private countOffline(sock: WASocket, count: number) {
     // Lote atrasado de um socket que já caiu: é gravado, mas não mexe na fila da conexão nova.
-    if (this.sock !== sock) return;
+    if (this.sock !== sock || count <= 0) return;
     // Depois do fim da fila: entrega atrasada, vale registrar uma a uma.
     if (!this.state.syncing) return this.diag(`${count} mensagem(ns) atrasada(s) depois da fila offline`);
     this.offlineCount += count;
@@ -1293,6 +1318,14 @@ export class WhatsApp extends EventEmitter<{
     if (this.sock !== sock) return;
     this.stopSyncTick();
     if (!this.state.syncing) return;
+    // Aviso (ou inatividade) com lote da fila ainda gravando: termina quando a fila `ordered` esvaziar.
+    // O teto não espera: é a rede de segurança contra uma gravação presa.
+    const pending = this.backlog;
+    if (pending && reason !== "teto") {
+      const retry = () => this.endSync(sock, reason);
+      void pending.then(retry, retry);
+      return;
+    }
     const why =
       reason === "aviso"
         ? "aviso do WhatsApp"

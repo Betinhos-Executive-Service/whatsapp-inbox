@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { createSyncDone, syncBadge, SYNC_DONE_MS, type SyncInput } from "../ui/sync-badge.ts";
+import { createSyncDone, createSyncEnd, syncBadge, SYNC_DONE_MS, type SyncInput } from "../ui/sync-badge.ts";
 
 const on = (received?: number): SyncInput => ({ status: "conectado", syncing: true, received });
 const idle: SyncInput = { status: "conectado", syncing: false };
@@ -80,4 +80,32 @@ test("fila com 0 mensagens não avisa; nova fila ou queda durante o aviso o ence
   } finally {
     mock.timers.reset();
   }
+});
+
+test("fila curta que termina pelo aviso antes do 1º tique mostra Tudo em dia com o N do estado final", () => {
+  const seen: (number | null)[] = [];
+  const t = createSyncDone((d) => seen.push(d), 3000);
+  t.update(on(0));
+  t.update({ status: "conectado", syncing: false, received: 30 });
+  t.update(on(5));
+  t.update({ status: "conectado", syncing: false, received: 12 });
+  t.dispose();
+  assert.deepEqual(seen, [30, null, 12]);
+});
+
+test("fim da fila pede uma releitura da lista (uma vez por fila); queda ou nova fila não", () => {
+  let ends = 0;
+  const end = createSyncEnd(() => ends++);
+  end(on(0));
+  end(on(3));
+  assert.equal(ends, 0);
+  end(idle);
+  end(idle);
+  assert.equal(ends, 1);
+  end(on(1));
+  end({ status: "reconectando", syncing: false });
+  assert.equal(ends, 1, "queda no meio da fila não é fim da fila");
+  end(on(0));
+  end(idle);
+  assert.equal(ends, 2);
 });
