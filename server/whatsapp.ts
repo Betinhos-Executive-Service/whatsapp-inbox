@@ -28,7 +28,7 @@ import { albumParentId } from "./text.ts";
 import { albumCounts } from "./media.ts";
 import pino from "pino";
 import QRCode from "qrcode";
-import { type Chat, type IncomingMessage, type Message, type MessageKeyRef, type QuotedRef, type Store, WAITING_TEXT } from "./db.ts";
+import { type Chat, type ChatHead, type IncomingMessage, type Message, type MessageKeyRef, type QuotedRef, type Store, WAITING_TEXT } from "./db.ts";
 import type { DeliveryEntry } from "./delivery-log.ts";
 import { caseSafeAppStateKeys } from "./app-state-keys.ts";
 import { latestVersion, newest, parseVersion, type WaVersion } from "./wa-version.ts";
@@ -80,6 +80,14 @@ const SYNC_TICK_MS = 1_000;
 
 /** Mensagem com até 2 min de idade conta como "ao vivo" (ver `isLiveArrival`): mexe em não lidas e status. */
 const LIVE_WINDOW_MS = 2 * 60 * 1000;
+/**
+ * Fatia do lote do `messages.upsert`: até 200 mensagens ou 50 ms por transação (o que vier antes; num computador
+ * lento ou ocupado a fatia encolhe). Entre uma fatia e outra o servidor atende outros pedidos.
+ */
+export const UPSERT_SLICE = 200;
+const UPSERT_SLICE_MS = 50;
+/** Eventos do socket que não esperam o lote em andamento: conexão e credenciais (não leem mensagens) e presença (só repassa). */
+const UNORDERED_EVENTS = new Set<keyof BaileysEventMap>(["connection.update", "creds.update", "presence.update"]);
 /** A agenda é pedida de novo a cada 6 h: nomes salvos no celular depois chegam sozinhos. */
 const CONTACTS_RESYNC_MS = 6 * 60 * 60 * 1000;
 /**
@@ -239,7 +247,8 @@ export function quotedOption(jid: string, ref: MessageKeyRef | null | undefined)
 export class WhatsApp extends EventEmitter<{
   connection: [ConnectionState];
   /** `offline`: veio da fila acumulada enquanto o app estava fechado; conta como não lida, mas não avisa. */
-  message: [{ message: Message; chat: Chat; live: boolean; offline?: boolean; filled?: boolean }];
+  /** `before`: a conversa como estava antes desta mensagem (null = não existia); decide a IA da fila offline. */
+  message: [{ message: Message; chat: Chat; live: boolean; offline?: boolean; filled?: boolean; before?: ChatHead | null }];
   /** Mensagem existente mudou: apagada para todos, editada, reação ou status de entrega. */
   update: [{ message: Message; chat: Chat }];
   chat: [Chat];
@@ -409,9 +418,13 @@ export class WhatsApp extends EventEmitter<{
     return { id: q.id, text: q.text, fromMe, author };
   }
 
-  /** Ao vivo: chegou agora ou é mais nova que a última da conversa (chegou atrasada com o Inbox fora do ar). */
-  private isLive(chatJid: string, at: number, live: boolean): boolean {
-    return isLiveArrival(live, at, this.store.getChat(chatJid)?.lastAt, LIVE_WINDOW_MS);
+  /**
+   * Ao vivo: chegou agora ou é mais nova que a última da conversa (chegou atrasada com o Inbox fora do ar).
+   * Devolve também a conversa como estava antes (`before`), lida sem as subconsultas do `getChat`.
+   */
+  private arrival(chatJid: string, at: number, live: boolean): { isLive: boolean; before: ChatHead | null } {
+    const before = this.store.chatHead(chatJid);
+    return { isLive: isLiveArrival(live, at, before?.lastAt, LIVE_WINDOW_MS), before };
   }
 
   /**
@@ -439,6 +452,55 @@ export class WhatsApp extends EventEmitter<{
 
   /** Durante `ingestAll` da fila offline: as mensagens emitidas levam `offline` e não viram notificação. */
   private offlineBatch = false;
+
+  /**
+   * Lote do `messages.upsert` (fila offline com milhares): uma transação por fatia (ver `UPSERT_SLICE`), em vez
+   * de uma por mensagem, cedendo o loop entre as fatias para o servidor responder à lista e ao envio. A 1ª fatia
+   * grava na hora; se sobrar, devolve a promessa do resto (o `on` faz os eventos seguintes esperarem por ela).
+   * Uma fatia que não grava (erro no commit) vai para o log e não leva as outras junto.
+   */
+  private ingestUpsert(list: WAMessage[], live: boolean, offline: boolean): Promise<void> | undefined {
+    let next = 0;
+    const slice = () => {
+      const from = next;
+      const started = performance.now();
+      try {
+        this.store.tx(() => {
+          while (next < list.length && next - from < UPSERT_SLICE && (next === from || performance.now() - started < UPSERT_SLICE_MS)) {
+            this.ingestAll([list[next++]], live, false, offline);
+          }
+        });
+      } catch (error) {
+        this.diag(`fatia de ${next - from} mensagem(ns) não foi gravada: ${error instanceof Error ? (error.stack ?? error.message) : error}`);
+      }
+    };
+    slice();
+    if (next >= list.length) return;
+    return (async () => {
+      while (next < list.length) {
+        await new Promise((resolve) => setImmediate(resolve));
+        slice();
+      }
+    })();
+  }
+
+  /**
+   * Fila dos eventos do socket enquanto um lote grande ainda grava: recibo, edição ou outro lote que chega
+   * no meio espera a sua vez, na ordem do socket (senão o recibo de uma mensagem viria antes dela).
+   * Vazia (null), o evento roda na hora, como sempre.
+   */
+  private backlog: Promise<void> | null = null;
+
+  private ordered(run: () => Promise<void> | undefined): void {
+    const next = this.backlog ? this.backlog.then(run) : run();
+    if (!next) return;
+    // O stop() espera o lote terminar de gravar (com o teto do drainWrites) antes de o banco fechar.
+    const chained = this.trackWrite(next);
+    this.backlog = chained;
+    void chained.finally(() => {
+      if (this.backlog === chained) this.backlog = null;
+    });
+  }
 
   /** `quiet`: lote do histórico; a tela recarrega uma vez no fim, sem um evento por mensagem. */
   private ingest(m: WAMessage, live: boolean, quiet = false) {
@@ -518,7 +580,7 @@ export class WhatsApp extends EventEmitter<{
       ack: m.key.fromMe ? (m.status ?? null) : null,
       forwarded: ctx.forwarded,
     };
-    const isLive = this.isLive(chatJid, at, live);
+    const { isLive, before } = this.arrival(chatJid, at, live);
     // Enviada agora: guarda o proto para reenviar se o WhatsApp do contato pedir retry.
     if (isLive && m.key.fromMe && m.message) incoming.raw = proto.Message.encode(m.message).finish();
     // Chegou o reenvio de uma que não tinha decifrado: troca o aviso pelo conteúdo.
@@ -530,7 +592,7 @@ export class WhatsApp extends EventEmitter<{
       const chat = this.store.getChat(chatJid)!;
       this.emit("update", { message, chat });
       // `filled`: a tela já tem esse id (não repassa); o "message" serve para baixar o áudio, transcrever e classificar.
-      this.emit("message", { message, chat, live: isLive, offline: this.offlineBatch, filled: true });
+      this.emit("message", { message, chat, live: isLive, offline: this.offlineBatch, filled: true, before });
       return;
     }
     if (quiet) {
@@ -539,9 +601,10 @@ export class WhatsApp extends EventEmitter<{
       if (!group && !m.key.fromMe && m.pushName) this.store.setNames(chatJid, { push: m.pushName });
       return;
     }
-    const result = this.store.addMessage(incoming, isLive);
+    // O nome vai antes de gravar: a conversa devolvida pelo addMessage já sai com ele, sem ler de novo.
     if (!group && !m.key.fromMe && m.pushName) this.store.setNames(chatJid, { push: m.pushName });
-    if (result) this.emit("message", { ...result, chat: this.store.getChat(chatJid)!, live: isLive, offline: this.offlineBatch });
+    const result = this.store.addMessage(incoming, isLive);
+    if (result) this.emit("message", { ...result, live: isLive, offline: this.offlineBatch, before });
   }
 
   /** Aviso na conversa (fixou, temporárias, entrou no grupo…); só ligação perdida e mensagem aguardando contam como não lida. */
@@ -559,10 +622,10 @@ export class WhatsApp extends EventEmitter<{
       extra: extra ? JSON.stringify(extra) : null,
       silent,
     };
-    const isLive = this.isLive(chatJid, at, live);
+    const { isLive, before } = this.arrival(chatJid, at, live);
     if (quiet) return void this.store.insertMessage(incoming, isLive);
     const result = this.store.addMessage(incoming, isLive);
-    if (result) this.emit("message", { ...result, chat: this.store.getChat(chatJid)!, live: isLive && kind === "call", offline: this.offlineBatch });
+    if (result) this.emit("message", { ...result, live: isLive && kind === "call", offline: this.offlineBatch, before });
   }
 
   /** Quem fez a ação: "Você", o autor no grupo ou o contato. */
@@ -919,13 +982,17 @@ export class WhatsApp extends EventEmitter<{
     // um erro num tratador interrompia o laço e os eventos seguintes do lote nunca chegavam.
     const on = <E extends keyof BaileysEventMap>(event: E, handler: (arg: BaileysEventMap[E]) => unknown) => {
       const fail = (error: unknown) => this.diag(`erro ao tratar ${event}: ${error instanceof Error ? (error.stack ?? error.message) : error}`);
-      sock.ev.on(event, (arg) => {
+      const run = (arg: BaileysEventMap[E]): Promise<void> | undefined => {
         try {
           const result = handler(arg);
-          if (result instanceof Promise) result.catch(fail);
+          if (result instanceof Promise) return result.then(() => undefined, fail);
         } catch (error) {
           fail(error);
         }
+      };
+      sock.ev.on(event, (arg) => {
+        if (UNORDERED_EVENTS.has(event)) return void run(arg);
+        this.ordered(() => run(arg));
       });
     };
     // Ack do servidor para cada stanza enviada. O Baileys só trata o ack com erro; o ack bom (um tique) fica conosco.
@@ -1075,7 +1142,7 @@ export class WhatsApp extends EventEmitter<{
     on("messages.upsert", ({ messages, type }) => {
       // "append" = fila offline (o que chegou com o app fechado) ou reenvio atrasado: conta como não lida, sem notificar.
       if (type === "append") this.countOffline(sock, messages.length);
-      this.ingestAll(messages, type === "notify" || type === "append", false, type === "append");
+      return this.ingestUpsert(messages, type === "notify" || type === "append", type === "append");
     });
     on("presence.update", ({ id, presences }) => {
       if (!isConversation(id)) return;
