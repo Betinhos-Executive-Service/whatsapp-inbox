@@ -1,10 +1,10 @@
 # Velocidade e garantia de recebimento e envio, e o "Atualizando"
 
 - Nível: 2 (desempenho em servidor, banco e interface; usuário com muitas mensagens)
-- Etapa: 2 de 7 Protótipo
-- Próximo passo: escolher a variação do "Atualizando" · com você
+- Etapa: 4 de 7 Go
+- Próximo passo: Go no card · com você
 - Branch e PR: t3/velocidade-recebimento · ainda não
-- Protótipo: pendente
+- Protótipo: A, selo com contagem ("Recebendo N mensagens" → "Tudo em dia · N recebidas" por 3 s)
 - Go: pendente
 - PROD: ainda não
 - Atualizado: 01/12/2026 11:03
@@ -27,6 +27,11 @@
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
+| 1 | Fila sem retenção e fim por inatividade (5 s), com `received` no estado. Arquivos: `server/whatsapp.ts`. Modelo: Opus (risco de perder mensagem) | - | cenários 1, 2, 3 | teste com socket e buffer falsos: lotes saem durante a fila; fim 5 s após a última; fila vazia termina sozinha; nenhum evento perdido | 4 | pendente |
+| 2 | Ingestão em lote: uma transação por lote, `getChat` uma vez por conversa, cede o loop a cada 200; IA e transcrição do atraso só em conversas abertas. Arquivos: `server/whatsapp.ts`, `server/db.ts`, `server/app.ts`. Modelo: Opus | 1 | cenários 4, 6 | teste com 2.000 mensagens: tempo, nº de transações e de broadcasts, outro pedido respondido em < 300 ms; mesmas linhas no banco que hoje | 4 | pendente |
+| 3 | Envio para grupo com `cachedGroupMetadata` e índice `messages_id`. Arquivos: `server/whatsapp.ts`, `server/db.ts`. Modelo: Sonnet | - | cenários 7, 8 | teste: `makeWASocket` recebe o cache e o envio não chama `groupMetadata`; `EXPLAIN QUERY PLAN` do `rawMessage` usa o índice | 4 | pendente |
+| 4 | Lista leve: fim da fila sem `reload` inteiro; `reload` preserva objetos de conversas iguais. Arquivos: `ui/main.tsx`. Modelo: Sonnet | 1 | cenário 9 | teste de unidade da junção (objetos iguais mantêm identidade) | 4 | pendente |
+| 5 | Selo variação A. Arquivos: `ui/main.tsx`, `ui/api.ts`, `ui/app.css`. Modelo: Sonnet | 1 | cenário 5 | print no navegador sem WhatsApp com estado simulado (precisa de RAM livre ≥ 4 GB) | 3 | pendente |
 
 ## Pendências e fora de escopo
 - Fila de envio que sobrevive a fechar o app: fora de escopo (decisão de 01/12/2026).
