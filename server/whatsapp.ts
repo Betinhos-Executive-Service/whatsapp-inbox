@@ -18,6 +18,7 @@ import makeWASocket, {
   S_WHATSAPP_NET,
   useMultiFileAuthState,
   type BaileysEventMap,
+  type GroupMetadata,
   type SignalDataSet,
   type WACallEvent,
   type WAMessage,
@@ -72,6 +73,9 @@ export type ConnectionStatus = "iniciando" | "qr" | "conectado" | "reconectando"
 export type ConnectionState = { status: ConnectionStatus; qr: string | null; me: string | null; error: string | null; syncing?: boolean; received?: number };
 
 /** Teto de segurança da fila offline: sem aviso de fim nem pausa, "Atualizando" some mesmo assim. */
+/** Validade do cache de grupo para o "@" e para o envio (o envio aceita mais, pois os eventos de grupo o limpam). */
+const GROUP_TTL_MS = 5 * 60_000;
+const SEND_GROUP_TTL_MS = 30 * 60_000;
 const SYNC_MAX_MS = 90_000;
 /** Fila offline sem mensagem nova por este tempo acabou (o aviso de fim do WhatsApp quase nunca vem). */
 const SYNC_IDLE_MS = 5_000;
@@ -875,11 +879,24 @@ export class WhatsApp extends EventEmitter<{
     if (chat && chat.lastAt > 0) this.emit("chat", chat);
   }
 
+  /** Guarda os metadados completos (com participantes) para o envio e para o "@", e atualiza o nome. */
+  private rememberGroups(list: GroupMetadata[]) {
+    for (const g of list) {
+      this.groupCache.set(g.id, { at: Date.now(), data: g });
+      this.setGroupName(g.id, g.subject);
+    }
+  }
+
+  /** Descarta a entrada: a próxima consulta busca de novo (a lista de participantes mudou). */
+  private forgetGroup(jid: string) {
+    this.groupCache.delete(jid);
+  }
+
   /** Busca os nomes de todos os grupos de que o número participa. Só leitura. */
   private async loadGroups(sock: WASocket) {
     try {
       const groups = await sock.groupFetchAllParticipating();
-      for (const g of Object.values(groups)) this.setGroupName(g.id, g.subject);
+      this.rememberGroups(Object.values(groups));
     } catch (error) {
       process.stderr.write(`[whatsapp] grupos não carregaram: ${error instanceof Error ? error.message : error}
 `);
@@ -976,6 +993,8 @@ export class WhatsApp extends EventEmitter<{
         const raw = key.id ? this.store.rawMessage(key.id) : null;
         return raw ? proto.Message.decode(raw) : undefined;
       },
+      // Sem isto o Baileys busca os metadados do grupo na rede a cada envio.
+      cachedGroupMetadata: (jid) => this.cachedGroup(jid),
     });
     this.sock = sock;
     // O Baileys repassa os eventos acumulados (a fila offline inteira ao reabrir) num laço sem proteção:
@@ -1134,8 +1153,16 @@ export class WhatsApp extends EventEmitter<{
         else this.blocked.delete(this.canonical(j));
       }
     });
-    on("groups.upsert", (list) => list.forEach((g) => this.setGroupName(g.id, g.subject)));
-    on("groups.update", (list) => list.forEach((g) => this.setGroupName(g.id, g.subject)));
+    on("groups.upsert", (list) => this.rememberGroups(list));
+    on("groups.update", (list) =>
+      list.forEach((g) => {
+        // Atualização parcial: o que está guardado pode ter ficado velho (assunto, modo de endereçamento).
+        if (g.id) this.forgetGroup(g.id);
+        this.setGroupName(g.id, g.subject);
+      }),
+    );
+    // Entrou, saiu, foi promovido: a lista guardada ficou velha e o envio não chegaria a quem entrou.
+    on("group-participants.update", ({ id }) => this.forgetGroup(id));
     on("lid-mapping.update", (map) => this.learnLid(map.lid, map.pn));
     on("contacts.upsert", (list) => list.forEach((c) => this.applyContact(c)));
     on("contacts.update", (list) => list.forEach((c) => this.applyContact(c)));
@@ -1853,11 +1880,27 @@ export class WhatsApp extends EventEmitter<{
   private groupCache = new Map<string, { at: number; data: Awaited<ReturnType<WASocket["groupMetadata"]>> }>();
   private async groupInfo(jid: string) {
     const hit = this.groupCache.get(jid);
-    if (hit && Date.now() - hit.at < 5 * 60_000) return hit.data;
+    if (hit && Date.now() - hit.at < GROUP_TTL_MS) return hit.data;
     const data = await this.ready().groupMetadata(jid);
     this.groupCache.set(jid, { at: Date.now(), data });
     this.setGroupName(jid, data.subject);
     return data;
+  }
+
+  /**
+   * Metadados para o Baileys no envio a grupo, sem rede quando já estão guardados. Os eventos de grupo
+   * descartam a entrada, então ela vale mais que a do "@" (30 min, rede de segurança caso um evento se
+   * perca). Ausente ou vencida, busca de novo e guarda; falha vira undefined e o Baileys segue sozinho
+   * (ex.: grupo de que o usuário saiu).
+   */
+  private async cachedGroup(jid: string) {
+    const hit = this.groupCache.get(jid);
+    if (hit && Date.now() - hit.at < SEND_GROUP_TTL_MS) return hit.data;
+    try {
+      return await this.groupInfo(jid);
+    } catch {
+      return undefined;
+    }
   }
 
   async participants(jid: string): Promise<Participant[]> {

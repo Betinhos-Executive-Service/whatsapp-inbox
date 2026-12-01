@@ -263,6 +263,7 @@ create table if not exists messages (
   primary key (chat_jid, id)
 );
 create index if not exists messages_chat_at on messages(chat_jid, at desc);
+create index if not exists messages_id on messages(id);
 create table if not exists labels (
   name text primary key,
   description text not null default '',
