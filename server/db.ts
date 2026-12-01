@@ -8,6 +8,9 @@ import type { Coord, Nivel } from "./vigilancia/tipos.ts";
 export const STATUSES = ["aberta", "aguardando", "resolvida"] as const;
 export type Status = (typeof STATUSES)[number];
 
+/** Conversa como estava antes de uma mensagem chegar (ver `Store.chatHead`). */
+export type ChatHead = { lastAt: number; status: Status; archived: boolean };
+
 /** Contato da agenda (nome salvo). A chave é o JID do telefone. */
 export type Contact = { jid: string; name: string; phone: string };
 
@@ -260,6 +263,7 @@ create table if not exists messages (
   primary key (chat_jid, id)
 );
 create index if not exists messages_chat_at on messages(chat_jid, at desc);
+create index if not exists messages_id on messages(id);
 create table if not exists labels (
   name text primary key,
   description text not null default '',
@@ -691,6 +695,15 @@ export class Store {
   getChat(jid: string): Chat | null {
     const r = this.q(`${CHAT_SELECT} where c.jid = ?`).get(jid) as Row | undefined;
     return r ? toChat(r) : null;
+  }
+
+  /**
+   * Só o que a chegada de uma mensagem precisa saber da conversa (última mensagem, status e arquivo),
+   * sem as subconsultas do `getChat`: na fila offline isso roda uma vez por mensagem.
+   */
+  chatHead(jid: string): ChatHead | null {
+    const r = this.q("select last_at, status, archived from chats where jid = ?").get(jid) as Row | undefined;
+    return r ? { lastAt: Number(r.last_at), status: r.status as Status, archived: r.archived === 1 } : null;
   }
 
   /** Garante a conversa. Conversa criada pelo histórico nasce resolvida, salvo se tiver não lidas. */

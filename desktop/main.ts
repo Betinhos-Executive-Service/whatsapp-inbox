@@ -203,8 +203,10 @@ async function startInstance(account: Account): Promise<Instance> {
       },
       onRead: (jid) => clearChat(inst, jid),
       onConnection: (state) => {
+        const was = inst.connection?.status;
         inst.connection = state;
-        if (state.status === "conectado") warnDuplicate(inst);
+        // Só ao conectar: durante a fila offline o estado volta a cada segundo com a contagem (`received`).
+        if (state.status === "conectado" && was !== "conectado") warnDuplicate(inst);
         if (linkReady(inst)) inst.view.webContents.send("app:link");
         pushRail();
       },

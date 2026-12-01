@@ -55,6 +55,8 @@ import { priorityLevel, priorityScore } from "./priority.ts";
 import { mediaUrl, photoUrl, api, type OutgoingMedia, type AppState, type Chat, type ChatPatch, type Connection, type Message, type Participant, type Presence, type QuickReply, type SearchHit, type Status, type Priority } from "./api.ts";
 import { ChatItemMenu, drafts, isMuted, useDraft, isSnoozed, MessageHits, ShortcutsDialog, untilLabel } from "./organize.tsx";
 import { Avatar, refreshAvatars } from "./avatar.tsx";
+import { mergeChats } from "./chat-list.ts";
+import { createSyncDone, createSyncEnd, syncBadge } from "./sync-badge.ts";
 import { AiQuickPicker } from "./ai-quick.tsx";
 import { Button, Menu, SearchBox, Select } from "./ds/index.ts";
 import { LocationDialog, MessageInfoDialog, NewGroupDialog, PollDialog, StarredDialog, StickerDialog } from "./dialogs.tsx";
@@ -189,7 +191,23 @@ function newMessageId(): string {
   return `3EB0${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
 }
 
+/** Contagem do "Tudo em dia" por 3 s depois que a fila offline termina; null no resto do tempo. */
+function useSyncDone(connection: Connection): number | null {
+  const [done, setDone] = useState<number | null>(null);
+  const tracker = useRef<ReturnType<typeof createSyncDone> | null>(null);
+  useEffect(() => {
+    const t = createSyncDone(setDone);
+    tracker.current = t;
+    return () => t.dispose();
+  }, []);
+  useEffect(() => {
+    tracker.current?.update(connection);
+  }, [connection.status, connection.syncing, connection.received]);
+  return done;
+}
+
 function ConnectionPill({ connection, online }: { connection: Connection; online: boolean }) {
+  const syncDone = useSyncDone(connection);
   if (!online) {
     return (
       <span className="pill pill--danger">
@@ -204,10 +222,11 @@ function ConnectionPill({ connection, online }: { connection: Connection; online
     reconectando: ["warning", "Reconectando"],
     desconectado: ["danger", "Desconectado"],
   };
-  if (connection.status === "conectado" && connection.syncing) {
+  const sync = syncBadge(connection, syncDone);
+  if (sync) {
     return (
-      <span className="pill pill--neutral" role="status" title="Recebendo as mensagens que chegaram enquanto o app esteve fechado">
-        <LoaderCircle className="spin" size={14} aria-hidden /> Atualizando
+      <span className={`pill pill--${sync.tone}`} role="status" title={sync.title}>
+        {sync.icon === "spin" ? <LoaderCircle className="spin" size={14} aria-hidden /> : <Check size={14} aria-hidden />} {sync.label}
       </span>
     );
   }
@@ -3196,7 +3215,7 @@ function App() {
       .chats()
       .then((list) => {
         queued.current.clear(); // a lista nova já traz o estado atual
-        setChats(new Map(list.map((c) => [c.jid, c])));
+        setChats((prev) => mergeChats(prev, list)); // conversa igual mantém o objeto: o memo não redesenha
         setLoaded(true);
         window.dispatchEvent(new Event("inbox:resync"));
       })
@@ -3323,13 +3342,12 @@ function App() {
     return () => window.removeEventListener("online", onOnline);
   }, []);
 
-  // Fim da fila offline: relê a lista e a conversa aberta, caso algo tenha entrado sem aviso.
-  const syncing = connection.status === "conectado" && !!connection.syncing;
-  const wasSyncing = useRef(false);
+  // Fim da fila offline: relê a lista uma vez (com `mergeChats`, só redesenha as conversas que mudaram)
+  // e a conversa aberta (o `reload` dispara o inbox:resync).
+  const syncEnd = useMemo(() => createSyncEnd(reloadSoon), [reloadSoon]);
   useEffect(() => {
-    if (wasSyncing.current && !syncing) reloadSoon();
-    wasSyncing.current = syncing;
-  }, [syncing, reloadSoon]);
+    syncEnd(connection);
+  }, [syncEnd, connection.status, connection.syncing]);
 
   useEffect(() => {
     if (connection.status !== "conectado") return;

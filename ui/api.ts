@@ -266,6 +266,8 @@ export type Connection = {
   error: string | null;
   /** Conectado, mas o WhatsApp ainda entrega o que chegou enquanto o app esteve fora. */
   syncing?: boolean;
+  /** Mensagens da fila offline recebidas até agora (ausente em servidor antigo). */
+  received?: number;
 };
 export type Prefs = {
   notifyEnabled: boolean;

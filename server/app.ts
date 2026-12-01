@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveContact } from "./contacts.ts";
+import { incomingRouter } from "./incoming.ts";
 import { Store, type Chat, type Label, type Message, type QuickReply, type Reminder } from "./db.ts";
 import { createHandler } from "./http.ts";
 import { cacheMedia, loadMedia } from "./media.ts";
@@ -474,12 +475,43 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     labels: store.listLabels(),
   });
 
+  /** Transcrição automática do áudio e, se longo, o resumo; a tela acompanha pelos eventos. */
+  function autoTranscribe(chat: Chat, message: Message): Promise<void> {
+    const ref = { chatJid: chat.jid, id: message.id };
+    return transcribe(chat.jid, message.id)
+      .then(async (text) => {
+        broadcast("transcript", { ...ref, text });
+        if (!text.trim() || !autoSummarize() || (message.media?.seconds ?? 0) < AUTO_SUMMARY_SECONDS) return;
+        broadcast("audio-status", { ...ref, state: "summarizing" });
+        try {
+          broadcast("audio-summary", { ...ref, summary: await summarizeAudio(chat.jid, message.id) });
+        } catch (error) {
+          broadcast("audio-status", { ...ref, state: "idle" });
+          console.warn(`Resumo automático falhou: ${(error as Error).message}`);
+        }
+      })
+      .catch((error: Error) => console.warn(`Transcrição automática falhou: ${error.message}`));
+  }
+
+  /** Classificação, áudio e notificação das mensagens recebidas; as da fila offline esperam o fim dela (ver incoming.ts). */
+  const incoming = incomingRouter({
+    classify: scheduleClassify,
+    audio: (chat, message, ai) =>
+      Promise.all([readMedia(chat.jid, message.id).catch(() => undefined), ai && shouldAutoTranscribe(chat) ? autoTranscribe(chat, message) : undefined]),
+    // Silenciada ou mantida no arquivo: chega e conta como não lida, só não avisa (como no WhatsApp).
+    notify: (chat, message) => {
+      if (!chat.archived && (!chat.mutedUntil || chat.mutedUntil <= Date.now())) options.onIncoming?.(chat, message);
+    },
+    syncing: () => !!wa?.state.syncing,
+  });
+
   async function startWhatsApp() {
     const { WhatsApp } = await import("./whatsapp.ts");
     const client = new WhatsApp(store, join(options.dataDir, "auth"));
     client.on("connection", (s) => {
       broadcast("connection", s);
       options.onConnection?.(s);
+      incoming.connection(s);
     });
     client.on("chat", (chat) => broadcast("chat", chat));
     client.on("read", (chat) => {
@@ -492,33 +524,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     client.on("diag", (line) => appendRotated(connectionLog, `${stamp()}  ${line}`));
     client.on("presence", (p) => broadcast("presence", p));
     client.on("reload", () => broadcast("reload", null));
-    client.on("message", ({ message, chat, live, offline, filled }) => {
+    client.on("message", (event) => {
       // Reenvio que trocou o aviso: a tela já recebeu o "update"; outro "message" contaria de novo em "novas abaixo".
-      if (!filled) broadcast("message", { message, chat });
-      if (live && !message.fromMe) {
-        // Ligação e avisos não mudam o assunto da conversa: não pedem classificação.
-        if (message.kind !== "call" && message.kind !== "system") scheduleClassify(chat.jid);
-        if (message.media?.type === "audio") readMedia(chat.jid, message.id).catch(() => undefined);
-        if (message.media?.type === "audio" && shouldAutoTranscribe(chat)) {
-          const ref = { chatJid: chat.jid, id: message.id };
-          transcribe(chat.jid, message.id)
-            .then(async (text) => {
-              broadcast("transcript", { ...ref, text });
-              if (!text.trim() || !autoSummarize() || (message.media?.seconds ?? 0) < AUTO_SUMMARY_SECONDS) return;
-              broadcast("audio-status", { ...ref, state: "summarizing" });
-              try {
-                broadcast("audio-summary", { ...ref, summary: await summarizeAudio(chat.jid, message.id) });
-              } catch (error) {
-                broadcast("audio-status", { ...ref, state: "idle" });
-                console.warn(`Resumo automático falhou: ${(error as Error).message}`);
-              }
-            })
-            .catch((error: Error) => console.warn(`Transcrição automática falhou: ${error.message}`));
-        }
-        // Silenciada ou mantida no arquivo: chega e conta como não lida, só não avisa (como no WhatsApp).
-        // Fila offline (app reaberto): entra como não lida, sem uma notificação por mensagem que já passou.
-        if (!offline && !chat.archived && (!chat.mutedUntil || chat.mutedUntil <= Date.now())) options.onIncoming?.(chat, message);
-      }
+      if (!event.filled) broadcast("message", { message: event.message, chat: event.chat });
+      // Fila offline (app reaberto): entra como não lida, sem notificação por mensagem que já passou.
+      incoming.message(event);
     });
     wa = client;
     await client.start();
