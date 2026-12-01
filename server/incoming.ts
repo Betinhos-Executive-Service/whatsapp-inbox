@@ -15,11 +15,12 @@ export type IncomingActions = {
 export type IncomingEvent = { message: Message; chat: Chat; live: boolean; offline?: boolean; before?: ChatHead | null };
 
 /**
- * IA da fila offline só na conversa em andamento antes de a fila chegar: resolvida ou arquivada fica sem
- * classificar nem transcrever (economiza tokens e tempo na abertura). A mensagem nova reabre a conversa,
- * por isso vale o estado de antes (`before`); conversa que não existia conta como aberta.
+ * IA da fila offline só na conversa que estava Aberta antes de a fila chegar (decisão do Renan, 01/12/2026):
+ * Aguardando, Resolvida ou arquivada fica sem classificar nem transcrever até alguém abrir (economiza tokens e
+ * tempo na abertura). A mensagem nova reabre a conversa, por isso vale o estado de antes (`before`); conversa
+ * que não existia nasce Aberta e conta como tal.
  */
-export const offlineAiAllowed = (before: ChatHead | null | undefined): boolean => !before || (before.status !== "resolvida" && !before.archived);
+export const offlineAiAllowed = (before: ChatHead | null | undefined): boolean => !before || (before.status === "aberta" && !before.archived);
 
 /**
  * Ao vivo: classifica, baixa e transcreve na hora e notifica, como sempre. Fila offline: guarda por conversa
