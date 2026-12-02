@@ -2,7 +2,7 @@
 // próprio Electron, mostra cada conta numa área própria da mesma janela e mantém tudo rodando
 // na bandeja quando a janela é fechada. Cada conta é uma instância separada (dados, auth e
 // configurações próprios); a troca de conta só alterna qual área aparece.
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, shell, Tray, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, powerMonitor, screen, shell, Tray, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from "electron";
 import { spawn } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -688,12 +688,14 @@ function createWindow() {
     active()?.view.webContents.focus();
   });
   window.on("resize", layout);
-  // Linux (X11): maximizar, encaixar ou tela cheia nem sempre emite "resize", ou emite antes de o
-  // tamanho mudar, e a conta fica presa na largura antiga. Refaz o layout depois que o WM aplica.
-  if (linux) {
-    const later = () => setTimeout(layout, 100);
-    for (const event of ["resize", "resized", "maximize", "unmaximize", "restore", "show", "enter-full-screen", "leave-full-screen"] as const) window.on(event as "resize", later);
-  }
+  // Maximizar, encaixar (Aero Snap), voltar da bandeja ou do minimizado e tela cheia nem sempre
+  // emitem "resize", ou emitem antes de o tamanho mudar, e a conta fica presa no tamanho antigo
+  // (faixa cinza embaixo ou do lado). Acontece no Linux (X11) e no Windows: refaz o layout depois
+  // que o sistema aplica o tamanho.
+  const later = () => setTimeout(layout, 100);
+  for (const event of ["resize", "resized", "maximize", "unmaximize", "restore", "show", "enter-full-screen", "leave-full-screen"] as const) window.on(event as "resize", later);
+  // Mudar a escala do monitor (notebook ligado/desligado da tela externa) também muda o tamanho real.
+  screen.on("display-metrics-changed", later);
   // Ctrl+1…9 troca de conta, de qualquer lugar da janela.
   const shortcuts = (wc: WebContents) =>
     wc.on("before-input-event", (event, input) => {
