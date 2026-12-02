@@ -453,6 +453,16 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
 });
 
 /** Trechos com `query` (sem acento nem caixa) no texto das bolhas dentro de `root`. */
+/**
+ * Centraliza a mensagem rolando só a lista. `scrollIntoView` rola também os ancestrais com
+ * overflow escondido (a moldura do app): a tela subia, sumia o cabeçalho e sobrava uma faixa
+ * cinza embaixo até recarregar.
+ */
+function centerRow(list: HTMLElement, row: HTMLElement) {
+  const top = list.scrollTop + row.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - row.offsetHeight) / 2;
+  list.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+
 function termRanges(root: HTMLElement, query: string): Range[] {
   const q = normalize(query);
   const ranges: Range[] = [];
@@ -2460,7 +2470,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     if (!hitId) return;
     const row = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(hitId)}"]`);
     if (row) {
-      row.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      centerRow(scroller.current!, row);
       return;
     }
     // Resultado fora do que está carregado: recarrega a conversa em volta dele.
@@ -2490,7 +2500,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       const row = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
       // Fora do que está carregado: recarrega em volta dela (o useLayoutEffect rola e destaca).
       if (!row) return void openAround(id).catch(() => notify("error", "Não foi possível abrir essa mensagem. Ela pode não estar salva neste computador."));
-      row.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+      centerRow(scroller.current!, row);
       flashRow(id, "message-row--flash");
     },
     [notify, flashRow, openAround],
