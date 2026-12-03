@@ -80,6 +80,16 @@
     ],
     "win": {
       "icon": "dist/icon.ico",
+      "extraResources": [
+        {
+          "from": "installer",
+          "to": "splash",
+          "filter": [
+            "splash.ps1",
+            "splash.gif"
+          ]
+        }
+      ],
       "target": [
         {
           "target": "nsis",

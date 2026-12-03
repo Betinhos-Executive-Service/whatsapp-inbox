@@ -1,0 +1,95 @@
+# Popup de atualização/instalação do WhatsApp Inbox no Windows, num processo à parte.
+#
+# Mostra installer/splash.gif (a cena de desktop/splash/index.html, gerada por
+# scripts/splash/make-splash.py) enquanto o instalador roda e o app está fechado. Roda no
+# powershell.exe, não no "WhatsApp Inbox.exe": o instalador encerra todos os processos com esse
+# nome (installer.nsh) e mataria a janela junto.
+#
+# Quem inicia: o app, logo antes de instalar uma atualização (desktop/updates.ts), e o instalador
+# na primeira instalação (customInit em installer.nsh).
+# Sinais, na pasta -Pasta (%TEMP%\whatsapp-inbox-splash):
+#   exibindo  gravado aqui quando a janela aparece; o app espera por ele antes de fechar.
+#   pronto    gravado pelo app novo ao abrir; a janela some. Sem ele, some em 2 minutos.
+# Um clique também fecha.
+param(
+  [string]$Pasta = (Join-Path $env:TEMP 'whatsapp-inbox-splash')
+)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace WaInbox -Name Nativo -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+'@
+
+$inicio = Get-Date
+$limite = $inicio.AddMinutes(2)
+New-Item -ItemType Directory -Force -Path $Pasta | Out-Null
+$pronto = Join-Path $Pasta 'pronto'
+
+# Nitidez em telas com escala: a janela segue os DPI reais e o GIF (2x) é reduzido com qualidade.
+[void][WaInbox.Nativo]::SetProcessDPIAware()
+$tela = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+$escala = $tela.DpiX / 96
+$tela.Dispose()
+
+# Lido para a memória: o arquivo não fica preso enquanto o instalador troca a pasta do app.
+$bytes = [System.IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'splash.gif'))
+$gif = [System.Drawing.Image]::FromStream((New-Object System.IO.MemoryStream(, $bytes)))
+$dimensao = New-Object System.Drawing.Imaging.FrameDimension($gif.FrameDimensionsList[0])
+$total = $gif.GetFrameCount($dimensao)
+$quadro = 0
+
+$janela = New-Object System.Windows.Forms.Form
+$janela.Text = 'WhatsApp Inbox'
+$janela.FormBorderStyle = 'None'
+$janela.StartPosition = 'CenterScreen'
+$janela.ShowInTaskbar = $false
+$janela.TopMost = $true
+$janela.BackColor = [System.Drawing.Color]::White
+$janela.ClientSize = New-Object System.Drawing.Size([int](440 * $escala), [int](264 * $escala))
+$janela.Cursor = [System.Windows.Forms.Cursors]::Default
+$janela.GetType().GetProperty('DoubleBuffered', [System.Reflection.BindingFlags]'NonPublic,Instance').SetValue($janela, $true, $null)
+
+$janela.Add_Paint({
+  param($s, $e)
+  $e.Graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $e.Graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+  [void]$gif.SelectActiveFrame($dimensao, $script:quadro)
+  $e.Graphics.DrawImage($gif, 0, 0, $janela.ClientSize.Width, $janela.ClientSize.Height)
+})
+
+$saindo = $false
+$fechar = { $script:saindo = $true }
+$janela.Add_Click($fechar)
+
+$janela.Add_Shown({
+  # Windows 11: cantos arredondados como os das janelas do sistema (no 10, sem efeito).
+  $redondo = 2
+  [void][WaInbox.Nativo]::DwmSetWindowAttribute($janela.Handle, 33, [ref]$redondo, 4)
+  Set-Content -LiteralPath (Join-Path $Pasta 'exibindo') -Value (Get-Date -Format o)
+})
+
+# Um relógio só (na thread da janela): troca o quadro a 20 por segundo, olha o sinal de pronto e,
+# ao sair, apaga a janela em 200 ms.
+$relogio = New-Object System.Windows.Forms.Timer
+$relogio.Interval = 50
+$passos = 0
+$relogio.Add_Tick({
+  if ($script:saindo) {
+    $janela.Opacity = [Math]::Max(0, $janela.Opacity - 0.25)
+    if ($janela.Opacity -le 0) { $relogio.Stop(); $janela.Close() }
+    return
+  }
+  $script:quadro = ($script:quadro + 1) % $total
+  $janela.Invalidate()
+  $script:passos++
+  if ($script:passos % 5 -eq 0) {
+    $sinal = Get-Item -LiteralPath $pronto -ErrorAction SilentlyContinue
+    if (($sinal -and $sinal.LastWriteTime -gt $inicio) -or (Get-Date) -gt $limite) { $script:saindo = $true }
+  }
+})
+$relogio.Start()
+
+[System.Windows.Forms.Application]::Run($janela)
+$gif.Dispose()

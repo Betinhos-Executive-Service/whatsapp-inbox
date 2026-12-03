@@ -19,6 +19,7 @@ import { bundlePaths, mediaToTemp, safeFileName } from "./files.ts";
 import { copyFilesToClipboard, warmFileClipboard } from "./clipboard-files.ts";
 import { isUrgent, notificationBody, notificationTitle, UnreadCounter } from "./notifications.ts";
 import type { RailAccount } from "./rail/rail.ts";
+import { afterStart } from "./splash.ts";
 import { setupUpdates } from "./updates.ts";
 import { LINK_SCHEMES, linkFromArgv, type WaLink } from "./wa-link.ts";
 
@@ -858,6 +859,8 @@ if (process.argv.includes(MCP_SERVER_ARG)) {
     }
     setupIpc();
     createWindow();
+    // Primeira abertura depois de atualizar: "Atualizado para vX" e fim do popup do instalador.
+    afterStart({ userData: userData(), hidden: startHidden });
     // Depois da suspensão a conexão com o WhatsApp costuma estar morta sem aviso: reconecta já.
     powerMonitor.on("resume", () => {
       for (const inst of instances.values()) inst.app?.wake();

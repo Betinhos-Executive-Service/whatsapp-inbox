@@ -4,7 +4,7 @@
 //                 o envia à release em rascunho criada por scripts/release.mjs prepare
 import { statSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
-import { copyFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, rm } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import * as esbuild from "esbuild";
 import { writeIcon, writePng } from "./icon.mjs";
@@ -78,6 +78,10 @@ await esbuild.build({
   logLevel: "warning",
 });
 await copyFile(resolve(root, "desktop/rail/index.html"), resolve(root, "dist/rail/index.html"));
+// Popup de atualização (desktop/splash.ts): página e fonte, sem passar pelo esbuild.
+await mkdir(resolve(root, "dist/splash"), { recursive: true });
+await copyFile(resolve(root, "desktop/splash/index.html"), resolve(root, "dist/splash/index.html"));
+await copyFile(resolve(root, "node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2"), resolve(root, "dist/splash/manrope.woff2"));
 console.log(`Build v${build.version} compilado em ${Math.round(performance.now() - started)} ms`);
 
 if (runOnly) {

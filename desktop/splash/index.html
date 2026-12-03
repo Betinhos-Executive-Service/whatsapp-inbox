@@ -1,0 +1,152 @@
+<!doctype html>
+<!--
+  Popup de atualização do app desktop (janela sem moldura, transparente, 440 x 264).
+  ?modo=atualizando   enquanto a versão nova é aplicada (a mesma cena vira o installer/splash.gif)
+  ?modo=atualizado&versao=X  na primeira abertura depois de atualizar; some sozinho
+  ?quadro=<segundos>  congela a animação nesse instante (usado por scripts/splash/make-splash.py)
+  Clique fecha. Sem dado de cliente: só a marca do app.
+-->
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'self'" />
+    <title>WhatsApp Inbox</title>
+    <style>
+      @font-face {
+        font-family: "Manrope";
+        src: url("manrope.woff2") format("woff2");
+        font-weight: 400 800;
+      }
+      :root {
+        --azul: #2159d2; /* --bt-color-action */
+        --tinta: #141a26;
+        --suave: #5b6475;
+        --borda: #e3e7ef;
+        --trilho: #e8edf7;
+        --ciclo: 2.4s;
+      }
+      * { box-sizing: border-box; margin: 0; }
+      html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+      body {
+        font-family: "Manrope", "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+        cursor: default;
+      }
+      .cartao {
+        position: absolute;
+        inset: 0;
+        border: 1px solid var(--borda);
+        border-radius: 8px;
+        background: linear-gradient(180deg, #f2f6fe 0%, #ffffff 62%);
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding-bottom: 6px;
+        animation: entra 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+      }
+      .marca { position: relative; width: 68px; height: 68px; margin-bottom: 20px; }
+      .marca svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .anel {
+        position: absolute;
+        inset: 0;
+        border-radius: 19px;
+        border: 2px solid var(--azul);
+        opacity: 0;
+        animation: anel var(--ciclo) cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+      }
+      .anel.dois { animation-delay: calc(var(--ciclo) / -2); }
+      .ponto { transform-box: fill-box; transform-origin: center; animation: digita 1.2s ease-in-out infinite; }
+      .ponto:nth-child(2) { animation-delay: -1s; }
+      .ponto:nth-child(3) { animation-delay: -0.8s; }
+      .check { display: none; stroke-dasharray: 20; stroke-dashoffset: 20; }
+      h1 { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; color: var(--tinta); }
+      p { margin-top: 6px; font-size: 13px; font-weight: 500; color: var(--suave); }
+      .barra { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--trilho); overflow: hidden; }
+      .barra i {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 34%;
+        border-radius: 3px;
+        background: var(--azul);
+        animation: corre 1.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+      }
+
+      /* Depois de atualizar: o balão mostra um check, a barra se completa e o popup some. */
+      .atualizado .ponto, .atualizado .anel { display: none; }
+      .atualizado .check { display: inline; animation: risca 0.45s 0.15s cubic-bezier(0.65, 0, 0.35, 1) forwards; }
+      .atualizado .barra i { width: 100%; left: 0; animation: completa 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+      .atualizado.cartao { animation: entra 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both, sai 0.35s 2.1s ease-in forwards; }
+
+      @keyframes entra { from { opacity: 0; transform: scale(0.97); } }
+      @keyframes sai { to { opacity: 0; transform: scale(0.98); } }
+      @keyframes anel {
+        0% { opacity: 0.32; transform: scale(1); }
+        100% { opacity: 0; transform: scale(1.55); }
+      }
+      @keyframes digita {
+        0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+        30% { transform: translateY(-2.2px); opacity: 1; }
+      }
+      @keyframes corre {
+        from { left: -34%; }
+        to { left: 100%; }
+      }
+      @keyframes completa { from { transform: scaleX(0.3); transform-origin: left; } to { transform: scaleX(1); transform-origin: left; } }
+      @keyframes risca { to { stroke-dashoffset: 0; } }
+
+      @media (prefers-reduced-motion: reduce) {
+        .anel { display: none; }
+        .ponto { animation-duration: 2.4s; }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="cartao" id="cartao" title="Clique para fechar">
+      <div class="marca" aria-hidden="true">
+        <span class="anel"></span>
+        <span class="anel dois"></span>
+        <!-- Mesma geometria do ícone (scripts/icon.mjs): bloco azul de cantos 11/40 e balão branco. -->
+        <svg viewBox="0 0 40 40">
+          <rect width="40" height="40" rx="11" fill="#2159d2" />
+          <rect x="8.8" y="10" width="22.4" height="16.4" rx="4.4" fill="#fff" />
+          <polygon points="12,24 12,32 19.2,25.6" fill="#fff" />
+          <g fill="#2159d2">
+            <circle class="ponto" cx="14.6" cy="18.2" r="1.9" />
+            <circle class="ponto" cx="20" cy="18.2" r="1.9" />
+            <circle class="ponto" cx="25.4" cy="18.2" r="1.9" />
+          </g>
+          <path class="check" d="M14.6 18.4l3.6 3.4 7.2-7" fill="none" stroke="#2159d2" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </div>
+      <h1 id="titulo">Atualizando o WhatsApp Inbox</h1>
+      <p id="detalhe">Leva só alguns segundos. O app abre sozinho.</p>
+      <div class="barra" aria-hidden="true"><i></i></div>
+    </main>
+    <script>
+      const q = new URLSearchParams(location.search);
+      const cartao = document.getElementById("cartao");
+      if (q.get("modo") === "atualizado") {
+        const versao = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(q.get("versao") ?? "") ? `v${q.get("versao")}` : "a versão nova";
+        cartao.classList.add("atualizado");
+        document.getElementById("titulo").textContent = `Atualizado para ${versao}`;
+        document.getElementById("detalhe").textContent = "Tudo pronto.";
+      }
+      cartao.addEventListener("click", () => window.close());
+      const quadro = Number(q.get("quadro"));
+      if (q.has("quadro") && Number.isFinite(quadro)) {
+        // Captura quadro a quadro: sem entrada, todas as animações paradas no mesmo instante.
+        // Cantos retos: no instalador quem arredonda é o Windows 11 (DWM).
+        cartao.style.animation = "none";
+        cartao.style.borderRadius = "0";
+        for (const a of document.getAnimations()) {
+          a.pause();
+          a.currentTime = quadro * 1000;
+        }
+      }
+    </script>
+  </body>
+</html>
