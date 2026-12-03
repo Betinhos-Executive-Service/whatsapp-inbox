@@ -54,7 +54,7 @@ jobs:
         shell: powershell
         run: |
           $pasta = Join-Path $env:RUNNER_TEMP 'splash'
-          $p = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'installer\splash.ps1', '-Pasta', $pasta
+          $p = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'installer\splash.ps1', '-Pasta', $pasta
           $fim = (Get-Date).AddSeconds(30)
           while (-not (Test-Path "$pasta\exibindo")) {
             if ($p.HasExited) { throw "splash.ps1 terminou antes de aparecer (código $($p.ExitCode))." }
@@ -69,9 +69,14 @@ jobs:
           $g.CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
           New-Item -ItemType Directory -Force -Path prova | Out-Null
           $img.Save("$PWD\prova\splash-windows.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          Start-Sleep -Milliseconds 400
+          $g.CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
+          $img.Save("$PWD\prova\splash-windows-2.png", [System.Drawing.Imaging.ImageFormat]::Png)
           # O app novo grava "pronto" ao abrir: o popup tem de sumir sozinho.
           Set-Content -LiteralPath "$pasta\pronto" -Value (Get-Date -Format o)
-          if (-not $p.WaitForExit(5000)) { $p.Kill(); throw 'O popup não fechou com o sinal "pronto".' }
+          $ok = $p.WaitForExit(5000)
+          Copy-Item "$pasta\*" prova\ -ErrorAction SilentlyContinue
+          if (-not $ok) { $p.Kill(); throw 'O popup não fechou com o sinal "pronto".' }
           "Popup apareceu e fechou com o sinal pronto."
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}

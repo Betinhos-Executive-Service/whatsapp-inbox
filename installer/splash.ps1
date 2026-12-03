@@ -76,17 +76,24 @@ $relogio = New-Object System.Windows.Forms.Timer
 $relogio.Interval = 50
 $passos = 0
 $relogio.Add_Tick({
-  if ($script:saindo) {
-    $janela.Opacity = [Math]::Max(0, $janela.Opacity - 0.25)
-    if ($janela.Opacity -le 0) { $relogio.Stop(); $janela.Close() }
-    return
-  }
-  $script:quadro = ($script:quadro + 1) % $total
-  $janela.Invalidate()
-  $script:passos++
-  if ($script:passos % 5 -eq 0) {
-    $sinal = Get-Item -LiteralPath $pronto -ErrorAction SilentlyContinue
-    if (($sinal -and $sinal.LastWriteTime -gt $inicio) -or (Get-Date) -gt $limite) { $script:saindo = $true }
+  try {
+    if ($script:saindo) {
+      $janela.Opacity = [Math]::Max(0, $janela.Opacity - 0.25)
+      if ($janela.Opacity -le 0) { $relogio.Stop(); $janela.Close() }
+      return
+    }
+    $script:quadro = ($script:quadro + 1) % $total
+    $janela.Invalidate()
+    $script:passos++
+    if ($script:passos % 5 -eq 0) {
+      $sinal = Get-Item -LiteralPath $pronto -ErrorAction SilentlyContinue
+      if (($sinal -and $sinal.LastWriteTime -gt $inicio) -or (Get-Date) -gt $limite) { $script:saindo = $true }
+    }
+  } catch {
+    # Erro no relógio: registra e fecha, para a janela nunca ficar presa na tela.
+    Add-Content -LiteralPath (Join-Path $Pasta 'erro.log') -Value "$(Get-Date -Format o) $_"
+    $relogio.Stop()
+    $janela.Close()
   }
 })
 $relogio.Start()
