@@ -75,7 +75,7 @@ jobs:
           # O app novo grava "pronto" ao abrir: o popup tem de sumir sozinho.
           Set-Content -LiteralPath "$pasta\pronto" -Value (Get-Date -Format o)
           $ok = $p.WaitForExit(5000)
-          Copy-Item "$pasta\*" prova\ -ErrorAction SilentlyContinue
+          Copy-Item "$pasta\*" prova\ -ErrorAction SilentlyContinue; Get-Content "$pasta\splash.log" -ErrorAction SilentlyContinue
           if (-not $ok) { $p.Kill(); throw 'O popup não fechou com o sinal "pronto".' }
           "Popup apareceu e fechou com o sinal pronto."
       - uses: actions/upload-artifact@v4

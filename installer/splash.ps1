@@ -1,4 +1,4 @@
-# Popup de atualização/instalação do WhatsApp Inbox no Windows, num processo à parte.
+﻿# Popup de atualização/instalação do WhatsApp Inbox no Windows, num processo à parte.
 #
 # Mostra installer/splash.gif (a cena de desktop/splash/index.html, gerada por
 # scripts/splash/make-splash.py) enquanto o instalador roda e o app está fechado. Roda no
@@ -22,10 +22,16 @@ Add-Type -Namespace WaInbox -Name Nativo -MemberDefinition @'
 [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 '@
 
-$inicio = Get-Date
-$limite = $inicio.AddMinutes(2)
+$limite = (Get-Date).AddMinutes(2)
 New-Item -ItemType Directory -Force -Path $Pasta | Out-Null
 $pronto = Join-Path $Pasta 'pronto'
+$log = Join-Path $Pasta 'splash.log'
+function Registra([string]$texto) {
+  try { Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) $texto" } catch { }
+}
+# Sinal velho (de outra atualização) não fecha esta janela.
+Remove-Item -LiteralPath $pronto -Force -ErrorAction SilentlyContinue
+Registra 'abrindo'
 
 # Nitidez em telas com escala: a janela segue os DPI reais e o GIF (2x) é reduzido com qualidade.
 [void][WaInbox.Nativo]::SetProcessDPIAware()
@@ -68,6 +74,7 @@ $janela.Add_Shown({
   $redondo = 2
   [void][WaInbox.Nativo]::DwmSetWindowAttribute($janela.Handle, 33, [ref]$redondo, 4)
   Set-Content -LiteralPath (Join-Path $Pasta 'exibindo') -Value (Get-Date -Format o)
+  Registra 'exibindo'
 })
 
 # Um relógio só (na thread da janela): troca o quadro a 20 por segundo, olha o sinal de pronto e,
@@ -86,12 +93,12 @@ $relogio.Add_Tick({
     $janela.Invalidate()
     $script:passos++
     if ($script:passos % 5 -eq 0) {
-      $sinal = Get-Item -LiteralPath $pronto -ErrorAction SilentlyContinue
-      if (($sinal -and $sinal.LastWriteTime -gt $inicio) -or (Get-Date) -gt $limite) { $script:saindo = $true }
+      if ([System.IO.File]::Exists($pronto)) { Registra 'sinal pronto'; $script:saindo = $true }
+      elseif ((Get-Date) -gt $limite) { Registra 'tempo esgotado'; $script:saindo = $true }
     }
   } catch {
     # Erro no relógio: registra e fecha, para a janela nunca ficar presa na tela.
-    Add-Content -LiteralPath (Join-Path $Pasta 'erro.log') -Value "$(Get-Date -Format o) $_"
+    Registra "erro no relógio: $_"
     $relogio.Stop()
     $janela.Close()
   }
@@ -99,4 +106,6 @@ $relogio.Add_Tick({
 $relogio.Start()
 
 [System.Windows.Forms.Application]::Run($janela)
+Registra 'fechou'
 $gif.Dispose()
+[Environment]::Exit(0)
