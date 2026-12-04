@@ -1289,6 +1289,24 @@ const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, lo
   );
 });
 
+/** A pessoa está olhando o app: janela visível e em foco. Fora disso, a conversa aberta não se marca como lida. */
+function useAttending() {
+  const read = () => document.visibilityState === "visible" && document.hasFocus();
+  const [attending, setAttending] = useState(read);
+  useEffect(() => {
+    const update = () => setAttending(read());
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", update);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, []);
+  return attending;
+}
+
 function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, notify, onChat, onOpen, quickReplies, onSetupAi, sendTyping, focus, privateReply, onPrivateReply, onContact, incoming, onIncoming }: {
   /** Arquivos soltos sobre esta conversa na lista: entram na bandeja de anexos. */
   incoming: IncomingFiles | null;
@@ -1763,15 +1781,18 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   }, [messages]);
 
   // Abrir lê a conversa; com ela aberta, só mensagem nova lê de novo. Marcada como não lida no celular enquanto
-  // aberta, fica marcada (ler na hora desfaria a marca no celular).
+  // aberta, fica marcada (ler na hora desfaria a marca no celular). Sem a pessoa olhando (janela atrás, em outra tela
+  // ou minimizada), espera o foco: ler na hora fechava o toast da mensagem logo depois de ele aparecer.
+  const attending = useAttending();
   const openedJid = useRef<string | null>(null);
   useEffect(() => {
+    if (!attending) return;
     const opened = openedJid.current !== chat.jid;
     openedJid.current = chat.jid;
     if (chat.unread <= 0 && !(opened && chat.markedUnread)) return;
     onChat({ ...chat, unread: 0, markedUnread: false });
     api.read(chat.jid).then(onChat).catch(() => undefined);
-  }, [chat.jid, chat.unread, chat.markedUnread, onChat]);
+  }, [attending, chat.jid, chat.unread, chat.markedUnread, onChat]);
 
   // Estável entre renders para o memo de <Messages>; lê a lista atual pela ref.
   const oldestAt = useRef<number | null>(null);
