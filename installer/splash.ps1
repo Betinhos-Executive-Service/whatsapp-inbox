@@ -77,16 +77,18 @@ $janela.Add_Shown({
   Registra 'exibindo'
 })
 
-# Um relógio só (na thread da janela): troca o quadro a 20 por segundo, olha o sinal de pronto e,
-# ao sair, apaga a janela em 200 ms.
+# Um relógio só (na thread da janela): troca o quadro a 20 por segundo e olha o sinal de pronto.
 $relogio = New-Object System.Windows.Forms.Timer
 $relogio.Interval = 50
 $passos = 0
 $relogio.Add_Tick({
   try {
     if ($script:saindo) {
-      $janela.Opacity = [Math]::Max(0, $janela.Opacity - 0.25)
-      if ($janela.Opacity -le 0) { $relogio.Stop(); $janela.Close() }
+      # Fecha direto: esmaecer pela Opacity no relógio nunca chegava ao fim no Windows do CI.
+      # Na atualização, o popup "Atualizado" do app já cobre esta janela quando ela some.
+      $relogio.Stop()
+      $janela.Close()
+      [System.Windows.Forms.Application]::ExitThread()
       return
     }
     $script:quadro = ($script:quadro + 1) % $total
