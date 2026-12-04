@@ -144,6 +144,8 @@ const STATUS_ICON_SM: Record<Status, ReactNode> = {
   resolvida: <Check size={14} strokeWidth={3} aria-hidden />,
 };
 const PAGE = 200;
+/** Quanto a conversa espera o celular mandar as mensagens anteriores pedidas. */
+const PHONE_HISTORY_WAIT = 30_000;
 
 type Toast = { id: number; kind: "error" | "success"; text: string; action?: { label: string; run: () => void } };
 
@@ -1041,7 +1043,7 @@ function UnreadDivider({ count }: { count: number }) {
   );
 }
 
-const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, loadingMore, chatName, canAct, targetId, hitId, onReply, onDelete, onCopy, onAuthor, onJump, onReact, onForward, onEdit, onRetry, onDiscard, onMenu, selected, onToggleSelect, onOpenContact, onSaveContact, onCopyText, rich, unreadMark, mentionNames }: {
+const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, loadingMore, onPhone, askingPhone, chatName, canAct, targetId, hitId, onReply, onDelete, onCopy, onAuthor, onJump, onReact, onForward, onEdit, onRetry, onDiscard, onMenu, selected, onToggleSelect, onOpenContact, onSaveContact, onCopyText, rich, unreadMark, mentionNames }: {
   /** Nomes conhecidos (participantes do grupo), para "@Nome Sobrenome" destacar inteiro. */
   mentionNames?: readonly string[];
   /** Faixa "N mensagens não lidas" antes desta mensagem (fica até sair da conversa). */
@@ -1051,6 +1053,9 @@ const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, lo
   messages: Message[];
   isGroup: boolean;
   hasMore: boolean;
+  /** Sem mais nada guardado aqui: pede as anteriores ao celular (null = desconectado). */
+  onPhone: (() => void) | null;
+  askingPhone: boolean;
   onMore: () => void;
   loadingMore: boolean;
   chatName: string;
@@ -1088,10 +1093,16 @@ const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, lo
   const names = useMemo(() => [...(mentionNames ?? []), ...authorKey.split("\n").filter(Boolean)], [mentionNames, authorKey]);
   return (
     <>
-      {hasMore && (
+      {hasMore ? (
         <Button variant="ghost" size="compact" className="messages__more" onClick={onMore} loading={loadingMore}>
           Carregar mensagens anteriores
         </Button>
+      ) : (
+        onPhone && (
+          <Button variant="ghost" size="compact" className="messages__more" onClick={onPhone} loading={askingPhone}>
+            {askingPhone ? "Pedindo ao celular…" : "Buscar mensagens anteriores no celular"}
+          </Button>
+        )
       )}
       {messages.map((m, i) => {
         const prev = messages[i - 1];
@@ -1310,6 +1321,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   messagesRef.current = messages;
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [askingPhone, setAskingPhone] = useState(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [classifying, setClassifying] = useState(false);
@@ -1781,6 +1793,34 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       notify("error", (e as Error).message);
     } finally {
       setLoadingMore(false);
+    }
+  }, [chat.jid, notify]);
+
+  // Histórico do celular: o pedido sai na hora e as mensagens chegam depois, em lote. Confere a cada
+  // 3 s se apareceu algo antes da mais antiga; em 30 s sem nada, avisa. A conversa troca = componente novo.
+  const askPhone = useCallback(async () => {
+    const before = oldestAt.current;
+    if (before === null) return;
+    setAskingPhone(true);
+    try {
+      await api.fetchOlder(chat.jid);
+      for (let waited = 0; waited < PHONE_HISTORY_WAIT && mounted.current; waited += 3000) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const older = await api.messages(chat.jid, before).catch(() => [] as Message[]);
+        if (!mounted.current || !older.length) continue;
+        keepOffset.current = scroller.current ? scroller.current.scrollHeight - scroller.current.scrollTop : null;
+        setHasMore(older.length >= 80);
+        setMessages((list) => {
+          const known = new Set((list ?? []).map((x) => x.id));
+          return [...older.filter((x) => !known.has(x.id)), ...(list ?? [])];
+        });
+        return;
+      }
+      if (mounted.current) notify("error", "O celular não mandou mensagens anteriores. Ele precisa estar online; se a conversa começou aqui, não há mais.");
+    } catch (e) {
+      notify("error", (e as Error).message);
+    } finally {
+      if (mounted.current) setAskingPhone(false);
     }
   }, [chat.jid, notify]);
 
@@ -2735,6 +2775,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
             hasMore={hasMore}
             onMore={loadMore}
             loadingMore={loadingMore}
+            onPhone={connected ? askPhone : null}
+            askingPhone={askingPhone}
             chatName={chat.name}
             canAct={connected}
             targetId={editing?.id ?? replyTo?.id ?? null}

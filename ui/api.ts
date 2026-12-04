@@ -322,6 +322,8 @@ export const api = {
   messages: (jid: string, before?: number) =>
     request<Message[]>("GET", `${chatPath(jid)}/messages${before ? `?before=${before}` : ""}`),
   read: (jid: string) => request<Chat>("POST", `${chatPath(jid)}/read`, {}),
+  /** Pede ao celular mensagens anteriores à mais antiga guardada; elas chegam depois, pelo histórico. */
+  fetchOlder: (jid: string) => request<{ requested: boolean }>("POST", `${chatPath(jid)}/history`, {}),
   pendingDraft: (jid: string) => request<PendingDraft>("GET", `${chatPath(jid)}/pending-draft`),
   sendPendingDraft: (jid: string) => request<Chat>("POST", `${chatPath(jid)}/pending-draft/send`, {}),
   clearPendingDraft: (jid: string) => request<Chat>("DELETE", `${chatPath(jid)}/pending-draft`, {}),
