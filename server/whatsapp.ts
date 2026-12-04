@@ -25,7 +25,7 @@ import makeWASocket, {
   type WASocket,
 } from "@whiskeysockets/baileys";
 import { presenceOf, type Presence } from "./presence.ts";
-import { albumParentId } from "./text.ts";
+import { albumParentId, type MediaRef } from "./text.ts";
 import { albumCounts } from "./media.ts";
 import pino from "pino";
 import QRCode from "qrcode";
@@ -100,6 +100,10 @@ const UNORDERED_EVENTS = new Set<keyof BaileysEventMap>(["connection.update", "c
 const sentHere = (m: WAMessage) => !!m.key?.fromMe && m.status === proto.WebMessageInfo.Status.PENDING;
 /** A agenda é pedida de novo a cada 6 h: nomes salvos no celular depois chegam sozinhos. */
 const CONTACTS_RESYNC_MS = 6 * 60 * 60 * 1000;
+/** Tempo máximo esperando o celular subir de novo uma mídia expirada. */
+const REUPLOAD_WAIT = 30_000;
+/** Mensagens antigas pedidas ao celular por vez (o WhatsApp Web pede 50). */
+const HISTORY_PAGE = 50;
 /**
  * O Baileys descarta as respostas rápidas do WhatsApp Business ("unprocessable update"), mas avisa no
  * log de debug. O logger fica mudo e só repassa essas ações a quem estiver ouvindo.
@@ -1668,6 +1672,51 @@ export class WhatsApp extends EventEmitter<{
     const ref = this.store.messageKey(jid, id);
     if (!ref) throw new Error("Mensagem não encontrada.");
     return { remoteJid: ref.rawJid, id, fromMe: ref.fromMe, ...(ref.participant ? { participant: ref.participant } : {}) };
+  }
+
+  /**
+   * Mídia expirada no servidor do WhatsApp: pede ao celular para subir o arquivo de novo e grava o
+   * caminho novo. Só funciona com o celular online e se ele ainda tiver o arquivo.
+   */
+  async reuploadMedia(jid: string, id: string, ref: MediaRef): Promise<{ directPath: string; url: string }> {
+    const sock = this.ready();
+    const field = `${ref.type}Message`;
+    const message: WAMessage = {
+      key: this.keyOf(jid, id),
+      message: { [field]: { mediaKey: Buffer.from(ref.mediaKey, "base64"), directPath: ref.directPath, url: ref.url, mimetype: ref.mimetype } },
+    };
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("O celular não respondeu. Deixe-o online com o WhatsApp aberto e tente de novo.")), REUPLOAD_WAIT);
+    });
+    let updated: WAMessage;
+    try {
+      updated = await Promise.race([sock.updateMediaMessage(message), timeout]);
+    } catch (error) {
+      if ((error as { output?: { statusCode?: number } }).output?.statusCode === 404) {
+        throw new Error("O celular não tem mais esta mídia.");
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+    const content = (updated.message as Record<string, { directPath?: string | null; url?: string | null }> | null | undefined)?.[field];
+    if (!content?.directPath || !content.url) throw new Error("O celular não devolveu a mídia.");
+    this.store.updateMediaPath(jid, id, content.directPath, content.url);
+    return { directPath: content.directPath, url: content.url };
+  }
+
+  /**
+   * Pede ao celular até `count` mensagens anteriores à mais antiga guardada. A resposta não volta aqui:
+   * chega depois pelo "messaging-history.set" (tipo ON_DEMAND), que já grava e avisa a tela com "reload".
+   * Devolve false quando não há mensagem guardada para servir de ponto de partida.
+   */
+  async fetchOlder(jid: string, count = HISTORY_PAGE): Promise<boolean> {
+    const sock = this.ready();
+    const oldest = this.store.oldestMessageKey(jid);
+    if (!oldest) return false;
+    await sock.fetchMessageHistory(count, this.keyOf(jid, oldest.id), oldest.at);
+    return true;
   }
 
   /** Estrela: vai para o celular pela sincronização; sem a chave, fica só aqui. Devolve se sincronizou. */

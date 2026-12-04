@@ -1162,6 +1162,12 @@ export class Store {
     return r ? this.messageKey(jid, String(r.id)) : null;
   }
 
+  /** Mensagem mais antiga guardada (sem avisos do app, que não existem no WhatsApp): ponto de partida para pedir histórico ao celular. */
+  oldestMessageKey(jid: string): MessageKeyRef | null {
+    const r = this.q("select id from messages where chat_jid = ? and kind <> 'system' order by at asc, rowid asc limit 1").get(jid) as Row | undefined;
+    return r ? this.messageKey(jid, String(r.id)) : null;
+  }
+
   /** Apagada para todos: o conteúdo fica guardado (para "Ver mensagem"), a tela mostra o aviso. Devolve a mensagem atualizada. */
   markRevoked(jid: string, id: string): Message | null {
     return this.tx(() => {
@@ -1529,6 +1535,14 @@ export class Store {
   getMediaRef(jid: string, id: string): string | null {
     const r = this.q("select media from messages where chat_jid = ? and id = ?").get(jid, id) as Row | undefined;
     return typeof r?.media === "string" ? r.media : null;
+  }
+
+  /** Caminho novo depois que o celular subiu a mídia expirada de novo; a chave não muda. */
+  updateMediaPath(jid: string, id: string, directPath: string, url: string): void {
+    const ref = this.getMediaRef(jid, id);
+    if (!ref) return;
+    const media = { ...(JSON.parse(ref) as Record<string, unknown>), directPath, url };
+    this.q("update messages set media = ? where chat_jid = ? and id = ?").run(JSON.stringify(media), jid, id);
   }
 
   // ---- aprendizado do Jev

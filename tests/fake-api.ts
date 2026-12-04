@@ -50,6 +50,7 @@ export function fakeApi(store: Store, over: Partial<Api> = {}): Api {
     profile: async () => ({}),
     photo: async () => null,
     markRead: async () => undefined,
+    fetchOlder: async () => true,
     syncArchive: () => undefined,
     syncMute: () => undefined,
     syncPin: () => undefined,

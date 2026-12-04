@@ -23,7 +23,7 @@ import { readPrefs, savePrefs, type Prefs } from "./prefs.ts";
 import { DEFAULT_USD_BRL, estimateCostUsd, type Provider as UsageProvider, type TokenUsage, type UsageKind } from "./pricing.ts";
 import { JEV_MODEL, type Jev } from "./jev.ts";
 import type { ConnectionState, OutgoingFile, WhatsApp } from "./whatsapp.ts";
-import { FORWARDED_MANY } from "./text.ts";
+import { FORWARDED_MANY, type MediaRef } from "./text.ts";
 import { exportFileName, renderExport } from "./export.ts";
 import { zipSync } from "./zip.ts";
 import { writeFile } from "node:fs/promises";
@@ -541,10 +541,15 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     return wa;
   }
 
-  async function readMedia(jid: string, id: string) {
+  /**
+   * `recover`: se a mídia expirou no WhatsApp, pede ao celular para reenviar. Só quando alguém abre
+   * a mídia na tela; export e pré-download não esperam o celular.
+   */
+  async function readMedia(jid: string, id: string, recover = false) {
     const ref = store.getMediaRef(jid, id);
     if (!ref) throw new Error("Esta mensagem não tem mídia salva. Mídias recebidas antes desta versão não podem ser abertas.");
-    return loadMedia(join(options.dataDir, "media"), jid, id, ref);
+    const reupload = recover && wa ? (media: MediaRef) => connected().reuploadMedia(jid, id, media) : undefined;
+    return loadMedia(join(options.dataDir, "media"), jid, id, ref, reupload);
   }
 
   /** Texto do áudio: do cache, ou transcreve na Groq e guarda. */
@@ -792,6 +797,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       if (readPrefs(store).sendTyping) await wa?.typing(jid, state);
     },
     markRead,
+    fetchOlder: (jid) => connected().fetchOlder(jid),
     syncArchive: (jid, archived) => {
       wa?.setArchived(jid, archived).catch((e: Error) => console.warn(`Arquivar no celular falhou: ${e.message}`));
     },
@@ -964,7 +970,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         broadcast("ai", aiState());
       },
     },
-    media: readMedia,
+    media: (jid, id) => readMedia(jid, id, true),
     transcribe,
     transcribeRecording: (body, mimetype) => {
       const key = groqKey();

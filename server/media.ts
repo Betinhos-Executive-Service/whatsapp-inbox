@@ -58,29 +58,33 @@ export async function cacheMedia(dir: string, chatJid: string, id: string, mimet
 
 /**
  * Baixa e decifra a mídia uma vez e guarda em data/media; as próximas aberturas vêm do disco.
- * Mídia muito antiga pode ter expirado no WhatsApp: aí o download falha com 404/410.
+ * Mídia muito antiga pode ter expirado no WhatsApp: aí o download falha com 404/410 e, com
+ * `reupload`, o celular é pedido para subir o arquivo de novo antes de uma segunda tentativa.
  */
 type Loaded = { body: Buffer; mimetype: string; fileName: string | null };
+/** Pede ao celular para reenviar a mídia ao servidor; devolve o caminho novo. */
+export type Reupload = (ref: MediaRef) => Promise<{ directPath: string; url: string }>;
+type Download = (ref: MediaRef) => Promise<Buffer>;
 const inflight = new Map<string, Promise<Loaded>>();
 
-export function loadMedia(dir: string, chatJid: string, id: string, refJson: string): Promise<Loaded> {
+export function loadMedia(dir: string, chatJid: string, id: string, refJson: string, reupload?: Reupload, download: Download = downloadRef): Promise<Loaded> {
   const key = `${dir}|${chatJid}|${id}`;
   let job = inflight.get(key);
   if (!job) {
-    job = fetchMedia(dir, chatJid, id, refJson).finally(() => inflight.delete(key));
+    job = fetchMedia(dir, chatJid, id, refJson, download, reupload).finally(() => inflight.delete(key));
     inflight.set(key, job);
   }
   return job;
 }
 
-async function fetchMedia(dir: string, chatJid: string, id: string, refJson: string): Promise<Loaded> {
-  const ref = JSON.parse(refJson) as MediaRef;
-  const file = mediaFile(dir, chatJid, id, ref.mimetype);
-  try {
-    return { body: await readFile(file), mimetype: ref.mimetype, fileName: ref.fileName };
-  } catch {
-    // ainda não está no disco
-  }
+/** O servidor de mídia do WhatsApp responde 404/410 quando o arquivo já saiu de lá. */
+export function isExpiredMedia(error: unknown): boolean {
+  const e = error as { status?: unknown; output?: { statusCode?: unknown } } | null;
+  const status = e?.status ?? e?.output?.statusCode;
+  return status === 404 || status === 410;
+}
+
+async function downloadRef(ref: MediaRef): Promise<Buffer> {
   const { downloadContentFromMessage } = await import("@whiskeysockets/baileys");
   const stream = await downloadContentFromMessage(
     { mediaKey: Buffer.from(ref.mediaKey, "base64"), directPath: ref.directPath, url: ref.url },
@@ -88,7 +92,24 @@ async function fetchMedia(dir: string, chatJid: string, id: string, refJson: str
   );
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(chunk as Buffer);
-  const body = Buffer.concat(chunks);
+  return Buffer.concat(chunks);
+}
+
+async function fetchMedia(dir: string, chatJid: string, id: string, refJson: string, download: Download, reupload?: Reupload): Promise<Loaded> {
+  const ref = JSON.parse(refJson) as MediaRef;
+  const file = mediaFile(dir, chatJid, id, ref.mimetype);
+  try {
+    return { body: await readFile(file), mimetype: ref.mimetype, fileName: ref.fileName };
+  } catch {
+    // ainda não está no disco
+  }
+  let body: Buffer;
+  try {
+    body = await download(ref);
+  } catch (error) {
+    if (!reupload || !isExpiredMedia(error)) throw error;
+    body = await download({ ...ref, ...(await reupload(ref)) });
+  }
   mkdirSync(dir, { recursive: true });
   await writeFile(`${file}.part`, body);
   await rename(`${file}.part`, file);

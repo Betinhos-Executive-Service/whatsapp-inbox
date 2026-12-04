@@ -65,3 +65,42 @@ test("mídias da conversa: links, busca por nome do arquivo e filtro enviado/rec
   assert.deepEqual(s.listMedia(PN, "links", null).map((m) => m.id), ["l2", "l1"]);
   assert.deepEqual(s.listMedia(PN, "links", null, { q: "maps" }).map((m) => m.id), ["l1"]);
 });
+
+test("mídia expirada (404/410): pede reenvio ao celular e baixa de novo pelo caminho novo", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { loadMedia, isExpiredMedia } = await import("../server/media.ts");
+  const dir = mkdtempSync(join(tmpdir(), "media-"));
+  const ref = JSON.stringify({ type: "image", mediaKey: "AQID", directPath: "/velho", url: "https://x/velho", mimetype: "image/jpeg", fileName: null, size: 3 });
+  const paths: (string | null)[] = [];
+  const download = async (r: { directPath: string | null }) => {
+    paths.push(r.directPath);
+    if (r.directPath === "/velho") throw Object.assign(new Error("gone"), { output: { statusCode: 410 } });
+    return Buffer.from("ok");
+  };
+  let asked = 0;
+  const reupload = async () => (asked++, { directPath: "/novo", url: "https://x/novo" });
+  try {
+    const got = await loadMedia(dir, PN, "m1", ref, reupload, download);
+    assert.equal(got.body.toString(), "ok");
+    assert.deepEqual(paths, ["/velho", "/novo"]);
+    assert.equal(asked, 1);
+    // Sem reenvio (export, pré-download), o erro de expirada sobe como antes.
+    await assert.rejects(loadMedia(dir, PN, "m2", ref, undefined, download), /gone/);
+    // Outro erro (rede, 500) não pede reenvio ao celular.
+    const fail = async () => { throw Object.assign(new Error("500"), { output: { statusCode: 500 } }); };
+    await assert.rejects(loadMedia(dir, PN, "m3", ref, reupload, fail), /500/);
+    assert.equal(asked, 1);
+    assert.ok(isExpiredMedia({ status: 404 }) && !isExpiredMedia(new Error("x")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("updateMediaPath: grava o caminho novo e mantém a chave", () => {
+  const s = new Store(":memory:");
+  s.addMessage({ chatJid: PN, id: "a", rawJid: PN, fromMe: false, at: 1, text: "[Imagem]", kind: "image", media: JSON.stringify({ type: "image", mediaKey: "k", directPath: "/velho", url: "u1", mimetype: "image/jpeg" }) }, true);
+  s.updateMediaPath(PN, "a", "/novo", "u2");
+  assert.deepEqual(JSON.parse(s.getMediaRef(PN, "a")!), { type: "image", mediaKey: "k", directPath: "/novo", url: "u2", mimetype: "image/jpeg" });
+});

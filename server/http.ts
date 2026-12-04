@@ -99,6 +99,8 @@ export type Api = {
   watch: (jid: string) => Promise<void>;
   typing: (jid: string, state: "composing" | "paused") => Promise<void>;
   markRead: (jid: string) => Promise<void>;
+  /** Pede ao celular mensagens anteriores à mais antiga guardada; false = nada guardado para partir. */
+  fetchOlder: (jid: string) => Promise<boolean>;
   /** Leva ao celular o arquivar/desarquivar feito aqui (sem bloquear a tela). */
   syncArchive: (jid: string, archived: boolean) => void;
   syncMute: (jid: string, until: number | null) => void;
@@ -568,6 +570,15 @@ export function createHandler(api: Api) {
         const before = Number(url.searchParams.get("before")) || null;
         const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit")) || 80));
         return json(res, 200, store.listMessages(jid, before, limit));
+      }
+      // Histórico no celular: o pedido sai agora, as mensagens chegam depois pelo "reload".
+      if (action === "/history" && method === "POST") {
+        await readJson(req);
+        const requested = await api.fetchOlder(jid).catch((error: Error) => {
+          throw new HttpError(409, error.message);
+        });
+        if (!requested) throw new HttpError(409, "Ainda não há mensagem nesta conversa para buscar as anteriores.");
+        return json(res, 202, { requested: true });
       }
       if (action === "/read" && method === "POST") {
         await api.markRead(jid);
