@@ -64,12 +64,29 @@ export async function handOffToInstaller(log: (message: string) => void): Promis
     if (!existsSync(script)) throw new Error(`${script} não existe.`);
     mkdirSync(SIGNALS, { recursive: true });
     rmSync(shown, { force: true });
+    // Dois saltos, medidos no Windows em 04/12/2026:
+    // - spawn com detached vira DETACHED_PROCESS (sem console) e o powershell.exe sai em ~0,1 s,
+    //   código 0, sem rodar o script;
+    // - sem detached, o filho entra no job do Node, que o encerra quando o app fecha para instalar.
+    // Então um powershell comum (com console oculto) só lança o popup por Start-Process, que cria
+    // o neto fora do job do Node, e sai.
+    // Literal do PowerShell; no -ArgumentList vai entre aspas duplas, que o Start-Process não põe.
+    const literal = (value: string) => `'${value.replace(/'/g, "''")}'`;
+    const argument = (value: string) => literal(`"${value}"`);
+    const launcher = [
+      `Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -WorkingDirectory ${literal(SIGNALS)}`,
+      "-ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',",
+      `${argument(script)},'-Pasta',${argument(SIGNALS)}`,
+    ].join(" ");
     const child = spawn(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script, "-Pasta", SIGNALS],
-      { cwd: SIGNALS, detached: true, windowsHide: true, stdio: "ignore" },
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(launcher, "utf16le").toString("base64")],
+      { cwd: SIGNALS, windowsHide: true, stdio: "ignore" },
     );
     child.on("error", (error) => log(`Popup do instalador não iniciou: ${error.message}`));
+    child.on("exit", (code) => {
+      if (code !== 0) log(`Lançador do popup do instalador saiu com código ${code}.`);
+    });
     child.unref();
   } catch (error) {
     log(`Popup do instalador não iniciou: ${error instanceof Error ? error.message : String(error)}`);
