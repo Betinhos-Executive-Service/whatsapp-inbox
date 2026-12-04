@@ -4,6 +4,7 @@ import { app, ipcMain, type IpcMainInvokeEvent } from "electron";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import updater from "electron-updater";
+import { handOffToInstaller, showUpdating } from "./splash.ts";
 
 export type UpdateState =
   | { status: "idle" }
@@ -66,12 +67,16 @@ export function setupUpdates(options: {
   autoUpdater.on("update-downloaded", async (info) => {
     set({ status: "installing", version: info.version });
     write("info")(`Baixada v${info.version}; encerrando o app para instalar.`);
+    // Popup animado desde já: o encerramento das contas pode levar vários segundos.
+    showUpdating();
     // Nunca deixa a instalação esperando o encerramento para sempre. 25 s cobre, em série no close(), os 10 s da Vigilância e os 10 s das gravações de chaves do WhatsApp.
     await Promise.race([options.beforeInstall().catch(() => undefined), new Promise((r) => setTimeout(r, 25_000))]);
-    // Não silencioso: o instalador one-click mostra a janela de progresso enquanto o app está fechado,
-    // para ninguém achar que travou. Reabre o app sozinho ao terminar.
-    write("info")("Chamando quitAndInstall.");
-    autoUpdater.quitAndInstall(false, true);
+    // Windows: o popup do instalador (installer/splash.ps1) assume com o app fechado, e o instalador
+    // roda em silêncio. Se ele não aparecer, o instalador mostra a própria janela de progresso, para
+    // ninguém achar que travou. Nos dois casos o app reabre sozinho ao terminar.
+    const silent = await handOffToInstaller(write("warn"));
+    write("info")(`Chamando quitAndInstall (${silent ? "silencioso, com popup" : "com a janela do instalador"}).`);
+    autoUpdater.quitAndInstall(silent, true);
   });
   autoUpdater.on("error", (error) => {
     // Falha de consulta sem aviso aberto não incomoda ninguém; falha no download aparece.

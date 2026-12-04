@@ -1,0 +1,91 @@
+# Checagens de PR para a main: tipos e testes, e o instalador do Windows gerado de verdade (o
+# release.yml só roda depois do merge, quando um instalador quebrado já virou versão).
+# Também abre o popup de atualização (installer/splash.ps1) num Windows real e guarda o print.
+# Nada aqui publica, envia mensagem nem abre o app.
+name: pr
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node node_modules/electron/install.js
+      - name: Gerar instalador (sem publicar)
+        env:
+          TZ: America/Sao_Paulo
+        run: pnpm exe
+      - name: Conferir popup no pacote
+        shell: pwsh
+        run: |
+          foreach ($f in 'release/win-unpacked/resources/splash/splash.ps1', 'release/win-unpacked/resources/splash/splash.gif', 'dist/splash/index.html', 'dist/splash/manrope.woff2') {
+            if (-not (Test-Path $f)) { throw "Faltou $f no pacote." }
+          }
+      - name: Abrir o popup do instalador e tirar print
+        shell: powershell
+        run: |
+          $pasta = Join-Path $env:RUNNER_TEMP 'splash'
+          $p = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'installer\splash.ps1', '-Pasta', $pasta
+          $fim = (Get-Date).AddSeconds(30)
+          while (-not (Test-Path "$pasta\exibindo")) {
+            if ($p.HasExited) { throw "splash.ps1 terminou antes de aparecer (código $($p.ExitCode))." }
+            if ((Get-Date) -gt $fim) { throw 'O popup não apareceu em 30 s.' }
+            Start-Sleep -Milliseconds 200
+          }
+          Start-Sleep -Milliseconds 1200
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap($tela.Width, $tela.Height)
+          $g = [System.Drawing.Graphics]::FromImage($img)
+          $g.CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
+          New-Item -ItemType Directory -Force -Path prova | Out-Null
+          $img.Save("$PWD\prova\splash-windows.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          Start-Sleep -Milliseconds 400
+          $g.CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
+          $img.Save("$PWD\prova\splash-windows-2.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          # O app novo grava "pronto" ao abrir: o popup tem de sumir sozinho.
+          Set-Content -LiteralPath "$pasta\pronto" -Value (Get-Date -Format o)
+          $ok = $p.WaitForExit(5000)
+          Copy-Item "$pasta\*" prova\ -ErrorAction SilentlyContinue; Get-Content "$pasta\splash.log" -ErrorAction SilentlyContinue
+          if (-not $ok) { $p.Kill(); throw 'O popup não fechou com o sinal "pronto".' }
+          "Popup apareceu e fechou com o sinal pronto."
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: prova-windows
+          path: prova/
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-windows
+          path: release/*.exe
+          retention-days: 3
