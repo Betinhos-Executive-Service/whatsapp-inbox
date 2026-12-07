@@ -1,0 +1,166 @@
+# Instaladores do app Tauri gerados de verdade e a migração Electron → Tauri num Windows real:
+# instala o Electron publicado, roda o instalador Tauri como o electron-updater roda
+# ("--updated /S --force-run") e confere pasta, atalhos, registro, dados e o app aberto.
+# Depois, uma atualização Tauri → Tauri. WA_DISABLED=1: o app abre sem conectar ao WhatsApp.
+# Nada aqui publica nem envia mensagem.
+name: tauri
+
+on:
+  pull_request:
+    paths: ["rust/**", "installer/**", "scripts/tauri.mjs", "scripts/upload-assets.mjs", "scripts/ui-build.mjs", "ui/**", "package.json", ".github/workflows/tauri.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  WA_DISABLED: "1"
+  ELECTRON_VERSION: "0.0.169"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Gerar instalador Tauri (sem publicar)
+        env:
+          TZ: America/Sao_Paulo
+        run: pnpm exe:tauri
+      - name: Instalar o Electron publicado e preparar dados
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "v$env:ELECTRON_VERSION" -R "${{ github.repository }}" -p "WhatsApp-Inbox-Setup-$env:ELECTRON_VERSION.exe" -D "$env:RUNNER_TEMP"
+          $p = Start-Process -PassThru "$env:RUNNER_TEMP\WhatsApp-Inbox-Setup-$env:ELECTRON_VERSION.exe" -ArgumentList '/S'
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw "Instalador do Electron terminou com código $($p.ExitCode)." }
+          $old = "$env:LOCALAPPDATA\Programs\whatsapp-inbox\WhatsApp Inbox.exe"
+          if (-not (Test-Path $old)) { throw "Electron não instalou em $old." }
+          New-Item -ItemType Directory -Force "$env:APPDATA\WhatsApp Inbox" | Out-Null
+          Set-Content "$env:APPDATA\WhatsApp Inbox\marcador.txt" 'dados do Electron'
+          # Nome diferente do AppUserModelId: o hook acha o valor pelo caminho, não pelo nome.
+          New-ItemProperty -Force -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'electron.app.WhatsApp Inbox' -Value "`"$old`" --hidden" | Out-Null
+          # Electron aberto, como na máquina de quem atualiza: o hook tem que encerrá-lo.
+          Start-Process $old -ArgumentList '--hidden'
+          Start-Sleep -Seconds 10
+          if (-not (Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue)) { throw 'O Electron não abriu.' }
+          "Electron v$env:ELECTRON_VERSION instalado e aberto."
+      - name: Migrar como o electron-updater (--updated /S --force-run)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release\WhatsApp-Inbox-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process -PassThru $setup.FullName -ArgumentList '--updated', '/S', '--force-run'
+          $p.WaitForExit()
+          "Instalador terminou com código $($p.ExitCode)."
+          Start-Sleep -Seconds 15
+          $erros = @()
+          if ($p.ExitCode -ne 0) { $erros += "Instalador Tauri terminou com código $($p.ExitCode)." }
+          $feed = Get-Content release\latest.yml -Raw
+          $sha = [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::Create().ComputeHash([IO.File]::ReadAllBytes($setup.FullName)))
+          if ($feed -notmatch "(?m)^sha512: $([regex]::Escape($sha))\r?$") { $erros += 'sha512 do latest.yml não confere com o instalador.' }
+          if ($feed -notmatch "(?m)^\s+size: $($setup.Length)\r?$") { $erros += 'size do latest.yml não confere com o instalador.' }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\whatsapp-inbox") { $erros += 'A pasta do Electron continua lá.' }
+          $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
+          if (-not (Test-Path $novo)) { $erros += "App Tauri não está em $novo." }
+          if ((Get-Content "$env:APPDATA\WhatsApp Inbox\marcador.txt" -ErrorAction SilentlyContinue) -ne 'dados do Electron') { $erros += 'Os dados em %APPDATA%\WhatsApp Inbox sumiram.' }
+          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'electron.app.WhatsApp Inbox' -ErrorAction SilentlyContinue) { $erros += 'O início com o Windows do Electron ficou.' }
+          $velhos = @(Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\Programs\whatsapp-inbox\*' })
+          if ($velhos) { $erros += "O Electron continua aberto ($($velhos.Count) processos)." }
+          $chaves = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -like 'WhatsApp Inbox*' }
+          "Desinstaladores registrados: $(($chaves | ForEach-Object { $_.DisplayName + ' -> ' + $_.UninstallString }) -join ' | ')"
+          if (@($chaves).Count -ne 1) { $erros += "Esperava 1 desinstalador do WhatsApp Inbox, há $(@($chaves).Count)." }
+          $shell = New-Object -ComObject WScript.Shell
+          $atalhos = Get-ChildItem -Recurse -Filter 'WhatsApp Inbox*.lnk' "$env:APPDATA\Microsoft\Windows\Start Menu", ([Environment]::GetFolderPath('Desktop')) -ErrorAction SilentlyContinue
+          foreach ($a in $atalhos) {
+            $alvo = $shell.CreateShortcut($a.FullName).TargetPath
+            "Atalho $($a.FullName) -> $alvo"
+            if ($alvo -ne $novo) { $erros += "Atalho $($a.Name) aponta para $alvo." }
+          }
+          if (-not $atalhos) { $erros += 'Nenhum atalho do app.' }
+          $proc = @(Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue)
+          "Processos do app: $($proc.Count) ($(($proc | ForEach-Object { $_.Path }) -join ', '))"
+          if (-not ($proc | Where-Object { $_.Path -eq $novo })) { $erros += 'O app novo não abriu depois da migração.' }
+          New-Item -ItemType Directory -Force prova | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap($tela.Width, $tela.Height)
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
+          $img.Save("$PWD\prova\depois-migracao.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          Copy-Item "$env:APPDATA\WhatsApp Inbox\logs\*" prova\ -ErrorAction SilentlyContinue
+          if ($erros) { $erros | ForEach-Object { Write-Error $_ -ErrorAction Continue }; exit 1 }
+          'Migração Electron → Tauri conferida.'
+      - name: Atualizar Tauri → Tauri (/S /R --updated --force-run)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release\WhatsApp-Inbox-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process -PassThru $setup.FullName -ArgumentList '/S', '/R', '--updated', '--force-run'
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw "Instalador Tauri terminou com código $($p.ExitCode)." }
+          Start-Sleep -Seconds 15
+          $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
+          $proc = @(Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $novo })
+          "Processos do app depois da atualização: $($proc.Count)"
+          if ($proc.Count -ne 1) { throw "Esperava 1 processo do app aberto, há $($proc.Count)." }
+          'Atualização Tauri → Tauri conferida.'
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: prova-migracao-windows
+          path: prova/
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-tauri-windows
+          path: |
+            release/*.exe
+            release/latest.yml
+          retention-days: 7
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Dependências do Tauri (WebKitGTK)
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf libfuse2t64
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Gerar AppImage Tauri (sem publicar)
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: pnpm exe:tauri
+      - name: Conferir AppImage e feed
+        run: |
+          cat release/latest-linux.yml
+          esperado=$(grep '^sha512:' release/latest-linux.yml | cut -d' ' -f2)
+          real=$(openssl dgst -sha512 -binary release/WhatsApp-Inbox.AppImage | base64 -w0)
+          [ "$esperado" = "$real" ] || { echo "sha512 do feed não confere"; exit 1; }
+          echo "AppImage e latest-linux.yml conferidos."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-tauri-linux
+          path: |
+            release/WhatsApp-Inbox.AppImage
+            release/latest-linux.yml
+          retention-days: 7
