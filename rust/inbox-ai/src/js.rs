@@ -82,7 +82,6 @@ pub fn hora(ms: i64) -> String {
     format!("{:02}:{:02}", c.hour, c.minute)
 }
 
-
 /// Número como o `JSON.stringify` do JS o escreve (2 e não 2.0).
 pub fn num(n: f64) -> serde_json::Value {
     if n.fract() == 0.0 && n.abs() < 1e15 { serde_json::json!(n as i64) } else { serde_json::json!(n) }
@@ -175,4 +174,3 @@ pub fn parse_iso(s: &str) -> Option<i64> {
     }
     Some(ms)
 }
-

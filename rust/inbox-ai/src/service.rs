@@ -805,20 +805,20 @@ impl Ai {
     pub fn usage(&self, days: Option<i64>, provider: Option<&str>) -> Result<inbox_core::inputs::AiUsageSummary> {
         Ok(self.store.ai_usage_summary(days.map(|d| now_ms() - d * 86_400_000), self.usd_brl(), provider)?)
     }
-    pub fn set_provider(&self, provider: &str) -> Result<()> {
-        self.store.set_setting("ai_provider", Some(provider))?;
+    /// Grava a configuração de IA e avisa a tela.
+    fn put(&self, key: &str, value: Option<&str>) -> Result<()> {
+        self.store.set_setting(key, value)?;
         self.broadcast_state();
         Ok(())
+    }
+    pub fn set_provider(&self, provider: &str) -> Result<()> {
+        self.put("ai_provider", Some(provider))
     }
     pub fn set_deepseek_model(&self, model: &str) -> Result<()> {
-        self.store.set_setting("deepseek_model", Some(model))?;
-        self.broadcast_state();
-        Ok(())
+        self.put("deepseek_model", Some(model))
     }
     pub fn set_claude_model(&self, model: &str) -> Result<()> {
-        self.store.set_setting("claude_model", Some(model))?;
-        self.broadcast_state();
-        Ok(())
+        self.put("claude_model", Some(model))
     }
     /// Junta `choice` (campos de `provider`, `deepseekModel`, `claudeModel`) à escolha atual.
     pub fn set_summary_model(&self, choice: &Value) -> Result<()> {
@@ -828,30 +828,20 @@ impl Ai {
                 c.insert(k.clone(), v.clone());
             }
         }
-        self.store.set_setting("summary_ai", Some(&current.to_string()))?;
-        self.broadcast_state();
-        Ok(())
+        self.put("summary_ai", Some(&current.to_string()))
     }
     pub fn set_deepseek_options(&self, options: Option<&Value>) -> Result<()> {
-        self.store.set_setting("deepseek_options", options.map(|o| o.to_string()).as_deref())?;
-        self.broadcast_state();
-        Ok(())
+        self.put("deepseek_options", options.map(|o| o.to_string()).as_deref())
     }
     pub fn set_claude_options(&self, options: Option<&Value>) -> Result<()> {
-        self.store.set_setting("claude_options", options.map(|o| o.to_string()).as_deref())?;
-        self.broadcast_state();
-        Ok(())
+        self.put("claude_options", options.map(|o| o.to_string()).as_deref())
     }
     pub fn set_jev_context(&self, n: Option<i64>) -> Result<()> {
-        self.store.set_setting("jev_context", n.map(|v| v.to_string()).as_deref())?;
-        self.broadcast_state();
-        Ok(())
+        self.put("jev_context", n.map(|v| v.to_string()).as_deref())
     }
     pub fn set_instructions(&self, text: Option<&str>) -> Result<()> {
         let t = text.map(trim).filter(|t| !t.is_empty());
-        self.store.set_setting("ai_instructions", t)?;
-        self.broadcast_state();
-        Ok(())
+        self.put("ai_instructions", t)
     }
 
     // ---- vigilância

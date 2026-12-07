@@ -164,6 +164,13 @@ fn chat_json(app: &Shared, jid: &str) -> ApiResult {
     json(&app.store.get_chat(jid)?)
 }
 
+/// `onChatChanged(jid)` seguido da resposta com a conversa: uma leitura só para o evento e a resposta.
+fn changed_chat_json(app: &Shared, jid: &str) -> ApiResult {
+    let chat = app.store.get_chat(jid)?;
+    app.broadcast("chat", &chat);
+    json(&chat)
+}
+
 fn message_json(app: &Shared, jid: &str, id: &str) -> ApiResult {
     json(&app.store.get_message(jid, id)?)
 }
@@ -306,8 +313,7 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
                     actions::send_text(&app, &draft_jid, &draft.text, quoted_id.as_deref(), None, Vec::new(), false, None).await?;
                 }
                 app.store.clear_pending_draft(&draft_jid)?;
-                on_chat_changed(&app, &draft_jid)?;
-                return chat_json(&app, &draft_jid);
+                return changed_chat_json(&app, &draft_jid);
             }
         }
     }
@@ -433,8 +439,7 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             let Some(chat_jid) = app.store.finish_reminder(id, if done { "done" } else { "delete" }, None)? else {
                 return Err(HttpError::new(404, "Lembrete não encontrado."));
             };
-            on_chat_changed(&app, &chat_jid)?;
-            return chat_json(&app, &chat_jid);
+            return changed_chat_json(&app, &chat_jid);
         }
     }
     if path == "/api/quick-replies" && get {
@@ -581,8 +586,7 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
         }
         ("/pending-draft", "DELETE") => {
             app.store.clear_pending_draft(jid)?;
-            on_chat_changed(&app, jid)?;
-            chat_json(&app, jid)
+            changed_chat_json(&app, jid)
         }
         ("", "PATCH") => {
             let v = ctx.body().await?;
@@ -631,8 +635,7 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             if unread == Some(true) {
                 actions::sync_unread(&app, jid, true);
             }
-            on_chat_changed(&app, jid)?;
-            chat_json(&app, jid)
+            changed_chat_json(&app, jid)
         }
         ("/search", "GET") => {
             let (jid, q) = (jid.to_string(), slice16(ctx.q("q").unwrap_or(""), 200));

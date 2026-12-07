@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::now_ms;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Account {
     pub id: String,
@@ -26,8 +28,6 @@ pub struct Registry {
 pub const MAX_ACCOUNTS: usize = 9;
 const MAX_NAME: usize = 40;
 const FILE: &str = "accounts.json";
-
-use crate::now_ms;
 
 /// Nome limpo e curto; vazio vira o padrão.
 pub fn clean_name(name: &str, fallback: &str) -> String {

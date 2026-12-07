@@ -128,8 +128,6 @@ static RE_ATTR: LazyLock<HashMap<&'static str, Regex>> = LazyLock::new(|| {
 static RE_JPEG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)image/jpe?g").unwrap());
 static RE_END_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</head>").unwrap());
 
-
-
 /// `String.fromCodePoint`: `None` (RangeError no JS) acima de U+10FFFF; substituto solto vira U+FFFD.
 fn code_point(n: Option<u32>) -> Option<char> {
     match n {

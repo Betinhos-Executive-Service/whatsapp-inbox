@@ -1296,20 +1296,25 @@ impl Inner {
 
 // ---- estado do app (arquivar, silenciar, fixar, etiquetas)
 impl Inner {
-    /// Faixa com a última mensagem da conversa, que o WhatsApp pede junto com arquivar, ler e apagar.
-    fn last_range(&self, jid: &str) -> Result<Option<(MessageKeyRef, Jid)>> {
+    /// Jid cru da conversa e o intervalo da última mensagem, que as ações de conversa (arquivar, ler, apagar) enviam.
+    fn last_range(&self, jid: &str) -> Result<Option<(Jid, wa::sync_action_value::SyncActionMessageRange)>> {
         let Some(last) = self.store().last_message_key(jid)? else { return Ok(None) };
         let raw = jid_of(&last.raw_jid)?;
-        Ok(Some((last, raw)))
+        let participant = last.participant.as_deref().map(jid_of).transpose()?;
+        let msg = MessageRef::new(&raw, MessageId::new(&last.id).map_err(err)?, participant.as_ref(), last.from_me).map_err(err)?;
+        let range = message_range(last.at / 1000, None, [(msg, last.at / 1000)]);
+        Ok(Some((raw, range)))
+    }
+
+    /// Jid cru da conversa (o da última mensagem, que pode ser o LID), ou o próprio jid.
+    fn raw_jid_of(&self, jid: &str) -> Result<Jid> {
+        jid_of(&self.store().last_message_key(jid)?.map_or_else(|| jid.to_owned(), |k| k.raw_jid))
     }
 
     async fn push_archives(&self, client: &Client) -> Result<()> {
         let list: Vec<(String, bool)> = lock(&self.pending_archive).iter().map(|(k, v)| (k.clone(), *v)).collect();
         for (jid, archived) in list {
-            if let Some((last, raw)) = self.last_range(&jid)? {
-                let participant = last.participant.as_deref().map(jid_of).transpose()?;
-                let msg = MessageRef::new(&raw, MessageId::new(&last.id).map_err(err)?, participant.as_ref(), last.from_me).map_err(err)?;
-                let range = message_range(last.at / 1000, None, [(msg, last.at / 1000)]);
+            if let Some((raw, range)) = self.last_range(&jid)? {
                 let actions = client.chat_actions();
                 if archived { actions.archive_chat(&raw, Some(range)).await } else { actions.unarchive_chat(&raw, Some(range)).await }.map_err(err)?;
             }
@@ -1324,7 +1329,7 @@ impl Inner {
     async fn push_mutes(&self, client: &Client) -> Result<()> {
         let list: Vec<(String, Option<i64>)> = lock(&self.pending_mute).iter().map(|(k, v)| (k.clone(), *v)).collect();
         for (jid, until) in list {
-            let raw = jid_of(&self.store().last_message_key(&jid)?.map_or_else(|| jid.clone(), |k| k.raw_jid))?;
+            let raw = self.raw_jid_of(&jid)?;
             let actions = client.chat_actions();
             match mute_of(until) {
                 Mute::Off => actions.unmute_chat(&raw).await,
@@ -1343,7 +1348,7 @@ impl Inner {
     async fn push_pins(&self, client: &Client) -> Result<()> {
         let list: Vec<(String, bool)> = lock(&self.pending_pin).iter().map(|(k, v)| (k.clone(), *v)).collect();
         for (jid, pinned) in list {
-            let raw = jid_of(&self.store().last_message_key(&jid)?.map_or_else(|| jid.clone(), |k| k.raw_jid))?;
+            let raw = self.raw_jid_of(&jid)?;
             let actions = client.chat_actions();
             if pinned { actions.pin_chat(&raw).await } else { actions.unpin_chat(&raw).await }.map_err(err)?;
             let mut p = lock(&self.pending_pin);
@@ -1358,7 +1363,7 @@ impl Inner {
         let list: Vec<(String, Vec<(String, bool)>)> =
             lock(&self.pending_labels).iter().map(|(k, v)| (k.clone(), v.iter().map(|(l, a)| (l.clone(), *a)).collect())).collect();
         for (jid, labels) in list {
-            let raw = jid_of(&self.store().last_message_key(&jid)?.map_or_else(|| jid.clone(), |k| k.raw_jid))?;
+            let raw = self.raw_jid_of(&jid)?;
             for (label, add) in labels {
                 let l = client.labels();
                 if add { l.add_chat_label(&label, &raw).await } else { l.remove_chat_label(&label, &raw).await }.map_err(err)?;
@@ -1685,10 +1690,7 @@ impl WaClient for WhatsApp {
     async fn sync_unread(&self, jid: &str, unread: bool) -> Result<()> {
         let inner = &self.0;
         let Some(client) = inner.client() else { return Ok(()) };
-        let Some((last, raw)) = inner.last_range(jid)? else { return Ok(()) };
-        let participant = last.participant.as_deref().map(jid_of).transpose()?;
-        let msg = MessageRef::new(&raw, MessageId::new(&last.id).map_err(err)?, participant.as_ref(), last.from_me).map_err(err)?;
-        let range = message_range(last.at / 1000, None, [(msg, last.at / 1000)]);
+        let Some((raw, range)) = inner.last_range(jid)? else { return Ok(()) };
         client.chat_actions().mark_chat_as_read(&raw, !unread, Some(range)).await.map_err(err)?;
         Ok(())
     }
@@ -1737,10 +1739,7 @@ impl WaClient for WhatsApp {
     async fn sync_delete_chat(&self, jid: &str) -> Result<()> {
         let inner = &self.0;
         let Some(client) = inner.client() else { return Ok(()) };
-        let Some((last, raw)) = inner.last_range(jid)? else { return Ok(()) };
-        let participant = last.participant.as_deref().map(jid_of).transpose()?;
-        let msg = MessageRef::new(&raw, MessageId::new(&last.id).map_err(err)?, participant.as_ref(), last.from_me).map_err(err)?;
-        let range = message_range(last.at / 1000, None, [(msg, last.at / 1000)]);
+        let Some((raw, range)) = inner.last_range(jid)? else { return Ok(()) };
         client.chat_actions().delete_chat(&raw, false, Some(range)).await.map_err(err)?;
         Ok(())
     }

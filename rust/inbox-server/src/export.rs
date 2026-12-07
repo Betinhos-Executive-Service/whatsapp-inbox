@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use inbox_core::inputs::{ExportMedia, ExportRow};
+use inbox_core::js::{js_trim, slice_utf16};
 use regex::Regex;
 use serde_json::Value;
 
@@ -83,10 +84,6 @@ fn prefix_of(media: &ExportMedia) -> &'static str {
         _ => "DOC",
     }
 }
-
-/// `trim()` do JS: espaço em branco do JS (inclui U+FEFF, não inclui U+0085).
-
-use inbox_core::js::{js_trim, slice_utf16};
 
 static INVALID_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[<>:"/\\|?*\x00-\x1f]"#).unwrap());
 static TRAILING_DOTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[. ]+$").unwrap());
