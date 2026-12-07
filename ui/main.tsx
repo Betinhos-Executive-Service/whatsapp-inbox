@@ -102,6 +102,7 @@ import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from
 import { WaInline, WaLive, WaText } from "./wa-format.tsx";
 import { firstLink, toggleWa } from "./wa-text.ts";
 import { LinkCard } from "./link-preview.tsx";
+import { publishTranslateConfig, Translation, useTranslateConfig } from "./translation.tsx";
 import { ChatPeek, PEEK_DELAY } from "./hover-preview.tsx";
 import { ContactCards, ContactForm, ContactPicker, ContactsPanel, type ContactTarget } from "./contacts.tsx";
 import { SelectionBar } from "./selection.tsx";
@@ -1227,6 +1228,7 @@ const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, lo
                     ) : (
                       (!m.media || caption) && <p className="bubble__text"><WaText text={caption} mentions={names} /></p>
                     )}
+                    {!m.fromMe && !m.media && !m.contacts && <Translation m={m} />}
                   </>
                 )}
                 {m.pending === "failed" ? (
@@ -2178,6 +2180,46 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     setEmojiActive(0);
     setEmojiClosed(false);
   }, [emojiQ]);
+  // Tradução do que está sendo escrito (Tab): só quando o idioma da conversa difere do padrão.
+  const translateCfg = useTranslateConfig();
+  const lastIncomingId = messages?.findLast((m) => !m.fromMe && m.kind === "text")?.id ?? null;
+  const [chatLang, setChatLang] = useState<string | null>(null);
+  const [translating, setTranslating] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setChatLang(null);
+    api
+      .chatLanguage(chat.jid)
+      .then((r) => alive && setChatLang(r.lang))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [chat.jid, lastIncomingId]);
+  const translateTarget = chatLang && translateCfg && chatLang !== translateCfg.lang ? chatLang : null;
+  const canTranslateDraft = !!translateTarget && !editing && !showMention && !showEmoji && !showQuick && !!draft.trim() && connected;
+  const translateDraft = async () => {
+    const el = composer.current;
+    if (!el || translating || !draft.trim()) return;
+    const original = draft;
+    setTranslating(true);
+    try {
+      const r = await api.translate(chat.jid, original);
+      // O texto mudou enquanto traduzia: o resultado não vale mais.
+      if (composer.current?.value !== original || r.text === original) return;
+      // insertText sobre a seleção total mantém a pilha de desfazer nativa (Ctrl+Z volta ao original).
+      el.focus();
+      el.select();
+      if (!document.execCommand("insertText", false, r.text)) {
+        setDraft(r.text);
+        requestAnimationFrame(() => el.setSelectionRange(r.text.length, r.text.length));
+      }
+    } catch (e) {
+      notify("error", `Não foi possível traduzir. ${(e as Error).message}`);
+    } finally {
+      setTranslating(false);
+    }
+  };
   const pickEmoji = (e: Emoji) => {
     const next = insertEmojiShortcut(draft, caret, e.char);
     rememberEmoji(e.char);
@@ -3147,12 +3189,22 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
                 return;
               }
             }
+            if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && canTranslateDraft) {
+              e.preventDefault();
+              void translateDraft();
+              return;
+            }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void send();
             }
           }}
         />
+        {canTranslateDraft && translateCfg && (
+          <button type="button" className="translate-hint" tabIndex={-1} disabled={translating} aria-live="polite" onMouseDown={(e) => e.preventDefault()} onClick={() => void translateDraft()}>
+            {translating ? "Traduzindo…" : `Tab · traduzir para ${translateCfg.languages[translateTarget!] ?? translateTarget}`}
+          </button>
+        )}
         </div>
           </>
         )}
@@ -3190,6 +3242,7 @@ function formatShortcut(e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boole
 
 function App() {
   const [state, setState] = useState<AppState | null>(null);
+  useEffect(() => publishTranslateConfig(state?.translate), [state?.translate]);
   const [chats, setChats] = useState<Map<string, Chat>>(new Map());
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -3352,6 +3405,7 @@ function App() {
     es.addEventListener("audio-summary", (e) => window.dispatchEvent(new CustomEvent("inbox:audio-summary", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("audio-status", (e) => window.dispatchEvent(new CustomEvent("inbox:audio-status", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("transcript", (e) => window.dispatchEvent(new CustomEvent("inbox:transcript", { detail: JSON.parse((e as MessageEvent).data) })));
+    es.addEventListener("translation", (e) => window.dispatchEvent(new CustomEvent("inbox:translation", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("presence", (e) => window.dispatchEvent(new CustomEvent("inbox:presence", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("update", (e) => {
       const { message, chat } = JSON.parse((e as MessageEvent).data) as { message: Message; chat: Chat | null };
