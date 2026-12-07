@@ -404,6 +404,7 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     }
     if path == "/api/transcribe-recording" && post {
         let v = ctx.read((25usize * 1024 * 1024 * 4).div_ceil(3) + 1024).await?;
+        sc::transcribe_recording(&v)?;
         return ai(ctx, "transcribe.recording", None, None, v).await;
     }
     if let ["api", "transcribe", a, b, "summary"] = segs.as_slice() {
@@ -483,6 +484,7 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     }
     if path == "/api/vigilancia" && m == "PUT" {
         let v = ctx.body().await?;
+        sc::vigilancia(&v)?;
         return ai(ctx, "vigilancia.save", None, None, v).await;
     }
     if path == "/api/vigilancia/ciclo" && post {

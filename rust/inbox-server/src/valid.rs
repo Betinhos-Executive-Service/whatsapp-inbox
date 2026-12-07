@@ -84,7 +84,7 @@ impl Str {
         if let Some((pattern, msg)) = self.re {
             let re = regex_of(pattern);
             if !re.is_match(text) {
-                return Err(bad(msg.map(String::from).unwrap_or_else(|| format!("Invalid string: must match pattern /{pattern}/"))));
+                return Err(bad(msg.map(String::from).unwrap_or_else(|| format!("Invalid string: must match pattern /{}/", pattern.replace("[0-9]", "\\d")))));
             }
         }
         Ok(text.to_string())

@@ -4,6 +4,7 @@ use inbox_core::inputs::{ChatPatch, LabelInput, QuickReplyIn};
 use inbox_core::wa::ParticipantAction;
 use serde_json::Value;
 
+use crate::http::HttpError;
 use crate::valid::{Obj, Str, V, bad, len_check, literal_union, n, object, s, str_items};
 
 pub const JID_RE: &str = r"^[A-Za-z0-9_.:-]+@(s\.whatsapp\.net|lid|g\.us)$";
@@ -152,12 +153,23 @@ pub enum OpenChat {
 }
 
 pub fn open_chat(v: &Value) -> V<OpenChat> {
+    // z.union: com um só ramo que falha sem ser de tipo (zod "aborted"), vale a mensagem dele; senão "Invalid input".
     let invalid = || bad("Invalid input");
     let o = object(v).map_err(|_| invalid())?;
-    if let Ok(phone) = o.str("phone", s().trim().min(1).max(40)) {
+    let aborted = |e: &HttpError| e.message.starts_with("Invalid input: expected");
+    let phone = o.str("phone", s().trim().min(1).max(40));
+    if let Ok(phone) = phone {
         return Ok(OpenChat::Phone(phone));
     }
-    o.str("jid", Str { re: Some((PERSON_RE, Some("Contato inválido."))), ..s() }).map(OpenChat::Jid).map_err(|_| invalid())
+    let jid = o.str("jid", Str { re: Some((PERSON_RE, Some("Contato inválido."))), ..s() });
+    if let Ok(jid) = jid {
+        return Ok(OpenChat::Jid(jid));
+    }
+    match (phone.unwrap_err(), jid.unwrap_err()) {
+        (p, j) if aborted(&p) && !aborted(&j) => Err(j),
+        (p, j) if !aborted(&p) && aborted(&j) => Err(p),
+        _ => Err(invalid()),
+    }
 }
 
 pub struct ContactIn {
@@ -269,10 +281,10 @@ pub fn send_media(v: &Value) -> V<SendMediaIn> {
                 }
             }
             if list.len() < 64 {
-                return Err(bad("Too small: expected array to have >=64 items"));
+                return Err(bad("Too small: expected array to have exactly 64 items"));
             }
             if list.len() > 64 {
-                return Err(bad("Too big: expected array to have <=64 items"));
+                return Err(bad("Too big: expected array to have exactly 64 items"));
             }
             Some(w)
         }
@@ -495,6 +507,38 @@ pub fn settings(v: &Value) -> V<SettingsIn> {
         auto_classify: o.opt_bool("autoClassify")?,
         classify_provider: o.opt_enum("classifyProvider", &["jev", "deepseek"])?,
     })
+}
+
+/// Corpo de `PUT /api/vigilancia`: só valida (a regra em si fica atrás do gancho de IA/vigilância).
+pub fn vigilancia(v: &Value) -> V<()> {
+    let o = object(v)?;
+    o.opt_bool("ativa")?;
+    o.null_str("grupoJid", Str { trim: true, re: Some((r"^[^@\s]+@g\.us$", Some("Escolha um grupo."))), ..s() })?;
+    o.opt_num("margemMin", n().int().min(1.0).max(120.0))?;
+    o.opt_num("janelaMin", n().int().min(30.0).max(360.0))?;
+    o.opt_num("cadenciaMin", n().int().min(1.0).max(30.0))?;
+    o.opt_bool("ensaio")?;
+    if let Some(Some(url)) = o.null_str("dvEnvironmentUrl", s().trim())? {
+        // z.string().url(): endereço que o `new URL` aceita; depois a regra do https.
+        if url::Url::parse(&url).is_err() {
+            return Err(bad("Invalid URL"));
+        }
+        if !url.starts_with("https://") {
+            return Err(bad("Use https."));
+        }
+    }
+    for k in ["dvTenantId", "dvClientId", "dvClientSecret", "infleetToken", "tomtomKey"] {
+        o.null_str(k, s().trim().min(3).max(500))?;
+    }
+    Ok(())
+}
+
+/// Corpo de `POST /api/transcribe-recording`.
+pub fn transcribe_recording(v: &Value) -> V<()> {
+    let o = object(v)?;
+    o.str("data", s().min(1))?;
+    o.enumv("mimetype", &["audio/webm", "audio/ogg"])?;
+    Ok(())
 }
 
 #[cfg(test)]
