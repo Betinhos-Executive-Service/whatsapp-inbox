@@ -99,7 +99,8 @@ export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x:
   const panel = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>("main");
   const [pos, setPos] = useState({ left: x, top: y });
-  const languages = useTranslateConfig()?.languages ?? {};
+  const translateCfg = useTranslateConfig();
+  const languages = translateCfg?.languages ?? {};
   const muted = isMuted(chat);
   const snoozed = isSnoozed(chat);
 
@@ -222,6 +223,8 @@ export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x:
           >
             Transcrever áudios
           </SubmenuItem>
+          {translateCfg && (
+            <>
           <SubmenuItem
             icon={<Languages size={16} aria-hidden />}
             hint={chat.autoTranslate === "on" ? "sempre" : chat.autoTranslate === "off" ? "nunca" : "padrão"}
@@ -236,6 +239,8 @@ export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x:
           >
             Idioma da conversa
           </SubmenuItem>
+            </>
+          )}
         </>
       )}
       {view === "mute" && (

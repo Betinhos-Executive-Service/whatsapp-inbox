@@ -33,7 +33,7 @@ function loadChat(jid: string) {
     .catch(() => loadedChats.delete(jid));
 }
 
-type TranslateConfig = AppState["translate"];
+type TranslateConfig = NonNullable<AppState["translate"]>;
 let config: TranslateConfig | null = null;
 const listeners = new Set<(c: TranslateConfig | null) => void>();
 /** A raiz do app publica o idioma padrão e os nomes dos idiomas; o balão e o campo leem daqui. */

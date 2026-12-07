@@ -566,7 +566,11 @@ function UpdatePanel() {
   );
 }
 
+// Servidor sem tradução (app Tauri/Rust até ela ser portada): sem isto a tela das Configurações cai em branco.
+const NO_TRANSLATE: NonNullable<AppState["translate"]> = { lang: "pt", auto: false, languages: {} };
+
 export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, notify }: Props) {
+  const translateCfg = state.translate ?? NO_TRANSLATE;
   const [tab, setTab] = useState<Tab>("geral");
   const [labels, setLabels] = useState<Label[]>(state.labels);
   const [aiText, setAiText] = useState("");
@@ -586,8 +590,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   const [removeGroqKey, setRemoveGroqKey] = useState(false);
   const [autoTranscribe, setAutoTranscribe] = useState(state.groq.autoTranscribe);
   const [autoSummarize, setAutoSummarize] = useState(state.groq.autoSummarize);
-  const [translateLang, setTranslateLang] = useState(state.translate.lang);
-  const [autoTranslate, setAutoTranslate] = useState(state.translate.auto);
+  const [translateLang, setTranslateLang] = useState(translateCfg.lang);
+  const [autoTranslate, setAutoTranslate] = useState(translateCfg.auto);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"discard" | "logout" | "reset" | null>(null);
@@ -619,8 +623,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
     setRemoveGroqKey(false);
     setAutoTranscribe(state.groq.autoTranscribe);
     setAutoSummarize(state.groq.autoSummarize);
-    setTranslateLang(state.translate.lang);
-    setAutoTranslate(state.translate.auto);
+    setTranslateLang(translateCfg.lang);
+    setAutoTranslate(translateCfg.auto);
     setAuto(state.jev.autoClassify);
     setClassifier(state.classifier.provider);
     setError(null);
@@ -642,7 +646,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   const lightOnly = prefs.uiStyle === "minimal";
   const quietOn = !!(prefs.quietStart && prefs.quietEnd);
   const dirty =
-    !sameLabels(labels, state.labels) || aiText !== savedAiText || !sameQuick(quick, savedQuick) || !samePrefs(prefs, state.prefs) || key.trim() !== "" || removeKey || dsKey.trim() !== "" || removeDsKey || groqKey.trim() !== "" || removeGroqKey || autoTranscribe !== state.groq.autoTranscribe || autoSummarize !== state.groq.autoSummarize || translateLang !== state.translate.lang || autoTranslate !== state.translate.auto || auto !== state.jev.autoClassify || classifier !== state.classifier.provider;
+    !sameLabels(labels, state.labels) || aiText !== savedAiText || !sameQuick(quick, savedQuick) || !samePrefs(prefs, state.prefs) || key.trim() !== "" || removeKey || dsKey.trim() !== "" || removeDsKey || groqKey.trim() !== "" || removeGroqKey || autoTranscribe !== state.groq.autoTranscribe || autoSummarize !== state.groq.autoSummarize || translateLang !== translateCfg.lang || autoTranslate !== translateCfg.auto || auto !== state.jev.autoClassify || classifier !== state.classifier.provider;
 
   const requestClose = () => {
     if (saving) return;
@@ -719,8 +723,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
       else if (removeGroqKey) settings.groqApiKey = null;
       if (autoTranscribe !== state.groq.autoTranscribe) settings.autoTranscribe = autoTranscribe;
       if (autoSummarize !== state.groq.autoSummarize) settings.autoSummarize = autoSummarize;
-      if (translateLang !== state.translate.lang) settings.translateLang = translateLang;
-      if (autoTranslate !== state.translate.auto) settings.autoTranslate = autoTranslate;
+      if (translateLang !== translateCfg.lang) settings.translateLang = translateLang;
+      if (autoTranslate !== translateCfg.auto) settings.autoTranslate = autoTranslate;
       if (auto !== state.jev.autoClassify) settings.autoClassify = auto;
       if (classifier !== state.classifier.provider) settings.classifyProvider = classifier;
       if (!samePrefs(prefs, state.prefs)) settings.prefs = prefs;
@@ -1095,6 +1099,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                 hint="Só áudios com 15 segundos ou mais; usa a IA do resumo."
               />
               <p className="hint">Só o arquivo do áudio vai para a Groq. O texto fica salvo neste PC e nenhum áudio é cobrado duas vezes.</p>
+              {state.translate && (
+                <>
               <h3 className="eyebrow">Tradução</h3>
               <Field label="Idioma padrão" hint="Idioma para onde as mensagens são traduzidas. Cada conversa pode escolher outro em Organizar.">
                 <Select
@@ -1103,7 +1109,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                   clearable={false}
                   value={translateLang}
                   onChange={(v) => v && setTranslateLang(v)}
-                  options={Object.entries(state.translate.languages).map(([code, name]) => ({ value: code, label: languageLabel(code, name) }))}
+                  options={Object.entries(translateCfg.languages).map(([code, name]) => ({ value: code, label: languageLabel(code, name) }))}
                 />
               </Field>
               <Toggle
@@ -1112,6 +1118,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                 label="Traduzir mensagens recebidas"
                 hint="Mensagens em outro idioma ganham a tradução embaixo, pela IA escolhida acima."
               />
+                </>
+              )}
             </section>
           )}
 
