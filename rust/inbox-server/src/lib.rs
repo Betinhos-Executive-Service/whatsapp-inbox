@@ -143,11 +143,6 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
         let s = state.clone();
         tokio::spawn(async move { events::fire_reminders(&s).await });
     }
-    // Vigilância de viagens: sobe se estiver ativa e configurada (falha só vira aviso).
-    {
-        let ai = state.ai.clone();
-        tokio::spawn(async move { ai.montar_vigilancia().await });
-    }
     if !config.wa_disabled && state.wa.enabled() {
         let wa = state.wa.clone();
         tokio::spawn(async move {

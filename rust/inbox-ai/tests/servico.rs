@@ -1,21 +1,13 @@
-//! Fachada `Ai` com um `Store` real em arquivo temporário e servidores falsos (nenhuma chamada externa),
-//! e o ciclo da vigilância com fontes falsas.
+//! Fachada `Ai` com um `Store` real em arquivo temporário e servidores falsos (nenhuma chamada externa).
 
 mod comum;
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use comum::*;
 use inbox_ai::pricing::TokenUsage;
 use inbox_ai::service::{Ai, AiHost, AiPrefs};
-use inbox_ai::vigilancia::dataverse::OsFonte;
-use inbox_ai::vigilancia::geo::{Geocodificar, Rotear};
-use inbox_ai::vigilancia::infleet::FrotaFonte;
-use inbox_ai::vigilancia::job::{ConfigVigilancia, DepsVigilancia, Enviador, EstadoAlertas, Redige, RegistrarUso, Vigilancia};
-use inbox_ai::vigilancia::mensagem::Redacao;
-use inbox_ai::vigilancia::tipos::{Avaliacao, CONFIG_REGRAS_PADRAO, Coord, Nivel, OsVigiada, Posicao, Rota};
 use inbox_core::Store;
 use inbox_core::inputs::IncomingMessage;
 use serde_json::{Value, json};
@@ -162,117 +154,4 @@ async fn estado_da_ia_e_ajustes() {
     assert_eq!(f["jev"]["configured"], true);
     assert_eq!(f["classifier"]["provider"], "jev");
     std::fs::remove_dir_all(dir).ok();
-}
-
-// ---- vigilância: ciclo com fontes falsas
-
-struct Os(Vec<OsVigiada>);
-#[async_trait]
-impl OsFonte for Os {
-    async fn os_na_janela(&self, _agora: i64, _janela: f64) -> Result<Vec<OsVigiada>, String> {
-        Ok(self.0.clone())
-    }
-}
-struct Frota(HashMap<String, Posicao>);
-#[async_trait]
-impl FrotaFonte for Frota {
-    async fn frota(&self) -> Result<HashMap<String, Posicao>, String> {
-        Ok(self.0.clone())
-    }
-}
-struct Geo;
-#[async_trait]
-impl Geocodificar for Geo {
-    async fn localizar(&self, _e: &str) -> Result<Option<Coord>, String> {
-        Ok(Some(Coord { lat: -23.5505, lon: -46.6333 }))
-    }
-}
-struct Rota70;
-#[async_trait]
-impl Rotear for Rota70 {
-    async fn rota(&self, _o: Coord, _d: Coord) -> Option<Rota> {
-        Some(Rota { minutos: 70, km: 40.0, sem_transito: false })
-    }
-}
-struct Texto;
-#[async_trait]
-impl Redige for Texto {
-    async fn redigir(&self, av: &Avaliacao) -> Redacao {
-        Redacao { texto: format!("aviso {} {}", av.fatos.os, av.nivel.as_str()), usage: Some(TokenUsage { input_tokens: 10, output_tokens: 5, cached_tokens: 0 }), reserva: false, erro: None }
-    }
-}
-#[derive(Default)]
-struct Memoria(Mutex<HashMap<String, String>>);
-impl EstadoAlertas for Memoria {
-    fn nivel(&self, os_id: &str) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().get(os_id).cloned())
-    }
-    fn registrar(&self, os_id: &str, nivel: &str, _s: i64, _a: i64) -> Result<(), String> {
-        self.0.lock().unwrap().insert(os_id.into(), nivel.into());
-        Ok(())
-    }
-    fn limpar(&self, _antes: i64) -> Result<i64, String> {
-        Ok(0)
-    }
-}
-#[derive(Default)]
-struct Saida(Mutex<Vec<(String, String)>>);
-#[async_trait]
-impl Enviador for Saida {
-    async fn enviar(&self, jid: &str, texto: &str) -> Result<Option<String>, String> {
-        self.0.lock().unwrap().push((jid.into(), texto.into()));
-        Ok(Some("id".into()))
-    }
-    fn conectado(&self) -> bool {
-        true
-    }
-}
-
-fn vigilancia(ensaio: bool, saida: Arc<Saida>, usos: Arc<Mutex<Vec<(Option<TokenUsage>, bool)>>>) -> Arc<Vigilancia> {
-    let agora = 1_800_000_000_000i64;
-    let os = OsVigiada { id: "os1".into(), numero: Some("OS-1".into()), saida_at: agora + 20 * 60_000, endereco: Some("Hotel Unique".into()), cliente: Some("Ana".into()), passageiros: None, motorista: Some("João".into()), placa: Some("ABC1D23".into()) };
-    let pos = Posicao { placa: "ABC1D23".into(), lat: -23.4356, lon: -46.4731, endereco: Some("Guarulhos".into()), velocidade_kmh: 50.0, ignicao: true, fix_at: agora - 60_000, motorista: None };
-    let registrar: RegistrarUso = Arc::new(move |u, ok| usos.lock().unwrap().push((u, ok)));
-    let deps = DepsVigilancia {
-        dataverse: Arc::new(Os(vec![os])),
-        infleet: Arc::new(Frota(HashMap::from([("ABC1D23".to_string(), pos)]))),
-        geocodificador: Arc::new(Geo),
-        roteador: Arc::new(Rota70),
-        redator: Arc::new(Texto),
-        estado: Arc::new(Memoria::default()),
-        enviador: saida,
-        registrar_uso: Some(registrar),
-        log: Arc::new(|_| {}),
-        agora: Arc::new(move || agora),
-    };
-    Vigilancia::new(deps, ConfigVigilancia { grupo_jid: "grupo@g.us".into(), janela_min: 120.0, cadencia_min: 5.0, ensaio, regras: CONFIG_REGRAS_PADRAO })
-}
-
-#[tokio::test]
-async fn ciclo_avisa_atraso_uma_vez_e_conta_o_uso() {
-    let saida = Arc::new(Saida::default());
-    let usos = Arc::new(Mutex::new(vec![]));
-    let v = vigilancia(false, saida.clone(), usos.clone());
-    let r = v.ciclo().await.unwrap();
-    assert_eq!(r.avaliadas.len(), 1);
-    assert_eq!(r.avaliadas[0].nivel, Nivel::Atraso);
-    assert!(r.avaliadas[0].embarque_localizado && r.avaliadas[0].posicao_conhecida);
-    assert_eq!(r.enviadas.len(), 1);
-    assert_eq!(saida.0.lock().unwrap()[0], ("grupo@g.us".to_string(), "aviso OS-1 atraso".to_string()));
-    assert_eq!(usos.lock().unwrap().len(), 1);
-    // Mesmo nível no ciclo seguinte: não repete o aviso.
-    let r2 = v.ciclo().await.unwrap();
-    assert!(r2.enviadas.is_empty());
-    assert_eq!(saida.0.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn ciclo_em_ensaio_nao_envia() {
-    let saida = Arc::new(Saida::default());
-    let usos = Arc::new(Mutex::new(vec![]));
-    let v = vigilancia(true, saida.clone(), usos);
-    let r = v.ciclo().await.unwrap();
-    assert!(r.ensaio);
-    assert_eq!(r.avaliadas.len(), 1);
-    assert!(saida.0.lock().unwrap().is_empty(), "ensaio nunca envia ao grupo");
 }

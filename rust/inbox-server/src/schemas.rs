@@ -571,30 +571,6 @@ pub fn settings(v: &Value) -> V<SettingsIn> {
     })
 }
 
-/// Corpo de `PUT /api/vigilancia`: só valida (a regra em si fica atrás do gancho de IA/vigilância).
-pub fn vigilancia(v: &Value) -> V<()> {
-    let o = object(v)?;
-    o.opt_bool("ativa")?;
-    o.null_str("grupoJid", Str { trim: true, re: Some((r"^[^@\s]+@g\.us$", Some("Escolha um grupo."))), ..s() })?;
-    o.opt_num("margemMin", n().int().min(1.0).max(120.0))?;
-    o.opt_num("janelaMin", n().int().min(30.0).max(360.0))?;
-    o.opt_num("cadenciaMin", n().int().min(1.0).max(30.0))?;
-    o.opt_bool("ensaio")?;
-    if let Some(Some(url)) = o.null_str("dvEnvironmentUrl", s().trim())? {
-        // z.string().url(): endereço que o `new URL` aceita; depois a regra do https.
-        if url::Url::parse(&url).is_err() {
-            return Err(bad("Invalid URL"));
-        }
-        if !url.starts_with("https://") {
-            return Err(bad("Use https."));
-        }
-    }
-    for k in ["dvTenantId", "dvClientId", "dvClientSecret", "infleetToken", "tomtomKey"] {
-        o.null_str(k, s().trim().min(3).max(500))?;
-    }
-    Ok(())
-}
-
 /// Corpo de `POST /api/transcribe-recording`.
 pub fn transcribe_recording(v: &Value) -> V<()> {
     let o = object(v)?;

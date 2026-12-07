@@ -1,5 +1,5 @@
 //! IA no servidor: liga o `inbox_ai::service::Ai` ao resto do app (eventos da tela, preferências, mídia salva,
-//! registro do MCP) e atende as rotas de IA, transcrição, agente, MCP e vigilância de `server/http.ts`.
+//! registro do MCP) e atende as rotas de IA, transcrição, agente e MCP de `server/http.ts`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -33,7 +33,7 @@ pub struct McpSetup {
 /// Rota de IA já validada no formato do Node (decodificada), entregue a `handle`.
 #[derive(Debug, Clone)]
 pub struct AiCall {
-    /// Nome da rota, p. ex. `chat.classify`, `ai.provider`, `transcribe.get`, `mcp.status`, `vigilancia.ciclo`.
+    /// Nome da rota, p. ex. `chat.classify`, `ai.provider`, `transcribe.get`, `mcp.status`.
     pub name: &'static str,
     pub jid: Option<String>,
     pub id: Option<String>,
@@ -102,7 +102,7 @@ async fn mcp_status(app: &Shared) -> Value {
     mcp::status(app.mcp.entry.as_ref(), &app.mcp.file, &app.data_dir).await
 }
 
-/// Atende uma rota de IA/MCP/vigilância/transcrição (nomes em `routes.rs`).
+/// Atende uma rota de IA/MCP/transcrição (nomes em `routes.rs`).
 pub async fn handle(app: &Shared, call: AiCall) -> ApiResult {
     let ai = &app.ai;
     let jid = call.jid.as_deref().unwrap_or("");
@@ -171,15 +171,6 @@ pub async fn handle(app: &Shared, call: AiCall) -> ApiResult {
         "transcribe.run" => {
             let text = ai.transcribe(jid, id).await.map_err(bad_gateway)?;
             json(&json!({ "text": text }))
-        }
-        "vigilancia.status" => json(&ai.vigilancia_status().to_json()),
-        "vigilancia.save" => json(&ai.vigilancia_salvar(&inbox_ai::vigilancia::PatchVigilancia::from_json(body)).await?.to_json()),
-        "vigilancia.ciclo" => {
-            let faltando = ai.vigilancia_status().faltando;
-            if !faltando.is_empty() {
-                return Err(HttpError::new(409, format!("Vigilância sem configuração: {}.", faltando.join(", "))));
-            }
-            json(&ai.vigilancia_ciclo().await?.to_json())
         }
         "chat.draft" => {
             let own = sc::draft(body)?;

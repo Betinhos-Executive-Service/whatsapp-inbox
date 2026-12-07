@@ -38,7 +38,6 @@ export const CLAUDE_API_IDS: Record<ClaudeModel, string> = {
 
 /** "plan" = Claude Code logado neste PC; "api" = API da Anthropic com chave (cobra por token). */
 export const CLAUDE_BACKENDS = ["plan", "api"] as const;
-export type ClaudeBackend = (typeof CLAUDE_BACKENDS)[number];
 
 export const claudeOptionsSchema = z.object({
   backend: z.enum(CLAUDE_BACKENDS).catch("plan"),
@@ -144,11 +143,6 @@ export class ClaudePlanAI {
   /** Execução com ferramentas próprias (agente): `disallowed` vence permissões globais do Claude Code. */
   async agent(prompt: Prompt, tools: { allowed: string[]; disallowed: string[]; timeoutMs: number }): Promise<{ text: string; usage: TokenUsage }> {
     return this.completePlan(prompt, { ...tools, hint: "" });
-  }
-
-  /** Modelo efetivamente usado, para o registro de uso (`claude-sonnet` no plano, ID da API na API). */
-  get usedModel(): string {
-    return this.options().backend === "api" ? CLAUDE_API_IDS[this.model()] : `claude-${this.model()}`;
   }
 
   private complete(prompt: Prompt): Promise<{ text: string; usage: TokenUsage }> {

@@ -69,7 +69,7 @@ export function setupUpdates(options: {
     write("info")(`Baixada v${info.version}; encerrando o app para instalar.`);
     // Popup animado desde já: o encerramento das contas pode levar vários segundos.
     showUpdating();
-    // Nunca deixa a instalação esperando o encerramento para sempre. 25 s cobre, em série no close(), os 10 s da Vigilância e os 10 s das gravações de chaves do WhatsApp.
+    // Nunca deixa a instalação esperando o encerramento para sempre. 25 s cobrem com folga os 10 s das gravações de chaves do WhatsApp no close().
     await Promise.race([options.beforeInstall().catch(() => undefined), new Promise((r) => setTimeout(r, 25_000))]);
     // Windows: o popup do instalador (installer/splash.ps1) assume com o app fechado, e o instalador
     // roda em silêncio. Se ele não aparecer, o instalador mostra a própria janela de progresso, para
