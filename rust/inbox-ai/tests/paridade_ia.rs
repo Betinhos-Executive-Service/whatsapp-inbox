@@ -1,9 +1,8 @@
 //! Paridade com o TypeScript: corpos de requisição, leitura das respostas e mensagens de erro de
-//! Jev, DeepSeek, Claude (API), Groq e do redator da vigilância. Esperados: `bench/ai-fixtures.ts`.
+//! Jev, DeepSeek, Claude (API) e Groq. Esperados: `bench/ai-fixtures.ts`.
 
 mod comum;
 
-use std::sync::Arc;
 
 use comum::*;
 use inbox_ai::claude::{Claude, ClaudeCfg, ClaudeOptions};
@@ -173,31 +172,4 @@ async fn groq_cache_usa_o_mesmo_nome_de_arquivo() {
     assert_eq!(groq::cached_transcript(&dir, &jid, "AUD1").await.as_deref(), Some("texto do áudio"));
     assert_eq!(groq::cached_transcript(&dir, &jid, "OUTRO").await, None);
     std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test]
-async fn redator_corpos_e_respostas() {
-    let exp = expected();
-    let cs = cases();
-    let avs: Vec<_> = cs["redator"].as_array().unwrap().iter().map(|i| comum_av(&cs["avaliar"][i.as_u64().unwrap() as usize])).collect();
-    let mut f = vec![];
-    for (i, caso) in exp["redator"].as_array().unwrap().iter().enumerate() {
-        let nome = caso["name"].as_str().unwrap();
-        let av = if i < avs.len() { &avs[i] } else { &avs[0] };
-        let fake = fake(caso["replies"].as_array().unwrap().iter().map(reply_from).collect()).await;
-        let chave: Option<String> = if nome == "sem chave" { None } else { Some("sk-ant-test".into()) };
-        let mut r = inbox_ai::vigilancia::mensagem::Redator::new(new_client(), Arc::new(move || chave.clone()));
-        r.api_base = Some(fake.base.clone());
-        let red = r.redigir(av).await;
-        let obtido = json!({ "texto": red.texto, "usage": red.usage.map(usage_json), "reserva": red.reserva, "erro": red.erro });
-        f.extend(confere_pedidos(&format!("redator/{nome}"), &caso["requests"], &fake.requests()));
-        f.extend(confere_resultado(&format!("redator/{nome}"), caso, Ok(obtido)));
-    }
-    falhas(f);
-}
-
-/// Avaliação (regras) de uma entrada do fixture.
-fn comum_av(entrada: &Value) -> inbox_ai::vigilancia::tipos::Avaliacao {
-    let e = comum::entrada::Entrada::de(entrada);
-    inbox_ai::vigilancia::regras::avaliar(&e.como_ref())
 }

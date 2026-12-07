@@ -1768,10 +1768,6 @@ export class WhatsApp extends EventEmitter<{
     }
   }
 
-  isBlocked(jid: string): boolean {
-    return this.blocked.has(jid);
-  }
-
   async setBlocked(jid: string, blocked: boolean): Promise<void> {
     if (isJidGroup(jid)) throw new Error("Grupos não podem ser bloqueados.");
     await this.ready().updateBlockStatus(jid, blocked ? "block" : "unblock");

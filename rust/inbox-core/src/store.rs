@@ -209,6 +209,7 @@ impl Store {
     pub fn open(path: &str) -> Result<Self> {
         let writer = Connection::open(path)?;
         writer.execute_batch(SCHEMA)?;
+        drop_vigilancia(&writer)?;
         tune(&writer)?;
         for (table, column, ddl) in COLUMNS {
             let exists: bool = {
@@ -593,6 +594,18 @@ impl Store {
         };
         Ok(())
     }
+}
+
+/// A Vigilância da operação saiu do app: apaga as tabelas e as configurações dela, inclusive os acessos
+/// guardados (Dataverse, Infleet, TomTom). O uso antigo de IA com kind 'vigilancia' fica no histórico de gastos.
+fn drop_vigilancia(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "drop table if exists vigilancia_alertas;
+         drop table if exists vigilancia_geocache;
+         delete from settings where key like 'vigilancia\\_%' escape '\\'
+           or key in ('dv_environment_url', 'dv_tenant_id', 'dv_client_id', 'dv_client_secret', 'infleet_token', 'tomtom_key');",
+    )?;
+    Ok(())
 }
 
 fn migrate_usage_providers(conn: &Connection) -> Result<()> {

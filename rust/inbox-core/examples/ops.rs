@@ -182,24 +182,13 @@ fn run(store: &Store, method: &str, a: &Args, now: Option<i64>) -> Result<Value>
         "applyWaAssociation" => j(store.apply_wa_association(&a.s(0)?, &a.s(1)?, a.b(2))),
         "waLabelDiff" => j(store.wa_label_diff(&a.t(0)?, &a.t(1)?)),
         "importWaLabels" => j(store.import_wa_labels()),
-        // IA, configurações, vigilância
+        // IA, configurações
         "recordAiUsage" => {
             store.record_ai_usage(&a.t(0)?)?;
             Ok(Value::Null)
         }
         "aiUsageSummary" => j(store.ai_usage_summary(a.oi(0), a.get(1).as_f64().unwrap_or(0.0), a.os(2).as_deref())),
         "listSettings" => j(store.list_settings()),
-        "vigilanciaNivel" => j(store.vigilancia_nivel(&a.s(0)?)),
-        "vigilanciaRegistrar" => {
-            store.vigilancia_registrar(&a.s(0)?, &a.s(1)?, a.i(2)?, a.i(3)?)?;
-            Ok(Value::Null)
-        }
-        "vigilanciaLimpar" => j(store.vigilancia_limpar(a.i(0)?)),
-        "geocacheGet" => j(store.geocache_get(&a.s(0)?)),
-        "geocacheSet" => {
-            store.geocache_set(&a.s(0)?, a.t(1)?, a.i(2)?)?;
-            Ok(Value::Null)
-        }
         other => Err(anyhow!("método desconhecido: {other}")),
     }
 }

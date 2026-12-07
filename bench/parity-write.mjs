@@ -424,17 +424,8 @@ add("PUT", "/api/ai/usage/rate", { usdBrl: "x" });
 add("PUT", "/api/ai/usage/rate", {});
 add("PUT", "/api/ai/usage/rate", { usdBrl: 5.5 });
 
-// 9. vigilância e rotas globais que dependem de WhatsApp ou de IA (mesmo erro nos dois)
-add("GET", "/api/vigilancia");
-add("PUT", "/api/vigilancia", { margemMin: 0 });
-add("PUT", "/api/vigilancia", { grupoJid: "x@s.whatsapp.net" });
-add("PUT", "/api/vigilancia", { dvEnvironmentUrl: "http://x.com" });
-add("PUT", "/api/vigilancia", { dvEnvironmentUrl: "lixo" });
-add("PUT", "/api/vigilancia", { cadenciaMin: 31 });
-add("PUT", "/api/vigilancia", { janelaMin: 29 });
-add("PUT", "/api/vigilancia", { dvTenantId: "ab" });
-add("PUT", "/api/vigilancia", { ensaio: "x" });
-// 9b. IA, agente, MCP e vigilância sem chave nem rede: estado, ajustes, validação e os erros de "sem chave"
+// 9. rotas globais que dependem de WhatsApp ou de IA (mesmo erro nos dois)
+// 9b. IA, agente e MCP sem chave nem rede: estado, ajustes, validação e os erros de "sem chave"
 add("GET", "/api/ai");
 add("GET", "/api/agent");
 for (const bad of [{ provider: "claude" }, { provider: "deepseek" }, { provider: "x" }, {}, null, []]) add("PUT", "/api/ai/provider", bad);
@@ -501,14 +492,6 @@ add("POST", "/api/mcp/register", {});
 add("POST", "/api/mcp/unregister", {});
 add("GET", "/api/mcp/status");
 add("POST", "/api/mcp/unregister", {});
-// Vigilância sem configuração: ajustes válidos, estado e o ciclo recusado (409).
-add("PUT", "/api/vigilancia", { margemMin: 10, janelaMin: 60, cadenciaMin: 5, ensaio: true });
-add("GET", "/api/vigilancia");
-add("PUT", "/api/vigilancia", { grupoJid: G });
-add("GET", "/api/vigilancia");
-add("POST", "/api/vigilancia/ciclo", {});
-add("PUT", "/api/vigilancia", { grupoJid: null, ativa: false, ensaio: false });
-add("GET", "/api/vigilancia");
 add("GET", "/api/ai");
 add("POST", "/api/reconnect", {});
 add("GET", "/api/send-log");
@@ -588,7 +571,6 @@ const finals = [
   "/api/agent",
   "/api/mcp/status",
   "/api/send-log",
-  "/api/vigilancia",
   ...[A, B, G, D].flatMap((j) => [c(j), c(j, "/messages?limit=500"), c(j, "/reminders"), c(j, "/pending-draft")]),
 ];
 for (const p of finals) {
