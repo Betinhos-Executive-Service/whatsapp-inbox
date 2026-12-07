@@ -3,6 +3,7 @@
 //! Uma conexão de escrita e um pool de leitura: o WAL deixa várias leituras correrem
 //! em paralelo com a escrita (no Node tudo passava por um único thread).
 
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::Arc;
@@ -48,6 +49,9 @@ pub struct Store {
     ai_totals: Mutex<Option<((i64, i64, i64), Arc<HashMap<String, AiUsageTotals>>)>>,
     /// Conversas mexidas por escritas desde a última `take_touched`: base para invalidar o cache só do necessário.
     touched: Mutex<Touched>,
+    /// Versão por conversa (e global): invalida só as respostas daquela conversa.
+    versions: Mutex<Versions>,
+    chat_json_cache: Mutex<HashMap<String, ((u64, u64), Arc<[u8]>)>>,
     /// Espelha "Manter conversas arquivadas" do celular: mensagem nova não tira do arquivo.
     keep_archived: AtomicBool,
 }
@@ -59,25 +63,74 @@ pub struct Touched {
     pub jids: HashSet<String>,
 }
 
+#[derive(Default)]
+struct Versions {
+    all: u64,
+    per: HashMap<String, u64>,
+}
+
+/// Uma conversa da lista já serializada, com a chave de ordem do SQLite (`last_at desc`, empate pelo rowid).
+struct ChatRow {
+    jid: String,
+    last_at: i64,
+    rowid: i64,
+    pin_until: i64,
+    json: Vec<u8>,
+}
+
 struct ChatsCache {
     generation: u64,
     limit: i64,
     /// Primeiro `until` de mensagem fixada: depois dele a lista muda sem escrita.
     expires_at: i64,
+    rows: Vec<ChatRow>,
     json: Arc<[u8]>,
 }
 
-/// Conexão de escrita; ao soltar, invalida os caches de leitura.
+impl ChatsCache {
+    fn rebuild(&mut self) {
+        self.rows.sort_by(|a, b| b.last_at.cmp(&a.last_at).then(a.rowid.cmp(&b.rowid)));
+        self.assemble();
+    }
+
+    /// Junta o JSON das linhas na ordem em que estão e recalcula quando a lista expira.
+    fn assemble(&mut self) {
+        self.expires_at = self.rows.iter().map(|r| r.pin_until).min().unwrap_or(i64::MAX);
+        let mut out = Vec::with_capacity(self.rows.iter().map(|r| r.json.len() + 1).sum::<usize>() + 2);
+        out.push(b'[');
+        for (i, r) in self.rows.iter().enumerate() {
+            if i > 0 {
+                out.push(b',');
+            }
+            out.extend_from_slice(&r.json);
+        }
+        out.push(b']');
+        self.json = out.into();
+    }
+}
+
+fn chat_row(conn: &Connection, c: &Chat) -> Result<ChatRow> {
+    let rowid: i64 = conn.prepare_cached("select rowid from chats where jid = ?")?.query_row([&c.jid], |r| r.get(0))?;
+    Ok(ChatRow { jid: c.jid.clone(), last_at: c.last_at, rowid, pin_until: c.pins.iter().map(|p| p.until).min().unwrap_or(i64::MAX), json: serde_json::to_vec(c)? })
+}
+
+/// Conexão de escrita; ao soltar, publica o que a escrita mexeu e invalida os caches de leitura.
+/// Escrita que mudou linhas sem chamar `touch`/`touch_all`/`no_chat_effect` vale como `touch_all` (conservador).
 pub struct WriteGuard<'a> {
     conn: MutexGuard<'a, Connection>,
     generation: &'a AtomicU64,
     touched: &'a Mutex<Touched>,
+    versions: &'a Mutex<Versions>,
+    pending: RefCell<Touched>,
+    marked: Cell<bool>,
+    changes_before: i64,
 }
 
 impl WriteGuard<'_> {
     /// Marca a conversa como alterada por esta escrita.
     pub fn touch(&self, jid: &str) {
-        let mut t = self.touched.lock().unwrap_or_else(|e| e.into_inner());
+        self.marked.set(true);
+        let mut t = self.pending.borrow_mut();
         if !t.all {
             t.jids.insert(jid.to_string());
         }
@@ -85,9 +138,15 @@ impl WriteGuard<'_> {
 
     /// Marca todas as conversas (a escrita pode ter mexido em qualquer uma).
     pub fn touch_all(&self) {
-        let mut t = self.touched.lock().unwrap_or_else(|e| e.into_inner());
+        self.marked.set(true);
+        let mut t = self.pending.borrow_mut();
         t.all = true;
         t.jids.clear();
+    }
+
+    /// Declara que a escrita não muda nada que apareça na lista de conversas nem nas mensagens (configuração, respostas rápidas…).
+    pub fn no_chat_effect(&self) {
+        self.marked.set(true);
     }
 }
 
@@ -106,6 +165,31 @@ impl DerefMut for WriteGuard<'_> {
 
 impl Drop for WriteGuard<'_> {
     fn drop(&mut self) {
+        let mut p = std::mem::take(&mut *self.pending.borrow_mut());
+        if !self.marked.get() && self.conn.total_changes() as i64 != self.changes_before {
+            p.all = true;
+        }
+        // Publica antes de subir a geração: quem vê a geração nova já encontra as conversas tocadas.
+        if p.all || !p.jids.is_empty() {
+            {
+                let mut v = self.versions.lock().unwrap_or_else(|e| e.into_inner());
+                if p.all {
+                    v.all += 1;
+                    v.per.clear();
+                } else {
+                    for j in &p.jids {
+                        *v.per.entry(j.clone()).or_insert(0) += 1;
+                    }
+                }
+            }
+            let mut t = self.touched.lock().unwrap_or_else(|e| e.into_inner());
+            if p.all {
+                t.all = true;
+                t.jids.clear();
+            } else if !t.all {
+                t.jids.extend(p.jids);
+            }
+        }
         self.generation.fetch_add(1, AtomicOrdering::SeqCst);
     }
 }
@@ -150,7 +234,7 @@ impl Store {
             tune(&c)?;
             readers.push(Mutex::new(c));
         }
-        Ok(Self { path: path.to_string(), writer: Mutex::new(writer), readers, next: AtomicUsize::new(0), generation: AtomicU64::new(0), chats_cache: Mutex::new(None), json_cache: Mutex::new(HashMap::new()), ai_totals: Mutex::new(None), touched: Mutex::new(Touched::default()), keep_archived: AtomicBool::new(true) })
+        Ok(Self { path: path.to_string(), writer: Mutex::new(writer), readers, next: AtomicUsize::new(0), generation: AtomicU64::new(0), chats_cache: Mutex::new(None), json_cache: Mutex::new(HashMap::new()), ai_totals: Mutex::new(None), touched: Mutex::new(Touched::default()), versions: Mutex::new(Versions::default()), chat_json_cache: Mutex::new(HashMap::new()), keep_archived: AtomicBool::new(true) })
     }
 
     pub fn path(&self) -> &str {
@@ -171,7 +255,8 @@ impl Store {
     pub fn write(&self) -> WriteGuard<'_> {
         let conn = self.writer.lock().unwrap_or_else(|e| e.into_inner());
         self.generation.fetch_add(1, AtomicOrdering::SeqCst);
-        WriteGuard { conn, generation: &self.generation, touched: &self.touched }
+        let changes_before = conn.total_changes() as i64;
+        WriteGuard { conn, generation: &self.generation, touched: &self.touched, versions: &self.versions, pending: RefCell::new(Touched::default()), marked: Cell::new(false), changes_before }
     }
 
     /// Resposta JSON de leitura reaproveitada até a próxima escrita (mensagens, busca).
@@ -197,23 +282,90 @@ impl Store {
         Ok(json)
     }
 
-    /// Lista de conversas já em JSON, reaproveitada até a próxima escrita.
+    /// Resposta JSON de leitura de uma conversa, reaproveitada até alguma escrita tocar nela (ou em todas).
+    pub fn cached_chat_json<T: serde::Serialize>(&self, jid: &str, key: String, f: impl FnOnce(&Self) -> Result<T>) -> Result<Arc<[u8]>> {
+        if no_cache() {
+            return Ok(serde_json::to_vec(&f(self)?)?.into());
+        }
+        let version = {
+            let v = self.versions.lock().unwrap_or_else(|e| e.into_inner());
+            (v.all, v.per.get(jid).copied().unwrap_or(0))
+        };
+        if let Some((g, json)) = self.chat_json_cache.lock().unwrap().get(&key) {
+            if *g == version {
+                return Ok(json.clone());
+            }
+        }
+        let json: Arc<[u8]> = serde_json::to_vec(&f(self)?)?.into();
+        let mut cache = self.chat_json_cache.lock().unwrap();
+        if cache.len() >= 512 {
+            let v = self.versions.lock().unwrap_or_else(|e| e.into_inner());
+            cache.retain(|k, (g, _)| {
+                let jid = k.split('\u{1}').next().unwrap_or("");
+                *g == (v.all, v.per.get(jid).copied().unwrap_or(0))
+            });
+            if cache.len() >= 512 {
+                cache.clear();
+            }
+        }
+        cache.insert(key, (version, json.clone()));
+        Ok(json)
+    }
+
+    /// Lista de conversas já em JSON. Muda só o que as escritas tocaram: relê as conversas tocadas,
+    /// reordena e reserializa; o resultado é idêntico a refazer tudo (`list_chats`).
     pub fn list_chats_json(&self, limit: i64) -> Result<Arc<[u8]>> {
-        let generation = self.generation.load(AtomicOrdering::SeqCst);
-        let now = now_ms();
         if no_cache() {
             return Ok(serde_json::to_vec(&self.list_chats(limit)?)?.into());
         }
-        if let Some(c) = self.chats_cache.lock().unwrap().as_ref() {
+        let generation = self.generation.load(AtomicOrdering::SeqCst);
+        let now = now_ms();
+        let mut cache = self.chats_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = cache.as_ref() {
             if c.generation == generation && c.limit == limit && now < c.expires_at {
                 return Ok(c.json.clone());
             }
         }
-        let list = self.list_chats(limit)?;
-        let expires_at = list.iter().flat_map(|c| c.pins.iter().map(|p| p.until)).min().unwrap_or(i64::MAX);
-        let json: Arc<[u8]> = serde_json::to_vec(&list)?.into();
-        *self.chats_cache.lock().unwrap() = Some(ChatsCache { generation, limit, expires_at, json: json.clone() });
-        Ok(json)
+        let touched = self.take_touched();
+        let out = self.refresh_chats(&mut cache, limit, generation, now, touched);
+        if out.is_err() {
+            // As conversas tocadas já saíram do registro: sem cache confiável, refaz tudo na próxima.
+            *cache = None;
+        }
+        out
+    }
+
+    fn refresh_chats(&self, cache: &mut Option<ChatsCache>, limit: i64, generation: u64, now: i64, touched: Touched) -> Result<Arc<[u8]>> {
+        if let Some(c) = cache.as_mut() {
+            // Lista cheia (cortada no limite): uma conversa que sai ou desce pode trazer outra de fora; refaz tudo.
+            let fits = c.limit == limit && now < c.expires_at && !touched.all && (c.rows.len() as i64) < limit;
+            if fits {
+                if !touched.jids.is_empty() {
+                    let conn = self.read();
+                    for jid in &touched.jids {
+                        c.rows.retain(|r| &r.jid != jid);
+                        if let Some(chat) = get_chat_on(&conn, jid)?.filter(|c| c.last_at > 0) {
+                            c.rows.push(chat_row(&conn, &chat)?);
+                        }
+                    }
+                    c.rebuild();
+                }
+                c.generation = generation;
+                return Ok(c.json.clone());
+            }
+        }
+        let conn = self.read();
+        let mut stmt = conn.prepare_cached(&format!("{CHAT_BASE_SELECT} where c.last_at > 0 order by c.last_at desc limit ?"))?;
+        let mut chats: Vec<Chat> = stmt.query_map([limit], to_chat)?.collect::<Result<_, _>>()?;
+        let ai = self.ai_totals(&conn)?;
+        fill_chat_extras(&conn, &ai, &mut chats)?;
+        let rows = chats.iter().map(|c| chat_row(&conn, c)).collect::<Result<Vec<_>>>()?;
+        let mut c = ChatsCache { generation, limit, expires_at: i64::MAX, rows, json: Arc::from(Vec::new()) };
+        // A ordem vem do SQLite: guarda como veio e só reordena nas atualizações incrementais.
+        c.assemble();
+        let out = c.json.clone();
+        *cache = Some(c);
+        Ok(out)
     }
 
     /// Conversas tocadas por escritas desde a última chamada (e zera o registro).
@@ -432,6 +584,7 @@ impl Store {
 
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
         let conn = self.write();
+        conn.no_chat_effect();
         match value {
             None => conn.prepare_cached("delete from settings where key = ?")?.execute([key])?,
             Some(v) => conn
@@ -987,4 +1140,149 @@ fn poll_results(conn: &Connection, chat_jid: &str, rows: &[MsgRow]) -> Result<Ha
         out.insert(r.id.clone(), PollResult { options, voters });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    use crate::inputs::{ChatPatch, IncomingMessage, LabelInput, NamesIn};
+
+    fn open(tag: &str) -> (Store, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("inbox-cache-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        (Store::open(dir.join("t.db").to_str().unwrap()).unwrap(), dir)
+    }
+
+    fn msg(jid: &str, id: &str, at: i64) -> IncomingMessage {
+        IncomingMessage { chat_jid: jid.into(), id: id.into(), at, text: format!("oi {id}"), kind: "text".into(), raw_jid: jid.into(), ..Default::default() }
+    }
+
+    fn full(s: &Store, limit: i64) -> Vec<u8> {
+        serde_json::to_vec(&s.list_chats(limit).unwrap()).unwrap()
+    }
+
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) % n
+        }
+    }
+
+    /// Empates em `last_at`: o SQLite devolve pelo rowid crescente (índice `chats_last_at`), que é a chave do incremental.
+    #[test]
+    fn empate_de_last_at_segue_o_rowid() {
+        let (s, dir) = open("empate");
+        // Inserção fora da ordem alfabética dos jids, todos com o mesmo last_at.
+        for j in ["c@s.whatsapp.net", "a@s.whatsapp.net", "d@s.whatsapp.net", "b@s.whatsapp.net"] {
+            s.add_message(&msg(j, "1", 1000), true).unwrap();
+        }
+        // Atualiza a primeira inserida para o mesmo valor depois de outra mudança: o rowid não muda.
+        s.add_message(&msg("c@s.whatsapp.net", "2", 1000), true).unwrap();
+        let order: Vec<String> = s.list_chats(100).unwrap().into_iter().map(|c| c.jid).collect();
+        let conn = s.read();
+        let mut by_rowid: Vec<(i64, String)> =
+            order.iter().map(|j| (conn.query_row("select rowid from chats where jid = ?", [j], |r| r.get(0)).unwrap(), j.clone())).collect();
+        drop(conn);
+        let seen: Vec<i64> = by_rowid.iter().map(|x| x.0).collect();
+        by_rowid.sort();
+        assert_eq!(seen, by_rowid.iter().map(|x| x.0).collect::<Vec<_>>(), "empates fora da ordem do rowid: {order:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn incremental_igual_a_refazer_tudo() {
+        for limit in [5000i64, 6] {
+            let (s, dir) = open(&format!("inc{limit}"));
+            let mut rng = Lcg(42 + limit as u64);
+            let jids: Vec<String> = (0..14).map(|i| format!("55119{i:08}@s.whatsapp.net")).collect();
+            let mut n = 0;
+            for step in 0..400 {
+                let jid = &jids[rng.next(jids.len() as u64) as usize];
+                match rng.next(11) {
+                    0..=2 => {
+                        n += 1;
+                        // Poucos valores de `at`: muitos empates.
+                        s.add_message(&msg(jid, &format!("m{n}"), 1000 + rng.next(5) as i64 * 10), true).unwrap();
+                    }
+                    3 => {
+                        let _ = s.delete_chat(jid).unwrap();
+                    }
+                    4 => {
+                        s.set_note(jid, if rng.next(2) == 0 { Some("nota") } else { None }).unwrap();
+                    }
+                    5 => {
+                        let _ = s.add_reminder(jid, 9_999_999_999_999, "ligar", None);
+                    }
+                    6 => {
+                        s.update_chat(jid, &ChatPatch { status: Some(["aberta", "aguardando", "resolvida"][rng.next(3) as usize].into()), ..Default::default() }, None).unwrap();
+                    }
+                    7 => {
+                        let _ = s.set_pin(jid, &format!("m{}", rng.next(n.max(1) as u64) + 1), Some(now_ms() + 3_600_000), None);
+                    }
+                    8 => {
+                        s.set_names(jid, &NamesIn { saved: Some(format!("Nome {}", rng.next(4))), push: None }).unwrap();
+                    }
+                    9 => {
+                        s.save_labels(&[LabelInput { name: format!("Etiqueta {}", rng.next(3)), description: "x".into(), wa_id: None }]).unwrap();
+                    }
+                    _ => {
+                        s.set_setting("k", Some("v")).unwrap();
+                    }
+                }
+                // Lê às vezes: várias escritas entre duas leituras também têm de bater.
+                if rng.next(3) != 0 {
+                    assert_eq!(&*s.list_chats_json(limit).unwrap(), &full(&s, limit)[..], "passo {step} (limite {limit})");
+                }
+            }
+            assert_eq!(&*s.list_chats_json(limit).unwrap(), &full(&s, limit)[..]);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn fixada_que_expira_sai_da_lista() {
+        let (s, dir) = open("pin");
+        s.add_message(&msg("5511900000001@s.whatsapp.net", "m1", 1000), true).unwrap();
+        s.set_pin("5511900000001@s.whatsapp.net", "m1", Some(now_ms() + 1500), None).unwrap();
+        assert_eq!(&*s.list_chats_json(5000).unwrap(), &full(&s, 5000)[..]);
+        std::thread::sleep(std::time::Duration::from_millis(2300));
+        let json = s.list_chats_json(5000).unwrap();
+        assert_eq!(&*json, &full(&s, 5000)[..]);
+        assert!(!String::from_utf8_lossy(&json).contains("\"pins\":[{"), "fixada vencida continua na lista");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cache_por_conversa_so_cai_na_tocada() {
+        let (s, dir) = open("porconv");
+        let (a, b) = ("5511900000001@s.whatsapp.net", "5511900000002@s.whatsapp.net");
+        s.add_message(&msg(a, "1", 1000), true).unwrap();
+        s.add_message(&msg(b, "1", 1000), true).unwrap();
+        let calls = std::cell::Cell::new(0);
+        let read = |jid: &str| {
+            s.cached_chat_json(jid, format!("{jid}\u{1}k"), |s| {
+                calls.set(calls.get() + 1);
+                s.list_messages(jid, None, 80)
+            })
+            .unwrap()
+        };
+        read(a);
+        read(b);
+        read(a);
+        read(b);
+        assert_eq!(calls.get(), 2);
+        s.add_message(&msg(a, "2", 1001), true).unwrap();
+        read(b);
+        assert_eq!(calls.get(), 2, "escrita em A não pode derrubar o cache de B");
+        let novo = read(a);
+        assert_eq!(calls.get(), 3);
+        assert!(String::from_utf8_lossy(&novo).contains("oi 2"));
+        // Escrita sem marcação que mexe em linhas vale para todas.
+        s.write().execute("update messages set text = 'x' where chat_jid = ?", [b]).unwrap();
+        read(b);
+        assert_eq!(calls.get(), 4);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

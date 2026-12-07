@@ -652,9 +652,9 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             }
             let before = Some(num_or(ctx.q("before"), 0.0)).filter(|b| *b != 0.0).map(|b| b as i64);
             let limit = num_or(ctx.q("limit"), 80.0).clamp(1.0, 500.0) as i64;
-            let key = format!("msgs\u{1}{jid}\u{1}{before:?}\u{1}{limit}");
+            let key = format!("{jid}\u{1}{before:?}\u{1}{limit}");
             let j = jid.to_string();
-            raw_json(blk(&app, move |s| s.cached_json(key, |s| s.list_messages(&j, before, limit))).await?)
+            raw_json(blk(&app, move |s| s.cached_chat_json(&j, key, |s| s.list_messages(&j, before, limit))).await?)
         }
         // Histórico no celular: o pedido sai agora, as mensagens chegam depois pelo "reload".
         ("/history", "POST") => {

@@ -350,6 +350,7 @@ impl Store {
 
     pub fn save_quick_replies(&self, list: &[QuickReplyIn]) -> Result<Vec<QuickReply>> {
         let w = self.write();
+        w.no_chat_effect();
         in_tx(&w, |c| {
             c.execute_batch("delete from quick_replies")?;
             let mut insert = c.prepare_cached("insert into quick_replies (shortcut, text, position) values (?, ?, ?)")?;
@@ -573,8 +574,9 @@ impl Store {
             row.label, row.confidence, row.needs_reply, row.urgent, row.ok as i64
         ])?;
         // Os totais de IA entram no cartão da conversa.
-        if let Some(j) = &row.chat_jid {
-            w.touch(j);
+        match &row.chat_jid {
+            Some(j) => w.touch(j),
+            None => w.no_chat_effect(),
         }
         Ok(())
     }
@@ -705,6 +707,7 @@ impl Store {
 
     pub fn vigilancia_registrar(&self, os_id: &str, nivel: &str, saida_at: i64, at: i64) -> Result<()> {
         let w = self.write();
+        w.no_chat_effect();
         w.prepare_cached(
             "insert into vigilancia_alertas (os_id, nivel, saida_at, enviado_em) values (?, ?, ?, ?)
              on conflict(os_id) do update set nivel = excluded.nivel, saida_at = excluded.saida_at, enviado_em = excluded.enviado_em",
@@ -716,6 +719,7 @@ impl Store {
     /// Apaga o estado das OS cuja saída já passou; devolve quantas saíram.
     pub fn vigilancia_limpar(&self, saida_antes_de: i64) -> Result<i64> {
         let w = self.write();
+        w.no_chat_effect();
         Ok(w.prepare_cached("delete from vigilancia_alertas where saida_at < ?")?.execute([saida_antes_de])? as i64)
     }
 
@@ -729,6 +733,7 @@ impl Store {
 
     pub fn geocache_set(&self, endereco: &str, coord: Coord, at: i64) -> Result<()> {
         let w = self.write();
+        w.no_chat_effect();
         w.prepare_cached("insert or replace into vigilancia_geocache (endereco, lat, lon, criado_em) values (?, ?, ?, ?)")?.execute(params![endereco, coord.lat, coord.lon, at])?;
         Ok(())
     }
