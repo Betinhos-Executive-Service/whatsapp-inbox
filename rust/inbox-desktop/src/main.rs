@@ -858,7 +858,8 @@ async fn close_all(app: &AppHandle) {
 
 async fn quit(app: AppHandle) {
     ctx(&app).quitting.store(true, Ordering::SeqCst);
-    close_all(&app).await;
+    // Sair nunca fica preso a uma conta que não termina de desligar.
+    let _ = tokio::time::timeout(Duration::from_secs(10), close_all(&app)).await;
     app.exit(0);
 }
 
