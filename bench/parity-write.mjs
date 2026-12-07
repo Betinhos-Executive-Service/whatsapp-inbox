@@ -1,7 +1,9 @@
 // Paridade de escrita: a mesma sequência de escritas (válidas e inválidas) no servidor Node (referência)
 // e no Rust, comparando status e corpo de cada resposta, os eventos SSE e as leituras ao fim.
 // Uso: node bench/parity-write.mjs <porta-node> <porta-rust>
-// Os dois servidores sobem com WA_DISABLED=1, cada um com uma cópia nova do mesmo banco.
+// Os dois servidores sobem com WA_DISABLED=1, cada um com uma cópia nova do mesmo banco (sem chaves de IA no banco
+// nem no ambiente), HOME temporário e CLAUDE_BIN apontando para `bench/claude-falso.sh` (cada um com o seu
+// FAKE_CLAUDE_STATE): nada chama a rede nem o Claude Code real. Ver `bench/parity-ai-setup.sh`.
 // FAST=1 não espera o timer de lembretes (30 s); SHOW=n mostra n diferenças (padrão 15).
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -66,6 +68,10 @@ const call = async (base, step) => {
   } else if (type === "application/zip") out = unzip(buf);
   else if (type.startsWith("text/")) out = buf.toString("utf8");
   else out = `bytes:${buf.length}:${createHash("sha256").update(buf).digest("hex").slice(0, 16)}`;
+  // MCP: o comando e o caminho do arquivo dependem do executável e da pasta de cada servidor; compara o resto.
+  if (step.p.startsWith("/api/mcp/") && out && typeof out === "object" && "claudeFound" in out) {
+    out = { claudeFound: out.claudeFound, registered: out.registered, command: typeof out.command, file: String(out.file).split("/").pop() };
+  }
   return { status: r.status, type: type.split(";")[0], body: out };
 };
 
@@ -428,6 +434,82 @@ add("PUT", "/api/vigilancia", { cadenciaMin: 31 });
 add("PUT", "/api/vigilancia", { janelaMin: 29 });
 add("PUT", "/api/vigilancia", { dvTenantId: "ab" });
 add("PUT", "/api/vigilancia", { ensaio: "x" });
+// 9b. IA, agente, MCP e vigilância sem chave nem rede: estado, ajustes, validação e os erros de "sem chave"
+add("GET", "/api/ai");
+add("GET", "/api/agent");
+for (const bad of [{ provider: "claude" }, { provider: "deepseek" }, { provider: "x" }, {}, null, []]) add("PUT", "/api/ai/provider", bad);
+for (const bad of [{ model: "deepseek-flash" }, { model: "deepseek-v4-pro" }, { model: "gpt" }, {}, null]) add("PUT", "/api/ai/deepseek-model", bad);
+for (const bad of [{ model: "opus" }, { model: "sonnet" }, { model: "x" }, {}, { model: 5 }]) add("PUT", "/api/ai/claude-model", bad);
+for (const bad of [
+  {},
+  { provider: "claude" },
+  { provider: "same", deepseekModel: "deepseek-flash", claudeModel: "haiku" },
+  { provider: "x" },
+  { deepseekModel: "x" },
+  { claudeModel: 5 },
+  null,
+]) add("PUT", "/api/ai/summary-model", bad);
+for (const bad of [
+  { options: { backend: "plan", effort: "high", contextMessages: 50, messageChars: 500 } },
+  { options: { effort: "x", contextMessages: 5, messageChars: 99999, backend: 1 } },
+  { options: {} },
+  { options: null },
+  {},
+  { options: "x" },
+  { options: [] },
+]) add("PUT", "/api/ai/claude-options", bad);
+for (const bad of [
+  { options: { thinking: "high", contextMessages: 200, messageChars: 800, draft: { maxTokens: 500, temperature: 0.3 } } },
+  { options: { thinking: "x", contextMessages: 5, summary: "x", classify: { temperature: 9 } } },
+  { options: {} },
+  { options: null },
+  {},
+  { options: 3 },
+]) add("PUT", "/api/ai/deepseek-options", bad);
+for (const bad of [{ messages: 50 }, { messages: 9 }, { messages: 101 }, { messages: 50.5 }, { messages: null }, {}, { messages: "x" }]) add("PUT", "/api/ai/jev-context", bad);
+for (const bad of [{ text: "Seja breve ção" }, { text: "  " }, { text: null }, { text: "x".repeat(2001) }, {}, { text: 5 }]) add("PUT", "/api/ai/instructions", bad);
+add("GET", "/api/ai");
+// Chat sem chave de IA: o erro vem da própria chamada (nenhuma rede).
+add("POST", c(A, "/draft"), {});
+add("POST", c(A, "/draft"), { text: "oi" });
+add("POST", c(A, "/draft"), { text: "x".repeat(10001) });
+add("POST", c(A, "/draft"), { text: 5 });
+add("POST", c(A, "/summary"), {});
+add("GET", c(A, "/persona"));
+add("POST", c(A, "/persona"), {});
+add("POST", c(A, "/classify"), {});
+add("POST", c(NO, "/classify"), {});
+add("POST", c(A, "/agent"), { step: "x" });
+add("POST", c(A, "/agent"), {});
+add("DELETE", c(A, "/agent"));
+add("DELETE", c(NO, "/agent"));
+add("PUT", "/api/settings", { prefs: { useClaudeAgent: false } });
+add("POST", c(A, "/agent"), { step: "analisar" }); // desligado em Configurações: recusa sem chamar o Claude
+add("PUT", "/api/settings", { prefs: { useClaudeAgent: true } });
+add("GET", "/api/agent");
+add("GET", `/api/transcribe/${e(A)}/${e(msgId)}`);
+add("POST", `/api/transcribe/${e(A)}/${e(msgId)}`, {});
+add("POST", `/api/transcribe/${e(A)}/${e(msgId)}/summary`, {});
+add("POST", `/api/transcribe/${e(A)}/${e(msgId)}/summary`, { force: true });
+add("POST", `/api/transcribe/${e(A)}/${e(msgId)}/summary`, { force: "x" });
+add("POST", "/api/transcribe-recording", { data: "QQ==", mimetype: "audio/ogg" });
+// MCP: o claude falso guarda o registro num arquivo.
+add("GET", "/api/mcp/status");
+add("POST", "/api/mcp/register", {});
+add("GET", "/api/mcp/status");
+add("POST", "/api/mcp/register", {});
+add("POST", "/api/mcp/unregister", {});
+add("GET", "/api/mcp/status");
+add("POST", "/api/mcp/unregister", {});
+// Vigilância sem configuração: ajustes válidos, estado e o ciclo recusado (409).
+add("PUT", "/api/vigilancia", { margemMin: 10, janelaMin: 60, cadenciaMin: 5, ensaio: true });
+add("GET", "/api/vigilancia");
+add("PUT", "/api/vigilancia", { grupoJid: G });
+add("GET", "/api/vigilancia");
+add("POST", "/api/vigilancia/ciclo", {});
+add("PUT", "/api/vigilancia", { grupoJid: null, ativa: false, ensaio: false });
+add("GET", "/api/vigilancia");
+add("GET", "/api/ai");
 add("POST", "/api/reconnect", {});
 add("GET", "/api/send-log");
 add("GET", "/api/stickers");
@@ -437,7 +519,6 @@ add("GET", "/api/link-preview?url=http://127.0.0.1:1/x");
 add("POST", "/api/transcribe-recording", {});
 add("POST", "/api/transcribe-recording", { data: "", mimetype: "audio/ogg" });
 add("POST", "/api/transcribe-recording", { data: "QQ==", mimetype: "audio/mp3" });
-add("POST", "/api/mcp/unregister", {});
 add("GET", "/api/rota-que-nao-existe");
 add("POST", "/api/rota-que-nao-existe", {});
 add("PUT", "/api/chats", {});
@@ -469,14 +550,7 @@ const report = (what, x, y) => {
   fails++;
   if (fails <= show) console.log(`DIFERENTE ${what}\n  node: ${JSON.stringify(x)?.slice(0, 400)}\n  rust: ${JSON.stringify(y)?.slice(0, 400)}`);
 };
-// Rotas de IA/vigilância/MCP ficam fora do porte: o Rust responde 501 (gancho `AiHooks`) onde o Node chama a IA.
-const pending = new Map();
 const same = (what, x, y) => {
-  if (y?.status === 501 && /IA ainda não portado/.test(y.body?.error ?? "")) {
-    const key = what.replace(/ \{.*$/, "").replace(/%40[^/ ]*/g, "");
-    pending.set(key, (pending.get(key) ?? 0) + 1);
-    return;
-  }
   if (!isDeepStrictEqual(x, y)) report(what, x, y);
 };
 const readers = (path) => ({ m: "GET", p: path });
@@ -510,6 +584,9 @@ const finals = [
   "/api/starred",
   "/api/contacts",
   "/api/ai/usage",
+  "/api/ai",
+  "/api/agent",
+  "/api/mcp/status",
   "/api/send-log",
   "/api/vigilancia",
   ...[A, B, G, D].flatMap((j) => [c(j), c(j, "/messages?limit=500"), c(j, "/reminders"), c(j, "/pending-draft")]),
@@ -538,5 +615,4 @@ const kinds = {};
 for (const x of ea) kinds[x.event] = (kinds[x.event] ?? 0) + 1;
 
 console.log(`${n} escritas, ${finals.length} leituras finais, ${ea.length} eventos SSE (${JSON.stringify(kinds)}), ${fails} diferenças, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
-if (pending.size) console.log(`Pendentes de IA (501 no Rust, não comparados): ${[...pending.keys()].join("; ")}`);
 process.exit(fails ? 1 : 0);

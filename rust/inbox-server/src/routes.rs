@@ -1,6 +1,6 @@
 //! Todas as rotas da API em um despachante só, na mesma ordem de verificação do `createHandler`
 //! de `server/http.ts` (a primeira que casa responde; as que não casam caem em 404).
-//! Rotas de IA, MCP, vigilância e transcrição vão para o gancho `AiHooks` (ver `ai.rs`).
+//! Rotas de IA, MCP, vigilância e transcrição vão para `ai::handle`.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -178,7 +178,7 @@ fn ai_call(name: &'static str, jid: Option<&str>, id: Option<&str>, body: Value,
 }
 
 async fn ai(ctx: &Ctx, name: &'static str, jid: Option<&str>, id: Option<&str>, body: Value) -> ApiResult {
-    ctx.app.ai.handle(&ctx.app, ai_call(name, jid, id, body, ctx)).await
+    crate::ai::handle(&ctx.app, ai_call(name, jid, id, body, ctx)).await
 }
 
 fn state_json(app: &Shared) -> ApiResult {

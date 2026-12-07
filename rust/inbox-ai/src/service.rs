@@ -354,7 +354,8 @@ impl Ai {
         })
     }
 
-    fn broadcast_state(&self) {
+    /// Reenvia o estado de IA à tela (evento "ai").
+    pub fn broadcast_state(&self) {
         self.host.emit("ai", self.state());
     }
 

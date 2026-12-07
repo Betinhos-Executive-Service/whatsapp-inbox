@@ -1,0 +1,199 @@
+//! Servidor MCP do Claude Code: registro (`claude mcp add/remove/get`), arquivo de descoberta
+//! (`mcp.json`) e o estado da rota `/api/mcp/status`. Porte de `server/mcp-register.ts` e `server/mcp-file.ts`.
+//! O servidor em si (stdio) fica em `mcp_server.rs`.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Result, anyhow};
+use inbox_ai::claude::{ClaudeRun, ProcessRunner, find_claude_bin};
+use serde_json::{Value, json};
+
+pub const MCP_NAME: &str = "whatsapp-inbox";
+/// Argumento que faz o executável virar o servidor MCP (stdio), sem janela nem servidor HTTP.
+pub const MCP_ARG: &str = "mcp";
+const TIMEOUT_MS: u64 = 30_000;
+
+/// Como o Claude Code abre o processo MCP: o próprio executável com o subcomando `mcp`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct McpEntry {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+impl McpEntry {
+    /// O executável atual em modo MCP, apontando para o `mcp.json` dado.
+    pub fn for_current_exe(file: &Path) -> Option<Self> {
+        let exe = std::env::current_exe().ok()?;
+        Some(Self { command: exe.to_string_lossy().into_owned(), args: vec![MCP_ARG.into()], env: vec![("INBOX_MCP_FILE".into(), file.to_string_lossy().into_owned())] })
+    }
+}
+
+/// Nome antes de `-e`: a opção é variádica e engoliria o nome; `--` encerra as opções.
+pub fn add_args(entry: &McpEntry) -> Vec<String> {
+    let mut args: Vec<String> = ["mcp", "add", "--scope", "user", MCP_NAME].map(String::from).into();
+    for (k, v) in &entry.env {
+        args.push("-e".into());
+        args.push(format!("{k}={v}"));
+    }
+    args.push("--".into());
+    args.push(entry.command.clone());
+    args.extend(entry.args.iter().cloned());
+    args
+}
+
+pub fn remove_args() -> Vec<String> {
+    ["mcp", "remove", "--scope", "user", MCP_NAME].map(String::from).into()
+}
+
+pub fn get_args() -> Vec<String> {
+    ["mcp", "get", MCP_NAME].map(String::from).into()
+}
+
+/// `claude mcp get` sai com erro (ou diz que não achou) quando o servidor não está registrado.
+pub fn is_registered(output: &str, ok: bool) -> bool {
+    let lower = output.to_lowercase();
+    ok && !["not found", "não encontrado", "no mcp server"].iter().any(|m| lower.contains(m))
+}
+
+fn quote(s: &str) -> String {
+    if s.chars().any(|c| c.is_whitespace() || c == '"') { format!("\"{}\"", s.replace('"', "\\\"")) } else { s.to_string() }
+}
+
+/// Comando copiável para registrar à mão (o mesmo que o botão faz).
+pub fn display_command(entry: &McpEntry, claude: &str) -> String {
+    std::iter::once(quote(claude)).chain(add_args(entry).iter().map(|a| quote(a))).collect::<Vec<_>>().join(" ")
+}
+
+/// O `claude` colore o erro no terminal; na tela só o texto.
+fn plain(e: anyhow::Error) -> anyhow::Error {
+    let msg = e.to_string();
+    let mut out = String::with_capacity(msg.len());
+    let mut chars = msg.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            for n in chars.by_ref() {
+                if n == 'm' {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    anyhow!(out)
+}
+
+/// `mcpRegistered`: `claude mcp get` sai com erro quando o servidor não existe, e isso vale "não registrado".
+pub async fn registered(bin: &Path, cwd: &Path) -> bool {
+    match ProcessRunner.run(bin, &get_args(), "", cwd, TIMEOUT_MS).await {
+        Ok(out) => is_registered(&out, true),
+        Err(_) => false,
+    }
+}
+
+/// `registerMcp`: remove antes (ignora se não existia) e registra de novo.
+pub async fn register(entry: Option<&McpEntry>, cwd: &Path) -> Result<()> {
+    let Some(bin) = find_claude_bin() else { return Err(anyhow!("Claude Code não encontrado neste PC. Instale e faça login com `claude` no terminal.")) };
+    let Some(entry) = entry else { return Err(anyhow!("Registro indisponível neste modo de execução.")) };
+    let _ = ProcessRunner.run(&bin, &remove_args(), "", cwd, TIMEOUT_MS).await;
+    ProcessRunner.run(&bin, &add_args(entry), "", cwd, TIMEOUT_MS).await.map(|_| ()).map_err(plain)
+}
+
+pub async fn unregister(cwd: &Path) -> Result<()> {
+    let Some(bin) = find_claude_bin() else { return Err(anyhow!("Claude Code não encontrado neste PC.")) };
+    ProcessRunner.run(&bin, &remove_args(), "", cwd, TIMEOUT_MS).await.map(|_| ()).map_err(plain)
+}
+
+/// Corpo de GET `/api/mcp/status`.
+pub async fn status(entry: Option<&McpEntry>, file: &Path, cwd: &Path) -> Value {
+    let bin = find_claude_bin();
+    let is_reg = match &bin {
+        Some(b) => registered(b, cwd).await,
+        None => false,
+    };
+    let command = entry.map(|e| display_command(e, &bin.as_ref().map_or_else(|| "claude".to_string(), |b| b.to_string_lossy().into_owned())));
+    json!({ "claudeFound": bin.is_some(), "registered": is_reg, "command": command, "file": file.to_string_lossy() })
+}
+
+// ---- arquivo de descoberta
+
+/// Porta e token desta execução, lidos pelo processo MCP (outro processo, stdio).
+#[derive(Clone, Debug, PartialEq)]
+pub struct McpInfo {
+    pub port: u16,
+    pub token: String,
+    pub account: String,
+    pub pid: u32,
+}
+
+/// `INBOX_MCP_FILE` ou a pasta de dados do app (`APPDATA`/home + "WhatsApp Inbox").
+pub fn default_file() -> PathBuf {
+    if let Some(f) = std::env::var_os("INBOX_MCP_FILE").filter(|v| !v.is_empty()) {
+        return PathBuf::from(f);
+    }
+    let base = std::env::var_os("APPDATA").filter(|v| !v.is_empty()).or_else(|| std::env::var_os("HOME")).or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
+    base.join("WhatsApp Inbox").join("mcp.json")
+}
+
+pub fn write_file(file: &Path, info: &McpInfo) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(file, json!({ "port": info.port, "token": info.token, "account": info.account, "pid": info.pid }).to_string())
+}
+
+pub fn remove_file(file: &Path) {
+    let _ = std::fs::remove_file(file);
+}
+
+/// `None` quando o arquivo não existe ou está inválido (app fechado ou versão antiga).
+pub fn read_file(file: &Path) -> Option<McpInfo> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let port = v.get("port")?.as_u64().filter(|p| (1..=65535).contains(p))? as u16;
+    let token = v.get("token")?.as_str().filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))?.to_string();
+    let account = v.get("account")?.as_str()?.to_string();
+    let pid = v.get("pid")?.as_u64().filter(|p| *p > 0)? as u32;
+    Some(McpInfo { port, token, account, pid })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry() -> McpEntry {
+        McpEntry { command: "C:\\Program Files\\Inbox\\inbox.exe".into(), args: vec!["mcp".into()], env: vec![("INBOX_MCP_FILE".into(), "C:\\a b\\mcp.json".into())] }
+    }
+
+    #[test]
+    fn argumentos_do_claude() {
+        let a = add_args(&entry());
+        assert_eq!(&a[..6], ["mcp", "add", "--scope", "user", "whatsapp-inbox", "-e"]);
+        assert_eq!(&a[7..], ["--", "C:\\Program Files\\Inbox\\inbox.exe", "mcp"]);
+        assert_eq!(get_args(), ["mcp", "get", "whatsapp-inbox"]);
+        assert_eq!(remove_args(), ["mcp", "remove", "--scope", "user", "whatsapp-inbox"]);
+    }
+
+    #[test]
+    fn registrado_e_comando() {
+        assert!(is_registered("whatsapp-inbox:\n Type: stdio", true));
+        assert!(!is_registered("No MCP server found", true));
+        assert!(!is_registered("x", false));
+        let c = display_command(&entry(), "claude");
+        assert!(c.starts_with("claude mcp add --scope user whatsapp-inbox -e \"INBOX_MCP_FILE=C:\\a b\\mcp.json\" -- \"C:\\Program Files"));
+    }
+
+    #[test]
+    fn arquivo_de_descoberta() {
+        let dir = std::env::temp_dir().join(format!("inbox-mcp-test-{}", std::process::id()));
+        let f = dir.join("mcp.json");
+        assert!(read_file(&f).is_none());
+        let info = McpInfo { port: 4000, token: "a".repeat(64), account: "x".into(), pid: 7 };
+        write_file(&f, &info).unwrap();
+        assert_eq!(read_file(&f), Some(info));
+        std::fs::write(&f, r#"{"port":4000,"token":"curto","account":"x","pid":7}"#).unwrap();
+        assert!(read_file(&f).is_none());
+        remove_file(&f);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

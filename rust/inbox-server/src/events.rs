@@ -2,10 +2,12 @@
 //! `startApp` faz em `server/app.ts` (`client.on(...)`, `fireReminders`, `incomingRouter`).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use inbox_core::js::now_ms;
-use inbox_core::types::Chat;
+use inbox_core::inputs::ChatHead;
+use inbox_core::types::{Chat, Message};
 use inbox_core::wa::{ConnectionState, MessageEvent, WaEvent};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -14,52 +16,98 @@ use tokio::task::JoinHandle;
 use crate::app::Shared;
 use crate::dlog;
 
-/// Áudios que chegaram na fila offline: só baixam quando a fila termina, um por vez.
+/// IA da fila offline só na conversa que estava Aberta antes de a fila chegar (decisão de 01/12/2026): Aguardando,
+/// Resolvida ou arquivada fica sem classificar nem transcrever até alguém abrir. A mensagem nova reabre a conversa,
+/// por isso vale o estado de antes (`before`); conversa que não existia nasce Aberta.
+pub fn offline_ai_allowed(before: Option<&ChatHead>) -> bool {
+    before.is_none_or(|b| b.status == "aberta" && !b.archived)
+}
+
+/// O que chegou da fila offline numa conversa.
+struct Deferred {
+    chat: Chat,
+    ai: bool,
+    classify: bool,
+    audios: Vec<Message>,
+}
+
+/// Mensagens recebidas (`incomingRouter` do Node). Ao vivo: classifica e baixa/transcreve o áudio na hora.
+/// Fila offline: guarda por conversa e, só depois do fim dela, classifica as abertas e baixa os áudios um por vez.
+/// A notificação do sistema fica com o app desktop, que escuta o evento "message".
 #[derive(Default)]
 struct Incoming {
-    deferred: HashMap<String, Vec<(Chat, String)>>,
+    deferred: HashMap<String, Deferred>,
+    /// Áudios da fila saem um por vez, também entre sincronizações seguidas.
+    audios: Arc<tokio::sync::Mutex<()>>,
+    /// Chegou mensagem da fila já sem sincronizar: solta quando acabar o lote que está no canal.
+    flush_due: bool,
+}
+
+/// Baixa o áudio e, com `ai`, transcreve se a conversa pedir.
+async fn audio(app: &Shared, chat: &Chat, message: &Message, ai: bool) {
+    let download = async { let _ = crate::actions::read_media(app, &chat.jid, &message.id, false).await; };
+    let transcribe = async {
+        if ai && app.ai.should_auto_transcribe(chat) {
+            app.ai.auto_transcribe(chat, message).await;
+        }
+    };
+    tokio::join!(download, transcribe);
 }
 
 impl Incoming {
     fn message(&mut self, app: &Shared, event: &MessageEvent) {
-        let m = &event.message;
+        let (m, chat) = (&event.message, &event.chat);
         if !event.live || m.from_me {
             return;
         }
-        let audio = m.media.as_ref().and_then(|x| x.get("type")).and_then(Value::as_str) == Some("audio");
-        if !audio {
-            return;
-        }
+        // Ligação e avisos não mudam o assunto da conversa: não pedem classificação.
+        let asks = m.kind != "call" && m.kind != "system";
+        let is_audio = m.media.as_ref().and_then(|x| x.get("type")).and_then(Value::as_str) == Some("audio");
         if event.offline {
-            self.deferred.entry(event.chat.jid.clone()).or_default().push((event.chat.clone(), m.id.clone()));
+            // A 1ª mensagem da conversa na fila diz como ela estava antes; as seguintes já a veem reaberta.
+            let d = self.deferred.entry(chat.jid.clone()).or_insert_with(|| Deferred { chat: chat.clone(), ai: offline_ai_allowed(event.before.as_ref()), classify: false, audios: Vec::new() });
+            d.chat = chat.clone();
+            d.classify |= asks;
+            if is_audio {
+                d.audios.push(m.clone());
+            }
             if !app.wa_state().syncing.unwrap_or(false) {
-                self.flush(app);
+                self.flush_due = true;
             }
             return;
         }
-        let (app, jid, id) = (app.clone(), event.chat.jid.clone(), m.id.clone());
-        tokio::spawn(async move {
-            let _ = crate::actions::read_media(&app, &jid, &id, false).await;
-        });
+        if asks {
+            app.ai.schedule_classify(&chat.jid);
+        }
+        if is_audio {
+            let (app, chat, m) = (app.clone(), chat.clone(), m.clone());
+            tokio::spawn(async move { audio(&app, &chat, &m, true).await });
+        }
     }
 
-    /// Fim da fila: baixa os áudios guardados, um por vez, sem travar o consumo dos eventos.
+    /// Fim da fila: solta o que esperava (classificações já, áudios um por vez sem travar o consumo dos eventos).
     fn flush(&mut self, app: &Shared) {
-        let jobs: Vec<_> = self.deferred.drain().flat_map(|(_, v)| v).collect();
-        if jobs.is_empty() {
+        self.flush_due = false;
+        if self.deferred.is_empty() || app.wa_state().syncing.unwrap_or(false) {
             return;
         }
-        let app = app.clone();
+        let jobs: Vec<Deferred> = self.deferred.drain().map(|(_, d)| d).collect();
+        for d in jobs.iter().filter(|d| d.ai && d.classify) {
+            app.ai.schedule_classify(&d.chat.jid);
+        }
+        let (app, turn) = (app.clone(), self.audios.clone());
         tokio::spawn(async move {
-            for (chat, id) in jobs {
-                let _ = crate::actions::read_media(&app, &chat.jid, &id, false).await;
+            let _one_at_a_time = turn.lock().await;
+            for d in jobs {
+                for m in &d.audios {
+                    audio(&app, &d.chat, m, d.ai).await;
+                }
             }
         });
     }
 }
 
 fn on_event(app: &Shared, incoming: &mut Incoming, event: WaEvent) {
-    app.ai.on_event(app, &event);
     match event {
         WaEvent::Connection(s) => {
             app.broadcast("connection", &s);
@@ -114,7 +162,13 @@ pub fn start(app: &Shared) -> Vec<JoinHandle<()>> {
         let mut incoming = Incoming::default();
         loop {
             match rx.recv().await {
-                Ok(event) => on_event(&a, &mut incoming, event),
+                Ok(event) => {
+                    on_event(&a, &mut incoming, event);
+                    // Mensagem atrasada da fila: junta as do mesmo lote e solta quando o canal esvazia.
+                    if incoming.flush_due && rx.is_empty() {
+                        incoming.flush(&a);
+                    }
+                }
                 // Perdeu eventos: a tela recarrega tudo.
                 Err(RecvError::Lagged(_)) => a.broadcast("reload", &Value::Null),
                 Err(RecvError::Closed) => break,

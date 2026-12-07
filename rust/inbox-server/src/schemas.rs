@@ -446,6 +446,68 @@ pub fn force(v: &Value) -> V<Option<bool>> {
     object(v)?.opt_bool("force")
 }
 
+const DEEPSEEK_MODELS: [&str; 2] = ["deepseek-v4-pro", "deepseek-flash"];
+const CLAUDE_MODELS: [&str; 4] = ["sonnet", "opus", "fable", "haiku"];
+
+pub fn ai_provider(v: &Value) -> V<String> {
+    object(v)?.enumv("provider", &["deepseek", "claude"])
+}
+
+pub fn ai_deepseek_model(v: &Value) -> V<String> {
+    object(v)?.enumv("model", &DEEPSEEK_MODELS)
+}
+
+pub fn ai_claude_model(v: &Value) -> V<String> {
+    object(v)?.enumv("model", &CLAUDE_MODELS)
+}
+
+/// Escolha do modelo dos resumos: só os campos enviados (objeto JSON para mesclar com a escolha atual).
+pub fn ai_summary_model(v: &Value) -> V<Value> {
+    let o = object(v)?;
+    let mut out = serde_json::Map::new();
+    for (k, options) in [("provider", &["same", "deepseek", "claude"][..]), ("deepseekModel", &DEEPSEEK_MODELS[..]), ("claudeModel", &CLAUDE_MODELS[..])] {
+        if let Some(x) = o.opt_enum(k, options)? {
+            out.insert(k.into(), Value::String(x));
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// `{ options: objeto | null }`: os campos do objeto nunca falham (`.catch` no zod), quem normaliza é o chamador.
+pub fn ai_options(v: &Value) -> V<Option<&Value>> {
+    let o = object(v)?;
+    match o.raw("options") {
+        Some(Value::Null) => Ok(None),
+        Some(x @ Value::Object(_)) => Ok(Some(x)),
+        Some(other) => Err(bad(format!("Invalid input: expected object, received {}", crate::valid::kind(other)))),
+        None => Err(bad("Invalid input: expected object, received undefined")),
+    }
+}
+
+pub fn ai_jev_context(v: &Value) -> V<Option<i64>> {
+    let o = object(v)?;
+    match o.raw("messages") {
+        Some(Value::Null) => Ok(None),
+        _ => Ok(Some(o.num("messages", n().int().min(10.0).max(100.0))? as i64)),
+    }
+}
+
+pub fn ai_instructions(v: &Value) -> V<Option<String>> {
+    let o = object(v)?;
+    match o.raw("text") {
+        Some(Value::Null) => Ok(None),
+        _ => Ok(Some(o.str("text", s().max(2000))?)),
+    }
+}
+
+pub fn agent_step(v: &Value) -> V<String> {
+    object(v)?.enumv("step", &["analisar", "agendar"])
+}
+
+pub fn draft(v: &Value) -> V<String> {
+    Ok(object(v)?.opt_str("text", s().max(10000))?.unwrap_or_default())
+}
+
 pub struct SettingsIn {
     pub prefs: Option<serde_json::Map<String, Value>>,
     pub jev: Option<Option<String>>,

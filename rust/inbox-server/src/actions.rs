@@ -447,9 +447,8 @@ pub async fn save_settings(app: &Shared, s: crate::schemas::SettingsIn) -> R<()>
     }
     if let Some(k) = &s.deepseek {
         st.set_setting("deepseek_api_key", k.as_deref())?;
-        // A tela de IA mostra se a chave existe: o gancho de IA reenvia o estado dela (o resultado não importa aqui).
-        let call = crate::ai::AiCall { name: "ai.state-changed", jid: None, id: None, body: Value::Null, query: HashMap::new() };
-        let _ = app.ai.handle(app, call).await;
+        // A tela de IA mostra se a chave existe: reenvia o estado dela.
+        app.ai.broadcast_state();
     }
     if let Some(b) = s.auto_classify {
         st.set_setting("auto_classify", Some(flag(b)))?;

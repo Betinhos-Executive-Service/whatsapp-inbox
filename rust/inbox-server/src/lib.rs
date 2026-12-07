@@ -17,6 +17,8 @@ mod events;
 mod export;
 pub mod http;
 mod link_preview;
+pub mod mcp;
+pub mod mcp_server;
 mod media;
 mod photos;
 pub mod prefs;
@@ -36,15 +38,23 @@ pub struct Config {
     /// Pasta da interface compilada (`dist/`).
     pub dist_dir: PathBuf,
     pub wa_disabled: bool,
+    /// Como o Claude Code abre o servidor MCP (o próprio executável com `mcp`); `None` desliga o registro.
+    pub mcp_entry: Option<mcp::McpEntry>,
+    /// Arquivo de descoberta (`mcp.json`) que o processo MCP lê; só o status e o comando de registro o mostram aqui.
+    pub mcp_file: PathBuf,
 }
 
 impl Config {
     /// Mesmas variáveis do servidor Node: INBOX_ROOT, PORT, DATA_DIR, DIST_DIR e WA_DISABLED.
     pub fn from_env() -> anyhow::Result<Self> {
         let root = std::env::var("INBOX_ROOT").map(PathBuf::from).or_else(|_| std::env::current_dir())?;
+        let data_dir = root.join(std::env::var("DATA_DIR").unwrap_or_else(|_| "data".into()));
+        let mcp_file = data_dir.join("mcp.json");
         Ok(Self {
             port: std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(38291),
-            data_dir: root.join(std::env::var("DATA_DIR").unwrap_or_else(|_| "data".into())),
+            mcp_entry: mcp::McpEntry::for_current_exe(&mcp_file),
+            mcp_file,
+            data_dir,
             dist_dir: std::env::var("DIST_DIR").map(PathBuf::from).unwrap_or_else(|_| root.join("dist")),
             wa_disabled: std::env::var("WA_DISABLED").as_deref() == Ok("1"),
         })
@@ -107,13 +117,16 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
     let token = random_token();
     let (events, _) = broadcast::channel(1024);
     let wa = app::make_wa(config.wa_disabled, &store, &config.data_dir);
+    let mcp = Arc::new(ai::McpSetup { entry: config.mcp_entry.clone(), file: config.mcp_file.clone() });
+    let (ai, host) = ai::create(&store, &config.data_dir, &events, &wa, config.wa_disabled, &mcp);
     let state = Arc::new(app::AppState {
         store: store.clone(),
         port,
         token: token.clone(),
         dist_dir: config.dist_dir,
         wa_disabled: config.wa_disabled,
-        ai: app::make_ai(),
+        ai,
+        mcp,
         delivery: dlog::DeliveryLog::new(config.data_dir.join("envios.log")),
         conn_log: config.data_dir.join("conexao.log"),
         media: media::MediaStore::default(),
@@ -122,11 +135,17 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
         data_dir: config.data_dir,
         events,
     });
+    host.bind(&state);
     // Eventos do WhatsApp, lembretes (a cada 30 s e já ao abrir) e a batida de 25 s do SSE.
     let tasks = events::start(&state);
     {
         let s = state.clone();
         tokio::spawn(async move { events::fire_reminders(&s).await });
+    }
+    // Vigilância de viagens: sobe se estiver ativa e configurada (falha só vira aviso).
+    {
+        let ai = state.ai.clone();
+        tokio::spawn(async move { ai.montar_vigilancia().await });
     }
     if !config.wa_disabled && state.wa.enabled() {
         let wa = state.wa.clone();
@@ -137,7 +156,7 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
         });
     }
     let (stop, stopped) = oneshot::channel::<()>();
-    let wa = state.wa.clone();
+    let (wa, ai) = (state.wa.clone(), state.ai.clone());
     let router = http::router(state.clone());
     let done = tokio::spawn(async move {
         let _ = axum::serve(listener, router)
@@ -148,6 +167,7 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
         for t in &tasks {
             t.abort();
         }
+        ai.shutdown().await;
         let _ = wa.stop().await;
     });
     Ok(Running { port, token, state, stop: Some(stop), done })
@@ -155,9 +175,17 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
 
 /// Roda até Ctrl+C (uso do binário `inbox-server`).
 pub async fn run(config: Config) -> anyhow::Result<()> {
+    let mcp_file = config.mcp_file.clone();
     let running = start(config).await?;
     println!("WhatsApp Inbox em http://127.0.0.1:{}", running.port);
+    // Deixa o servidor MCP achar esta execução (porta e token); o arquivo some ao fechar.
+    let file = mcp_file;
+    let info = mcp::McpInfo { port: running.port, token: running.token.clone(), account: "dev".into(), pid: std::process::id() };
+    if let Err(e) = mcp::write_file(&file, &info) {
+        eprintln!("[mcp] não consegui gravar {}: {e}", file.display());
+    }
     let _ = tokio::signal::ctrl_c().await;
+    mcp::remove_file(&file);
     running.shutdown().await;
     Ok(())
 }

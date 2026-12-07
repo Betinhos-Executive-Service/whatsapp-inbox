@@ -20,7 +20,8 @@ Dados: mesma pasta do Electron (`<config>/WhatsApp Inbox`, `accounts.json` no me
 
 ## Limitações conhecidas
 
-- O servidor Rust ainda é só de leitura e não tem WhatsApp: as rotas `/api/media`, `/read` e `/send` não existem, então copiar mídia, "marcar como lida" no toast e abrir mídia falham com a mensagem do servidor (404) até elas serem portadas. Avatar redondo no toast e resposta pelo toast não foram portados.
+- O servidor Rust tem todas as rotas e o WhatsApp (`inbox-wa`). O desktop usa `GET /api/media/:jid/:id?download=1` (copiar e abrir mídia) e `POST /api/chats/:jid/read` (marcar como lida no toast); as duas batem com `server/routes.rs`. Resposta pelo toast (`/send`) e avatar redondo no toast não foram portados.
+- Servidor MCP do Claude Code: o próprio executável com o argumento `mcp` (`INBOX_MCP_FILE` aponta para o `mcp.json` da pasta de dados), sem janela nem servidor HTTP. Só verificado no Linux.
 - Menus de edição por clique direito ficam com o menu nativo do WebView.
 
 ## Não verificado (só havia Linux)

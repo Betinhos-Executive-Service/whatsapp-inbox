@@ -271,7 +271,15 @@ async fn start_instance(app: AppHandle, account: Account) {
         id.clone(),
         Inst { account: account.clone(), running: None, state: None, origin: None, status: None, me: None, syncing: false, error: None, unread: 0 },
     );
-    let cfg = Config { port: 0, data_dir: PathBuf::from(&account.data_dir), dist_dir: c.dist.clone(), wa_disabled: c.wa_disabled };
+    let mcp_file = c.user_data.join("mcp.json");
+    let cfg = Config {
+        port: 0,
+        data_dir: PathBuf::from(&account.data_dir),
+        dist_dir: c.dist.clone(),
+        wa_disabled: c.wa_disabled,
+        mcp_entry: inbox_server::mcp::McpEntry::for_current_exe(&mcp_file),
+        mcp_file,
+    };
     match inbox_server::start(cfg).await {
         Ok(running) => {
             let origin = format!("http://127.0.0.1:{}", running.port);
@@ -1287,6 +1295,10 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
 }
 
 fn main() {
+    // O Claude Code abre este executável com `mcp`: servidor MCP (stdio), sem janela nem servidor HTTP.
+    if std::env::args().nth(1).as_deref() == Some(inbox_server::mcp::MCP_ARG) {
+        std::process::exit(if inbox_server::mcp_server::run_stdio().is_ok() { 0 } else { 1 });
+    }
     let builder = tauri::Builder::default()
         // Instância única: abrir de novo (ou por um link) traz a janela existente para a frente.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {

@@ -13,6 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 inbox-core.workspace = true
+inbox-ai = { path = "../inbox-ai" }
+inbox-wa = { path = "../inbox-wa" }
 anyhow.workspace = true
 async-trait.workspace = true
 serde.workspace = true
