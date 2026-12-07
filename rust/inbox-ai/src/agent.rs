@@ -37,7 +37,12 @@ fn always_denied() -> Vec<String> {
     let mut v: Vec<String> = ["Bash", "PowerShell", "Write", "Edit", "NotebookEdit"].iter().map(|s| s.to_string()).collect();
     v.extend(["update_record", "delete_record", "create_table", "update_table", "delete_table", "invoke_api", "upsert_skill", "delete_skill", "create_skill_resource", "init_file_upload", "commit_file_upload"].iter().map(|t| format!("{DV}{t}")));
     v.push("mcp__Dataverse_DEV".into());
-    v.extend(["marcar_lida", "atualizar_conversa", "abrir_conversa", "propor_midia"].iter().map(|t| format!("{WA}{t}")));
+    // `confirmar_acao` executa envios e exclusões preparados: sem ela, o agente (sem humano para confirmar) não envia nada.
+    v.extend(
+        ["marcar_lida", "atualizar_conversa", "abrir_conversa", "propor_midia", "confirmar_acao", "favoritar_mensagem", "criar_lembrete", "concluir_lembrete", "salvar_contato", "carregar_historico", "resumir_conversa"]
+            .iter()
+            .map(|t| format!("{WA}{t}")),
+    );
     v
 }
 
@@ -248,4 +253,18 @@ pub fn parse_scheduled(raw: &str) -> Result<Scheduled> {
         _ => return Err(outside_format(raw)),
     };
     Ok(Scheduled { resultado, resumo: text_field(&v, "resumo"), os: os_list(&v) })
+}
+
+#[cfg(test)]
+mod agent_tools_tests {
+    use super::*;
+
+    #[test]
+    fn agente_nunca_confirma_envio() {
+        for step in [AgentStep::Analisar, AgentStep::Agendar] {
+            let tools = agent_tools(step);
+            assert!(tools.disallowed.contains(&format!("{WA}confirmar_acao")));
+            assert!(!tools.allowed.iter().any(|t| tools.disallowed.contains(t)));
+        }
+    }
 }
