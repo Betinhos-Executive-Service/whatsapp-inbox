@@ -1,8 +1,9 @@
-import { Archive, ArchiveRestore, AudioLines, Bell, BellOff, Check, ChevronLeft, ChevronRight, Clock, Keyboard, Mail, MailOpen, MessageSquareText, Pin, PinOff, Tags, X } from "lucide-react";
+import { Archive, ArchiveRestore, AudioLines, Bell, BellOff, Check, ChevronLeft, ChevronRight, Clock, Keyboard, Languages, Mail, MailOpen, MessageSquareText, Pin, PinOff, Tags, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import type { Chat, ChatPatch, SearchHit } from "./api.ts";
+import { type Chat, type ChatPatch, type SearchHit } from "./api.ts";
 import { dayLabel, formatTime, listTime } from "./format.ts";
 import { Button, Dialog } from "./ds/index.ts";
+import { useTranslateConfig } from "./translation.tsx";
 
 /** Silenciar "sempre": maior data que o JavaScript representa. */
 const FOREVER = 8_640_000_000_000_000;
@@ -54,7 +55,10 @@ export const isMuted = (c: Chat, now = Date.now()) => c.mutedUntil !== null && c
 export const isSnoozed = (c: Chat, now = Date.now()) => c.snoozedUntil !== null && c.snoozedUntil > now;
 export const untilLabel = (ms: number) => `${dayLabel(ms)} ${formatTime(ms)}`;
 
-type View = "main" | "mute" | "transcribe" | "snooze";
+type View = "main" | "mute" | "transcribe" | "snooze" | "translate" | "lang";
+
+/** Nome do idioma para menus e campos: inicial maiúscula; o português é o do Brasil. */
+export const languageLabel = (code: string, name: string) => (code === "pt" ? "Português (Brasil)" : name.charAt(0).toUpperCase() + name.slice(1));
 
 function MenuItem({ icon, children, onClick, hint, checked }: { icon: ReactNode; children: ReactNode; onClick: () => void; hint?: string; checked?: boolean }) {
   return (
@@ -84,11 +88,18 @@ const TRANSCRIBE = [
   ["off", "Nunca nesta conversa"],
 ] as const;
 
+const TRANSLATE = [
+  [null, "Seguir a configuração geral"],
+  ["on", "Sempre nesta conversa"],
+  ["off", "Nunca nesta conversa"],
+] as const;
+
 /** Clique direito numa conversa da lista: fixar, arquivar, silenciar, adiar e transcrever, sem abrir a conversa. Fecha com Esc, clique fora ou rolagem. */
 export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x: number; y: number; onChange: (patch: ChatPatch) => void; onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>("main");
   const [pos, setPos] = useState({ left: x, top: y });
+  const languages = useTranslateConfig()?.languages ?? {};
   const muted = isMuted(chat);
   const snoozed = isSnoozed(chat);
 
@@ -211,6 +222,20 @@ export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x:
           >
             Transcrever áudios
           </SubmenuItem>
+          <SubmenuItem
+            icon={<Languages size={16} aria-hidden />}
+            hint={chat.autoTranslate === "on" ? "sempre" : chat.autoTranslate === "off" ? "nunca" : "padrão"}
+            onOpen={() => setView("translate")}
+          >
+            Traduzir recebidas
+          </SubmenuItem>
+          <SubmenuItem
+            icon={<Languages size={16} aria-hidden />}
+            hint={chat.translateLang ? languageLabel(chat.translateLang, languages[chat.translateLang] ?? chat.translateLang) : "automático"}
+            onOpen={() => setView("lang")}
+          >
+            Idioma da conversa
+          </SubmenuItem>
         </>
       )}
       {view === "mute" && (
@@ -243,6 +268,36 @@ export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x:
               checked={chat.autoTranscribe === value}
               icon={chat.autoTranscribe === value ? <Check size={16} aria-hidden /> : <span className="ctx-menu__blank" aria-hidden />}
               onClick={() => pick({ autoTranscribe: value })}
+            >
+              {label}
+            </MenuItem>
+          ))}
+        </>
+      )}
+      {view === "translate" && (
+        <>
+          {back("Traduzir mensagens recebidas")}
+          {TRANSLATE.map(([value, label]) => (
+            <MenuItem
+              key={label}
+              checked={chat.autoTranslate === value}
+              icon={chat.autoTranslate === value ? <Check size={16} aria-hidden /> : <span className="ctx-menu__blank" aria-hidden />}
+              onClick={() => pick({ autoTranslate: value })}
+            >
+              {label}
+            </MenuItem>
+          ))}
+        </>
+      )}
+      {view === "lang" && (
+        <>
+          {back("Idioma da conversa")}
+          {([[null, "Automático"], ...Object.entries(languages).map(([code, name]) => [code, languageLabel(code, name)] as const)] as const).map(([value, label]) => (
+            <MenuItem
+              key={label}
+              checked={chat.translateLang === value}
+              icon={chat.translateLang === value ? <Check size={16} aria-hidden /> : <span className="ctx-menu__blank" aria-hidden />}
+              onClick={() => pick({ translateLang: value })}
             >
               {label}
             </MenuItem>

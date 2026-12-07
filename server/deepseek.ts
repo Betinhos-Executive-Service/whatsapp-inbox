@@ -143,6 +143,11 @@ export class DeepSeekAI {
     return { text: guardDraft(unquote(text), plainTranscript(contactName, messages, window)), usage };
   }
 
+  /** Tradução (JSON `{from,text}`, lido por `parseTranslation`); limite de saída proporcional ao texto (o JSON repete o original traduzido). */
+  async translate(apiKey: string, prompt: Prompt): Promise<{ text: string; usage: TokenUsage }> {
+    return this.complete(apiKey, prompt, "draft", true, Math.min(4000, Math.ceil(prompt.user.length / 2) + 200));
+  }
+
   async summarize(apiKey: string, contactName: string, messages: Message[]): Promise<{ summary: Summary; usage: TokenUsage }> {
     const { text, usage } = await this.complete(apiKey, summaryPrompt(contactName, messages, true, this.window), "summary");
     return { summary: parseSummary(text), usage };

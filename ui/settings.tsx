@@ -5,8 +5,9 @@ import { desktop, useAccount, type ReleaseInfo, type UpdateState } from "./deskt
 import { publishAi, useAiStatus } from "./ai-state.ts";
 import { ClaudeOptionsPanel, DeepSeekOptionsPanel, JevContextField } from "./ai-options.tsx";
 import { applyAppearance, applyTheme } from "./theme.ts";
-import { Button, buttonClassName, Checkbox, Field, Input, Radio, SegmentedControl, Textarea } from "./ds/index.ts";
+import { Button, buttonClassName, Checkbox, Field, Input, Radio, SegmentedControl, Select, Textarea } from "./ds/index.ts";
 import { AiUsagePanel } from "./ai-usage.tsx";
+import { languageLabel } from "./organize.tsx";
 import { releaseChanges } from "./update.tsx";
 
 type Props = {
@@ -585,6 +586,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   const [removeGroqKey, setRemoveGroqKey] = useState(false);
   const [autoTranscribe, setAutoTranscribe] = useState(state.groq.autoTranscribe);
   const [autoSummarize, setAutoSummarize] = useState(state.groq.autoSummarize);
+  const [translateLang, setTranslateLang] = useState(state.translate.lang);
+  const [autoTranslate, setAutoTranslate] = useState(state.translate.auto);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"discard" | "logout" | "reset" | null>(null);
@@ -616,6 +619,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
     setRemoveGroqKey(false);
     setAutoTranscribe(state.groq.autoTranscribe);
     setAutoSummarize(state.groq.autoSummarize);
+    setTranslateLang(state.translate.lang);
+    setAutoTranslate(state.translate.auto);
     setAuto(state.jev.autoClassify);
     setClassifier(state.classifier.provider);
     setError(null);
@@ -637,7 +642,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   const lightOnly = prefs.uiStyle === "minimal";
   const quietOn = !!(prefs.quietStart && prefs.quietEnd);
   const dirty =
-    !sameLabels(labels, state.labels) || aiText !== savedAiText || !sameQuick(quick, savedQuick) || !samePrefs(prefs, state.prefs) || key.trim() !== "" || removeKey || dsKey.trim() !== "" || removeDsKey || groqKey.trim() !== "" || removeGroqKey || autoTranscribe !== state.groq.autoTranscribe || autoSummarize !== state.groq.autoSummarize || auto !== state.jev.autoClassify || classifier !== state.classifier.provider;
+    !sameLabels(labels, state.labels) || aiText !== savedAiText || !sameQuick(quick, savedQuick) || !samePrefs(prefs, state.prefs) || key.trim() !== "" || removeKey || dsKey.trim() !== "" || removeDsKey || groqKey.trim() !== "" || removeGroqKey || autoTranscribe !== state.groq.autoTranscribe || autoSummarize !== state.groq.autoSummarize || translateLang !== state.translate.lang || autoTranslate !== state.translate.auto || auto !== state.jev.autoClassify || classifier !== state.classifier.provider;
 
   const requestClose = () => {
     if (saving) return;
@@ -714,6 +719,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
       else if (removeGroqKey) settings.groqApiKey = null;
       if (autoTranscribe !== state.groq.autoTranscribe) settings.autoTranscribe = autoTranscribe;
       if (autoSummarize !== state.groq.autoSummarize) settings.autoSummarize = autoSummarize;
+      if (translateLang !== state.translate.lang) settings.translateLang = translateLang;
+      if (autoTranslate !== state.translate.auto) settings.autoTranslate = autoTranslate;
       if (auto !== state.jev.autoClassify) settings.autoClassify = auto;
       if (classifier !== state.classifier.provider) settings.classifyProvider = classifier;
       if (!samePrefs(prefs, state.prefs)) settings.prefs = prefs;
@@ -1088,6 +1095,23 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                 hint="Só áudios com 15 segundos ou mais; usa a IA do resumo."
               />
               <p className="hint">Só o arquivo do áudio vai para a Groq. O texto fica salvo neste PC e nenhum áudio é cobrado duas vezes.</p>
+              <h3 className="eyebrow">Tradução</h3>
+              <Field label="Idioma padrão" hint="Idioma para onde as mensagens são traduzidas. Cada conversa pode escolher outro em Organizar.">
+                <Select
+                  aria-label="Idioma padrão da tradução"
+                  searchable={false}
+                  clearable={false}
+                  value={translateLang}
+                  onChange={(v) => v && setTranslateLang(v)}
+                  options={Object.entries(state.translate.languages).map(([code, name]) => ({ value: code, label: languageLabel(code, name) }))}
+                />
+              </Field>
+              <Toggle
+                checked={autoTranslate}
+                onChange={setAutoTranslate}
+                label="Traduzir mensagens recebidas"
+                hint="Mensagens em outro idioma ganham a tradução embaixo, pela IA escolhida acima."
+              />
             </section>
           )}
 

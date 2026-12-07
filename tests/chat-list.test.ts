@@ -7,7 +7,7 @@ const chat = (jid: string, extra: Partial<Chat> = {}): Chat => ({
   jid, name: jid, phone: null, isGroup: false, saved: false, lastAt: 1, lastText: "oi", lastFromMe: false, unread: 0,
   status: "aberta", label: null, labelSource: null, ai: null, aiError: null, note: null, reminderAt: null,
   aiUsage: { calls: 0, tokens: 0, costUsd: 0 }, extraLabels: [], pinnedAt: null, archived: false, mutedUntil: null,
-  snoozedUntil: null, autoTranscribe: null, markedUnread: false, ephemeral: null, pins: [], pendingDraft: null, ...extra,
+  snoozedUntil: null, autoTranscribe: null, autoTranslate: null, translateLang: null, markedUnread: false, ephemeral: null, pins: [], pendingDraft: null, ...extra,
 } as Chat);
 const clone = (c: Chat): Chat => JSON.parse(JSON.stringify(c));
 const mapOf = (list: Chat[]) => new Map(list.map((c) => [c.jid, c]));

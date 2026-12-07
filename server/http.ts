@@ -11,6 +11,7 @@ import { linkPreview } from "./link-preview.ts";
 import { albumKind } from "./media.ts";
 import { EXT_BY_TYPE, TYPE_BY_EXT } from "./mime.ts";
 import { prefsSchema, type Prefs } from "./prefs.ts";
+import { LANGUAGE_CODES, type LanguageCode } from "./translate.ts";
 import { voucherSchema, type Voucher } from "./voucher.ts";
 
 /** Nome do arquivo baixado: o original, ou "arquivo" + extensão do tipo; sem extensão o Windows não sabe abrir. */
@@ -105,7 +106,7 @@ export type Api = {
   syncMute: (jid: string, until: number | null) => void;
   syncPin: (jid: string, pinned: boolean) => void;
   classify: (jid: string) => Promise<unknown>;
-  saveSettings: (s: { jevApiKey?: string | null; deepseekApiKey?: string | null; groqApiKey?: string | null; anthropicApiKey?: string | null; autoTranscribe?: boolean; autoSummarize?: boolean; autoClassify?: boolean; classifyProvider?: "jev" | "deepseek"; prefs?: Partial<Prefs> }) => void;
+  saveSettings: (s: { jevApiKey?: string | null; deepseekApiKey?: string | null; groqApiKey?: string | null; anthropicApiKey?: string | null; autoTranscribe?: boolean; autoSummarize?: boolean; autoClassify?: boolean; classifyProvider?: "jev" | "deepseek"; translateLang?: LanguageCode; autoTranslate?: boolean; prefs?: Partial<Prefs> }) => void;
   logout: () => Promise<void>;
   /** Reconecta o WhatsApp na hora: o servidor reenvia o que chegou enquanto a conexão estava morta. */
   reconnect: () => void;
@@ -114,6 +115,12 @@ export type Api = {
   media: (jid: string, id: string) => Promise<{ body: Buffer; mimetype: string; fileName: string | null }>;
   transcribe: (jid: string, id: string) => Promise<string>;
   transcribeRecording: (body: Buffer, mimetype: string) => Promise<string>;
+  /** Tradução da mensagem recebida, só do cache: `null` se não houve (ou não precisou). */
+  cachedTranslations: (jid: string) => Promise<Record<string, { from: string; text: string }>>;
+  /** Idioma da conversa: o fixado (`fixed`) ou o detectado nas últimas recebidas (ou o padrão). */
+  chatLanguage: (jid: string) => { lang: string; fixed: boolean };
+  /** Traduz o texto do campo de mensagem para o idioma da conversa. */
+  translate: (jid: string, text: string) => Promise<{ to: string; text: string }>;
   /** Só o cache: não chama a Groq. */
   cachedTranscript: (jid: string, id: string) => Promise<{ text: string | null; summary: unknown }>;
   summarizeAudio: (jid: string, id: string, force?: boolean) => Promise<unknown>;
@@ -195,6 +202,8 @@ const chatPatchSchema = z.object({
   mutedUntil: z.number().int().positive().nullable().optional(),
   snoozedUntil: z.number().int().positive().nullable().optional(),
   autoTranscribe: z.enum(["on", "off"]).nullable().optional(),
+  autoTranslate: z.enum(["on", "off"]).nullable().optional(),
+  translateLang: z.enum(LANGUAGE_CODES).nullable().optional(),
   markedUnread: z.boolean().optional(),
 });
 
@@ -277,6 +286,8 @@ const settingsSchema = z.object({
   groqApiKey: z.string().trim().min(10).max(500).nullable().optional(),
   anthropicApiKey: z.string().trim().min(10).max(500).nullable().optional(),
   autoTranscribe: z.boolean().optional(),
+  translateLang: z.enum(LANGUAGE_CODES).optional(),
+  autoTranslate: z.boolean().optional(),
   autoSummarize: z.boolean().optional(),
   autoClassify: z.boolean().optional(),
   classifyProvider: z.enum(["jev", "deepseek"]).optional(),
@@ -873,6 +884,20 @@ export function createHandler(api: Api) {
         throw new HttpError(502, error.message);
       });
       return json(res, 200, { text });
+    }
+    const translationsMatch = path.match(/^\/api\/translations\/([^/]+)$/);
+    if (translationsMatch && method === "GET") {
+      return json(res, 200, await api.cachedTranslations(decodeURIComponent(translationsMatch[1])));
+    }
+    const chatLanguageMatch = path.match(/^\/api\/chat-language\/([^/]+)$/);
+    if (chatLanguageMatch && method === "GET") {
+      return json(res, 200, api.chatLanguage(decodeURIComponent(chatLanguageMatch[1])));
+    }
+    if (path === "/api/translate" && method === "POST") {
+      const { jid, text } = parse(z.object({ jid: z.string().min(1).max(200), text: z.string().trim().min(1).max(4000) }), await readJson(req));
+      return json(res, 200, await api.translate(jid, text).catch((error: Error) => {
+        throw new HttpError(502, error.message);
+      }));
     }
     const audioSummaryMatch = path.match(/^\/api\/transcribe\/([^/]+)\/([^/]+)\/summary$/);
     if (audioSummaryMatch && method === "POST") {

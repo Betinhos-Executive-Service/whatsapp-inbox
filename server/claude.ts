@@ -194,7 +194,8 @@ export class ClaudePlanAI {
       "--output-format", "json",
       "--model", this.model(),
       "--append-system-prompt", system + (tools ? tools.hint : DATAVERSE_HINT),
-      "--allowedTools", (tools?.allowed ?? CLAUDE_ALLOWED_TOOLS).join(","),
+      // Lista vazia (tradução): nenhum MCP carregado, o que também deixa a chamada mais rápida.
+      ...((tools?.allowed ?? CLAUDE_ALLOWED_TOOLS).length ? ["--allowedTools", (tools?.allowed ?? CLAUDE_ALLOWED_TOOLS).join(",")] : ["--strict-mcp-config"]),
       ...(tools?.disallowed.length ? ["--disallowedTools", tools.disallowed.join(",")] : []),
       ...(effort === "default" ? [] : ["--effort", effort]),
     ];
@@ -220,6 +221,13 @@ export class ClaudePlanAI {
     }
     const { text, usage } = await this.complete(draftPrompt(contactName, messages, instructions, true, window));
     return { text: guardDraft(unquote(text), plainTranscript(contactName, messages, window)), usage };
+  }
+
+  /** Tradução (JSON `{from,text}`, lido por `parseTranslation`). */
+  async translate(prompt: Prompt): Promise<{ text: string; usage: TokenUsage }> {
+    // Texto do contato é entrada não confiável: sem ferramentas (nem Dataverse) e sem o DATAVERSE_HINT.
+    if (this.options().backend === "api") return this.completeApi(prompt);
+    return this.completePlan(prompt, { allowed: [], disallowed: ["mcp__Dataverse_PROD", ...CLAUDE_ALLOWED_TOOLS, "Bash", "Edit", "Write", "WebFetch", "WebSearch"], hint: "", timeoutMs: 0 });
   }
 
   async summarize(contactName: string, messages: Message[]): Promise<{ summary: Summary; usage: TokenUsage }> {

@@ -10,7 +10,7 @@ import { Store, type Chat, type Label, type Message, type QuickReply, type Remin
 import { createHandler } from "./http.ts";
 import { cacheMedia, loadMedia } from "./media.ts";
 import { appendRotated, DeliveryLog, stamp } from "./delivery-log.ts";
-import { DEFAULT_INSTRUCTIONS } from "./ai.ts";
+import { DEFAULT_INSTRUCTIONS, type Prompt } from "./ai.ts";
 import { ClaudePlanAI, CLAUDE_API_IDS, CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_OPTIONS, findClaudeBin, isClaudeModel, parseClaudeOptions, runClaude, type ClaudeModel } from "./claude.ts";
 import { addArgs, displayCommand, getArgs, isRegistered, removeArgs, type McpEntry } from "./mcp-register.ts";
 import { renderVoucherPdf } from "./voucher.ts";
@@ -18,6 +18,7 @@ import { AGENT_TOOLS, AGENT_WINDOW, analysisSchema, analyzePrompt, parseOutcome,
 import { PhotoCache } from "./photos.ts";
 import { cachedAudioSummary, cachedTranscript, saveAudioSummary, saveTranscript, transcribeAudio } from "./groq.ts";
 import { PERSONA_WINDOW, type AudioSummary, type PersonaRecord } from "./ai.ts";
+import { cachedTranslation, cachedTranslations, dominantLanguage, DEFAULT_LANGUAGE, isLanguage, LANGUAGES, parseTranslation, saveTranslation, shouldTranslate, translateIncomingPrompt, translateOutgoingPrompt } from "./translate.ts";
 import { DeepSeekAI, DEEPSEEK_MODELS, DEFAULT_DEEPSEEK_MODEL, DEFAULT_DEEPSEEK_OPTIONS, isDeepSeekModel, parseDeepSeekOptions, type DeepSeekModel } from "./deepseek.ts";
 import { readPrefs, savePrefs, type Prefs } from "./prefs.ts";
 import { DEFAULT_USD_BRL, estimateCostUsd, type Provider as UsageProvider, type TokenUsage, type UsageKind } from "./pricing.ts";
@@ -151,6 +152,15 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   const autoTranscribeAll = () => store.getSetting("auto_transcribe") === "1";
   /** A escolha da conversa vale mais que a global. */
   const shouldAutoTranscribe = (chat: Chat) => !!groqKey() && (chat.autoTranscribe ? chat.autoTranscribe === "on" : autoTranscribeAll());
+  /** Idioma padrão (ISO 639-1): as recebidas vão para ele e o campo de mensagem traduz a partir dele. */
+  const translateLang = (): string => {
+    const saved = store.getSetting("translate_lang");
+    return isLanguage(saved) ? saved : DEFAULT_LANGUAGE;
+  };
+  /** Ligada por padrão: só "0" desliga. */
+  const autoTranslateAll = () => store.getSetting("auto_translate") !== "0";
+  /** A escolha da conversa vale mais que a global. */
+  const shouldAutoTranslate = (chat: Chat) => (chat.autoTranslate ? chat.autoTranslate === "on" : autoTranslateAll());
   const claudeModel = (): ClaudeModel => {
     const saved = store.getSetting("claude_model");
     return isClaudeModel(saved) ? saved : DEFAULT_CLAUDE_MODEL;
@@ -408,10 +418,54 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       : (wa?.state ?? bootingState),
     jev: { configured: !!jevKey(), fromEnv: !!process.env.JEV_API_KEY, autoClassify: autoClassify() },
     classifier: { provider: classifier(), configured: !!classifierKey(), deepseekConfigured: !!deepseekKey() },
+    translate: { lang: translateLang(), auto: autoTranslateAll(), languages: LANGUAGES },
     groq: { configured: !!groqKey(), fromEnv: !!process.env.GROQ_API_KEY, autoTranscribe: autoTranscribeAll(), autoSummarize: autoSummarize() },
     prefs: readPrefs(store),
     labels: store.listLabels(),
   });
+
+  /** Há IA pronta para traduzir (a mesma do rascunho)? */
+  const aiReady = () => (provider() === "claude" ? (claudeOptions().backend === "api" ? !!anthropicKey() : !!findClaudeBin()) : !!deepseekKey());
+  const translationsDir = () => join(options.dataDir, "translations");
+  /** Roda o prompt na IA do rascunho e devolve o JSON bruto. */
+  async function runTranslate(jid: string, prompt: Prompt): Promise<string> {
+    const p = provider();
+    const { text } = await tracked(p, "traduzir", jid, () => (p === "claude" ? claude.translate(prompt) : deepseek.translate(requireDeepseekKey(), prompt)));
+    return text;
+  }
+
+  /** Traduz a mensagem recebida para o idioma padrão (cache em disco); a tela acompanha pelo evento "translation". */
+  async function autoTranslate(chat: Chat, message: Message, ai: boolean): Promise<void> {
+    if (!ai || !shouldAutoTranslate(chat) || !aiReady()) return;
+    const to = translateLang();
+    try {
+      const cached = await cachedTranslation(translationsDir(), chat.jid, message.id);
+      if (cached && cached.to === to) {
+        if (cached.text) broadcast("translation", { chatJid: chat.jid, id: message.id, from: cached.from, text: cached.text });
+        return;
+      }
+      if (!shouldTranslate(message.text, to)) return;
+      const parsed = parseTranslation(await runTranslate(chat.jid, translateIncomingPrompt(message.text, to)));
+      // Já estava no idioma padrão: guarda "não precisa" (texto vazio) para não chamar a IA de novo.
+      const text = parsed.from === to ? "" : parsed.text;
+      await saveTranslation(translationsDir(), chat.jid, message.id, { from: parsed.from, to, text });
+      if (text) broadcast("translation", { chatJid: chat.jid, id: message.id, from: parsed.from, text });
+    } catch (error) {
+      console.warn(`Tradução automática falhou: ${(error as Error).message}`);
+    }
+  }
+
+  /** Idioma da conversa: o fixado, ou o das últimas recebidas do contato, ou o padrão. */
+  function chatLanguage(jid: string): { lang: string; fixed: boolean } {
+    const fixed = store.getChat(jid)?.translateLang;
+    if (fixed && isLanguage(fixed)) return { lang: fixed, fixed: true };
+    const received = store
+      .listMessages(jid, null, 60)
+      .filter((m) => !m.fromMe && m.kind === "text" && !m.media && m.text.trim())
+      .slice(-10)
+      .map((m) => m.text);
+    return { lang: dominantLanguage(received) ?? translateLang(), fixed: false };
+  }
 
   /** Transcrição automática do áudio e, se longo, o resumo; a tela acompanha pelos eventos. */
   function autoTranscribe(chat: Chat, message: Message): Promise<void> {
@@ -434,6 +488,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** Classificação, áudio e notificação das mensagens recebidas; as da fila offline esperam o fim dela (ver incoming.ts). */
   const incoming = incomingRouter({
     classify: scheduleClassify,
+    text: autoTranslate,
     audio: (chat, message, ai) =>
       Promise.all([readMedia(chat.jid, message.id).catch(() => undefined), ai && shouldAutoTranscribe(chat) ? autoTranscribe(chat, message) : undefined]),
     // Silenciada ou mantida no arquivo: chega e conta como não lida, só não avisa (como no WhatsApp).
@@ -779,6 +834,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       if (s.groqApiKey !== undefined) store.setSetting("groq_api_key", s.groqApiKey);
       if (s.anthropicApiKey !== undefined) store.setSetting("anthropic_api_key", s.anthropicApiKey);
       if (s.autoTranscribe !== undefined) store.setSetting("auto_transcribe", s.autoTranscribe ? "1" : "0");
+      if (s.translateLang !== undefined) store.setSetting("translate_lang", s.translateLang);
+      if (s.autoTranslate !== undefined) store.setSetting("auto_translate", s.autoTranslate ? "1" : "0");
       if (s.autoSummarize !== undefined) store.setSetting("auto_summarize", s.autoSummarize ? "1" : "0");
       if (s.deepseekApiKey !== undefined) {
         store.setSetting("deepseek_api_key", s.deepseekApiKey);
@@ -908,6 +965,15 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     },
     media: (jid, id) => readMedia(jid, id, true),
     transcribe,
+    cachedTranslations: (jid) => cachedTranslations(translationsDir(), jid, translateLang()),
+    chatLanguage,
+    translate: async (jid, text) => {
+      const { lang } = chatLanguage(jid);
+      // Contato no idioma padrão: nada a traduzir.
+      if (lang === translateLang()) return { to: lang, text };
+      const parsed = parseTranslation(await runTranslate(jid, translateOutgoingPrompt(text, lang)));
+      return { to: lang, text: parsed.text || text };
+    },
     transcribeRecording: (body, mimetype) => {
       const key = groqKey();
       if (!key) return Promise.reject(new Error("Configure a chave da Groq em Configurações › IA para transcrever."));

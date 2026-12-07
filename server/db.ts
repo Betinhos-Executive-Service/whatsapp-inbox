@@ -56,6 +56,10 @@ export type Chat = {
   snoozedUntil: number | null;
   /** Transcrição automática dos áudios recebidos: null segue a opção global. */
   autoTranscribe: AutoTranscribe | null;
+  /** Tradução automática das recebidas: null segue a opção global. */
+  autoTranslate: AutoTranslate | null;
+  /** Idioma da conversa (ISO 639-1) fixado pela pessoa; null = detectado nas últimas mensagens. */
+  translateLang: string | null;
   /** Marcada como não lida (aqui ou no celular), mesmo sem mensagem nova. */
   markedUnread: boolean;
   /** Mensagens temporárias: prazo em segundos; null = desligadas. */
@@ -82,6 +86,7 @@ export type PendingDraft = {
 };
 
 export type AutoTranscribe = "on" | "off";
+export type AutoTranslate = "on" | "off";
 
 /** Resultado da busca no histórico; `snippet` marca o trecho achado entre \u0002 e \u0003. */
 export type SearchHit = { chatJid: string; id: string; at: number; fromMe: boolean; snippet: string };
@@ -96,6 +101,8 @@ export type ChatPatch = {
   mutedUntil?: number | null;
   snoozedUntil?: number | null;
   autoTranscribe?: AutoTranscribe | null;
+  autoTranslate?: AutoTranslate | null;
+  translateLang?: string | null;
   markedUnread?: boolean;
 };
 
@@ -308,7 +315,7 @@ create table if not exists ai_usage (
   id integer primary key,
   at integer not null,
   provider text not null check (provider in ('jev','deepseek','local','claude')),
-  kind text not null check (kind in ('classificar','rascunho','resumo','vigilancia')),
+  kind text not null check (kind in ('classificar','rascunho','resumo','vigilancia','traduzir')),
   chat_jid text,
   model text not null,
   input_tokens integer not null default 0,
@@ -404,6 +411,8 @@ const COLUMNS: [table: string, column: string, ddl: string][] = [
   ["chats", "muted_until", "integer"],
   ["chats", "snoozed_until", "integer"],
   ["chats", "auto_transcribe", "text"],
+  ["chats", "auto_translate", "text"],
+  ["chats", "translate_lang", "text"],
   ["messages", "extra", "text"],
   ["messages", "starred", "integer not null default 0"],
   ["chats", "marked_unread", "integer not null default 0"],
@@ -470,6 +479,8 @@ function toChat(r: Row): Chat {
     mutedUntil: r.muted_until == null ? null : Number(r.muted_until),
     snoozedUntil: r.snoozed_until == null ? null : Number(r.snoozed_until),
     autoTranscribe: r.auto_transcribe === "on" || r.auto_transcribe === "off" ? r.auto_transcribe : null,
+    autoTranslate: r.auto_translate === "on" || r.auto_translate === "off" ? r.auto_translate : null,
+    translateLang: typeof r.translate_lang === "string" && r.translate_lang ? r.translate_lang : null,
     markedUnread: r.marked_unread === 1,
     ephemeral: r.ephemeral == null || Number(r.ephemeral) <= 0 ? null : Number(r.ephemeral),
     pins: parsePins(r.pins),
@@ -621,10 +632,10 @@ export class Store {
         or key in ('dv_environment_url', 'dv_tenant_id', 'dv_client_id', 'dv_client_secret', 'infleet_token', 'tomtom_key');`);
   }
 
-  /** Bancos antigos têm os checks de provider/kind sem 'claude' ou 'vigilancia': recria a tabela mantendo os dados. */
+  /** Bancos antigos têm os checks de provider/kind sem 'claude', 'vigilancia' ou 'traduzir': recria a tabela mantendo os dados. */
   private migrateUsageProviders() {
     const row = this.db.prepare("select sql from sqlite_master where type = 'table' and name = 'ai_usage'").get() as Row | undefined;
-    if (!row || (String(row.sql).includes("'claude'") && String(row.sql).includes("'vigilancia'"))) return;
+    if (!row || (String(row.sql).includes("'claude'") && String(row.sql).includes("'vigilancia'") && String(row.sql).includes("'traduzir'"))) return;
     this.db.exec(`begin;
       alter table ai_usage rename to ai_usage_old;
       ${SCHEMA.slice(SCHEMA.indexOf("create table if not exists ai_usage"), SCHEMA.indexOf("create index if not exists ai_usage_at"))}
@@ -749,6 +760,8 @@ export class Store {
     if (patch.mutedUntil !== undefined) this.q("update chats set muted_until = ? where jid = ?").run(patch.mutedUntil, jid);
     if (patch.snoozedUntil !== undefined) this.q("update chats set snoozed_until = ? where jid = ?").run(patch.snoozedUntil, jid);
     if (patch.autoTranscribe !== undefined) this.q("update chats set auto_transcribe = ? where jid = ?").run(patch.autoTranscribe, jid);
+    if (patch.autoTranslate !== undefined) this.q("update chats set auto_translate = ? where jid = ?").run(patch.autoTranslate, jid);
+    if (patch.translateLang !== undefined) this.q("update chats set translate_lang = ? where jid = ?").run(patch.translateLang, jid);
     if (patch.markedUnread !== undefined) this.q("update chats set marked_unread = ? where jid = ?").run(patch.markedUnread ? 1 : 0, jid);
     if (patch.extraLabels) {
       const list = [...new Set(patch.extraLabels)];
