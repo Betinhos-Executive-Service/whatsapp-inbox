@@ -889,8 +889,9 @@ fn apply_update(app: &AppHandle, path: PathBuf, version: String) {
     c.quitting.store(true, Ordering::SeqCst);
     // Popup animado desde já: o encerramento das contas pode levar vários segundos.
     splash::show_updating(app);
-    // Nunca deixa a instalação esperando o encerramento para sempre.
-    let _ = tauri::async_runtime::block_on(tokio::time::timeout(Duration::from_secs(25), close_all(app)));
+    // Nunca deixa a instalação esperando o encerramento para sempre. O `timeout` nasce dentro do
+    // `async`: criado nesta thread comum (fora do tokio), daria pânico e o app fecharia sem instalar (v0.0.173).
+    let _ = tauri::async_runtime::block_on(async { tokio::time::timeout(Duration::from_secs(25), close_all(app)).await });
     let silent = splash::hand_off_to_installer(app, &|m| log("warn", m));
     log("info", &format!("Instalando v{version} ({}).", if silent { "silencioso, com popup" } else { "com a janela do instalador" }));
     match run_installer(&path) {

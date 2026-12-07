@@ -70,6 +70,9 @@ jobs:
           New-Item -ItemType Directory -Force "$env:APPDATA\WhatsApp Inbox" | Out-Null
           Set-Content "$env:APPDATA\WhatsApp Inbox\marcador.txt" 'dados do Electron'
           # Nome diferente do AppUserModelId: o hook acha o valor pelo caminho, não pelo nome.
+          # A imagem do runner pode vir sem a chave Run.
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          if (-not (Test-Path $run)) { New-Item -Path $run | Out-Null }
           New-ItemProperty -Force -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'electron.app.WhatsApp Inbox' -Value "`"$old`" --hidden" | Out-Null
           # Electron aberto, como na máquina de quem atualiza: o hook tem que encerrá-lo.
           Start-Process $old -ArgumentList '--hidden'
@@ -206,6 +209,25 @@ jobs:
           if ($ponte -notlike '"versão *') { $erros += "A página não consegue chamar o app: $ponte." }
           if ($erros) { throw ($erros -join ' ') }
           'Roda e teclado conferidos.'
+      - name: Atualizar pelo botão do app (update:install-version)
+        shell: pwsh
+        run: |
+          # Mesmo caminho do "Atualizar agora": o app baixa, fecha as contas e roda o instalador (v0.0.173 travava aqui).
+          $alvo = '0.0.173'
+          $pedido = node scripts/ci/webview-eval.mjs "window.__TAURI_INTERNALS__.invoke('bridge', { channel: 'update:install-version', args: '$alvo' }).then((r) => r.status, (e) => 'ERRO ' + e)"
+          "Pedido de instalação: $pedido"
+          $versao = { (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -eq 'WhatsApp Inbox' }).DisplayVersion }
+          $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
+          $ok = $false
+          for ($i = 0; $i -lt 180 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            $ok = (& $versao) -eq $alvo -and @(Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $novo }).Count -eq 1
+          }
+          Copy-Item "$env:APPDATA\WhatsApp Inbox\logs\*" prova\ -ErrorAction SilentlyContinue
+          Get-Content "$env:APPDATA\WhatsApp Inbox\logs\atualizacao.log" -Tail 8 -ErrorAction SilentlyContinue
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*WhatsApp Inbox*' } | ForEach-Object { "Travamento: $($_.Message)" }
+          if (-not $ok) { throw "Depois do botão, esperava a v$alvo instalada e o app reaberto; versão: $(& $versao)." }
+          "Atualização pelo app conferida: v$alvo instalada e o app reabriu."
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
