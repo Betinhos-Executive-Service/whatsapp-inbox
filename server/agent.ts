@@ -39,6 +39,14 @@ const ALWAYS_DENIED = [
   `${WA}atualizar_conversa`,
   `${WA}abrir_conversa`,
   `${WA}propor_midia`,
+  // O MCP do app Tauri (Rust) envia e apaga só por confirmar_acao: negada, o agente sem humano não envia nada.
+  `${WA}confirmar_acao`,
+  `${WA}favoritar_mensagem`,
+  `${WA}criar_lembrete`,
+  `${WA}concluir_lembrete`,
+  `${WA}salvar_contato`,
+  `${WA}carregar_historico`,
+  `${WA}resumir_conversa`,
 ];
 
 export type AgentStep = "analisar" | "agendar";

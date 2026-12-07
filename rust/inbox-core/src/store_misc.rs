@@ -1,5 +1,5 @@
 //! Escritas e leituras auxiliares do `Store` (porte de `server/db.ts`): contatos, LID, fotos, mídia, rascunho,
-//! lembretes, etiquetas (locais e do WhatsApp), gastos com IA, configurações e vigilância.
+//! lembretes, etiquetas (locais e do WhatsApp), gastos com IA, configurações.
 
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter, types::Value as Sql, types::ValueRef};
@@ -696,46 +696,6 @@ impl Store {
         let mut stmt = conn.prepare_cached("select key, value from settings order by key")?;
         let rows = stmt.query_map([], |r| Ok((opt_str(r, 0)?.unwrap_or_default(), opt_str(r, 1)?.unwrap_or_default())))?;
         Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    // ---- vigilância da operação
-
-    pub fn vigilancia_nivel(&self, os_id: &str) -> Result<Option<String>> {
-        let conn = self.read();
-        Ok(conn.prepare_cached("select nivel from vigilancia_alertas where os_id = ?")?.query_row([os_id], |r| opt_str(r, 0)).optional()?.map(|n| n.unwrap_or_default()))
-    }
-
-    pub fn vigilancia_registrar(&self, os_id: &str, nivel: &str, saida_at: i64, at: i64) -> Result<()> {
-        let w = self.write();
-        w.no_chat_effect();
-        w.prepare_cached(
-            "insert into vigilancia_alertas (os_id, nivel, saida_at, enviado_em) values (?, ?, ?, ?)
-             on conflict(os_id) do update set nivel = excluded.nivel, saida_at = excluded.saida_at, enviado_em = excluded.enviado_em",
-        )?
-        .execute(params![os_id, nivel, saida_at, at])?;
-        Ok(())
-    }
-
-    /// Apaga o estado das OS cuja saída já passou; devolve quantas saíram.
-    pub fn vigilancia_limpar(&self, saida_antes_de: i64) -> Result<i64> {
-        let w = self.write();
-        w.no_chat_effect();
-        Ok(w.prepare_cached("delete from vigilancia_alertas where saida_at < ?")?.execute([saida_antes_de])? as i64)
-    }
-
-    pub fn geocache_get(&self, endereco: &str) -> Result<Option<Coord>> {
-        let conn = self.read();
-        Ok(conn
-            .prepare_cached("select lat, lon from vigilancia_geocache where endereco = ?")?
-            .query_row([endereco], |r| Ok(Coord { lat: opt_f64(r, 0)?.unwrap_or(0.0), lon: opt_f64(r, 1)?.unwrap_or(0.0) }))
-            .optional()?)
-    }
-
-    pub fn geocache_set(&self, endereco: &str, coord: Coord, at: i64) -> Result<()> {
-        let w = self.write();
-        w.no_chat_effect();
-        w.prepare_cached("insert or replace into vigilancia_geocache (endereco, lat, lon, criado_em) values (?, ?, ?, ?)")?.execute(params![endereco, coord.lat, coord.lon, at])?;
-        Ok(())
     }
 }
 

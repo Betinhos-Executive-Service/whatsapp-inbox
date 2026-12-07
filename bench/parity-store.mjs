@@ -361,13 +361,6 @@ function buildSynthetic() {
   op("aiUsageSummary", [null, 5.5, "jev"]); op("aiUsageSummary", [null, 5.5, "deepseek"]); op("aiUsageSummary", [null, 5.5, "local"]);
   op("aiUsageSummary", [T0 + 1e12, 5.5, null]); op("aiUsageSummary", [T0 + 1e12, 5.5, "claude"]); op("getChat", [A]); op("listChats", [5000]);
 
-  // --- vigilância
-  op("vigilanciaNivel", ["OS1"]); op("vigilanciaRegistrar", ["OS1", "t30", T0 + 1000, T0]); op("vigilanciaNivel", ["OS1"]);
-  op("vigilanciaRegistrar", ["OS1", "t10", T0 + 1000, T0 + 5]); op("vigilanciaNivel", ["OS1"]); op("vigilanciaRegistrar", ["OS2", "t30", T0 + 99_000, T0]);
-  op("vigilanciaLimpar", [T0 + 2000]); op("vigilanciaNivel", ["OS1"]); op("vigilanciaNivel", ["OS2"]); op("vigilanciaLimpar", [T0 + 2000]);
-  op("geocacheGet", ["Rua A, 1"]); op("geocacheSet", ["Rua A, 1", { lat: -23.55, lon: -46.63 }, T0]); op("geocacheGet", ["Rua A, 1"]);
-  op("geocacheSet", ["Rua A, 1", { lat: -22, lon: -47.5 }, T0 + 1]); op("geocacheGet", ["Rua A, 1"]);
-
   // --- apagar conversa, trocar de conta
   mark();
   op("deleteChat", [C]); op("deleteChat", [C]); op("getChat", [C]); op("getPendingDraft", [C]); op("listReminders", [C]);

@@ -308,7 +308,7 @@ pub fn event_channel() -> broadcast::Sender<WaEvent> {
 
 // ---- cliente
 
-/// Métodos públicos da classe WhatsApp usados por app.ts (e vigilância), mesmas semânticas.
+/// Métodos públicos da classe WhatsApp usados por app.ts, mesmas semânticas.
 /// Erros em português, prontos para a tela (sem conexão: `WA_NOT_CONNECTED_ERROR`).
 #[async_trait]
 pub trait WaClient: Send + Sync {

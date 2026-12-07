@@ -39,7 +39,11 @@ Com a classificação automática ligada, cada conversa que recebe mensagem é c
 
 Em **Configurações › IA › Claude Code**, clique em **Conectar**: o app registra um servidor MCP (`whatsapp-inbox`, escopo do usuário) no Claude Code deste PC. Nas sessões do Claude você passa a ter `listar_conversas`, `ler_mensagens`, `buscar_mensagens`, `ler_midia` (áudio vira transcrição, imagem vem como imagem), `perfil_contato`, `marcar_lida`, `atualizar_conversa`, `abrir_conversa`, `propor_resposta`, `propor_midia` e `propor_voucher` (gera o PDF do voucher de confirmação com o modelo da Tela Voucher e deixa como rascunho).
 
-O Claude nunca envia: `propor_*` cria um **rascunho pendente** na conversa, que aparece no composer com **Enviar**, **Editar** e **Descartar**. O processo MCP fala com o app pela API local (`x-inbox-token`); o app grava porta e token da execução em `mcp.json` (pasta de dados; em dev `data/mcp.json`), então o Inbox precisa estar aberto. Reinicie as sessões do Claude Code depois de conectar. Em desenvolvimento, o comando registrado é `node server/mcp-main.ts`; no app instalado é o próprio executável em modo Node com `dist-electron/mcp.mjs`.
+No app Tauri (MCP em Rust, `rust/inbox-server/src/mcp_server.rs`) a lista é maior: `ler_mensagens` já traz a transcrição salva de cada áudio (com `transcrever: true`, transcreve os que faltam pelo Groq), e há busca na conversa, recibos, histórico do celular, resumo, favoritas, lembretes, contatos, participantes e respostas rápidas, e `atualizar_conversa` também fixa, arquiva, silencia, adia e marca como não lida.
+
+**Envio direto com dupla validação (só no app Tauri):** `enviar_mensagem`, `enviar_arquivo`, `enviar_rascunho`, `enviar_localizacao`, `enviar_contatos`, `enviar_enquete`, `reagir`, `editar_mensagem`, `encaminhar_mensagem`, `fixar_mensagem`, `apagar_mensagem`, `apagar_conversa`, `bloquear_contato`, `mensagens_temporarias`, `criar_grupo`, `editar_grupo`, `gerenciar_participantes` e `sair_do_grupo` não executam: devolvem uma prévia e um código de 6 caracteres (uso único, 10 minutos). O Claude mostra a prévia, pergunta se você tem certeza e só então chama `confirmar_acao` com o código. A ferramenta vai marcada como destrutiva, mas o Claude Code só pede autorização se as permissões dele não a liberarem (regra de allow, modo auto ou bypass). `cancelar_acao` descarta. O agente de agendamento nunca recebe `confirmar_acao`.
+
+Sem pedido de envio direto, o Claude usa `propor_*`, que cria um **rascunho pendente** na conversa, que aparece no composer com **Enviar**, **Editar** e **Descartar**. O processo MCP fala com o app pela API local (`x-inbox-token`); o app grava porta e token da execução em `mcp.json` (pasta de dados; em dev `data/mcp.json`), então o Inbox precisa estar aberto. Reinicie as sessões do Claude Code depois de conectar. Em desenvolvimento, o comando registrado é `node server/mcp-main.ts`; no app instalado é o próprio executável em modo Node com `dist-electron/mcp.mjs`.
 
 ## Botão Claude: agendar pela conversa
 
@@ -49,14 +53,6 @@ O botão com a marca do Claude, no topo da conversa, prepara o agendamento com o
 2. **Agendar:** só depois de você clicar em **Agendar**, ele cria a OS como *Solicitado*, vincula os passageiros e deixa na conversa o rascunho com o **voucher em PDF** e a mensagem de confirmação. Se o serviço já existia, o botão vira **Gerar voucher**.
 
 Nada é enviado ao cliente sem você clicar em **Enviar**. Cada etapa leva de 1 a 3 minutos e continua se você trocar de conversa. O app registra o MCP no Claude Code sozinho, se ainda não estiver registrado. O PDF é impresso pelo Edge (ou Chrome) em modo headless; contatos do suporte e política de cancelamento usam o padrão da Tela Voucher.
-
-## Vigilância da operação
-
-Em **Configurações › Vigilância**, o Inbox cruza, a cada 5 minutos, as OS das próximas 2 horas (Dataverse PROD) com a posição dos carros (Infleet) e o tempo de trajeto com trânsito (TomTom; sem chave, OSRM sem trânsito) e avisa um grupo interno do WhatsApp **só quando uma OS entra em risco ou muda de situação**: risco de atraso, atenção (folga menor que a margem), carro parado ou sem sinal perto da hora, OS sem motorista ou veículo, e "normalizou" quando volta ao normal. A redação do aviso usa a API da Anthropic (chave na aba IA); sem chave ou com erro, sai um texto fixo com os mesmos dados.
-
-Precisa de: um grupo do WhatsApp, um app registration no Entra ID com *application user* só de leitura no Dataverse PROD (URL, Tenant ID, Client ID e Client Secret), o token da Infleet e, opcionalmente, uma chave da TomTom (plano grátis: 2.500 rotas/dia). Os acessos ficam no `inbox.db` deste PC, ou em `.env.local` (`DV_ENVIRONMENT_URL`, `DV_TENANT_ID`, `DV_CLIENT_ID`, `DV_CLIENT_SECRET`, `INFLEET_TOKEN`, `TOMTOM_KEY`).
-
-**Modo ensaio** mostra na tela o que seria enviado sem mandar nada: use antes de apontar para o grupo da operação. Roda enquanto o app estiver aberto ou na bandeja. Falhas de fonte por 3 ciclos seguidos geram um aviso no grupo (no máximo um por hora) e outro quando normaliza. As chamadas à API aparecem em **Gastos com IA** como "Vigilância da operação".
 
 ## Dados
 

@@ -1,5 +1,5 @@
-//! Fachada de IA e vigilância para o servidor: o que `server/app.ts` faz com `ai`, `classify`, `transcribe`,
-//! o agente Claude e a vigilância. Lê as configurações do `Store` a cada chamada, como o TypeScript.
+//! Fachada de IA para o servidor: o que `server/app.ts` faz com `ai`, `classify`, `transcribe`,
+//! o agente Claude. Lê as configurações do `Store` a cada chamada, como o TypeScript.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -25,10 +25,6 @@ use crate::jev::{Classification, Jev, jev_model};
 use crate::js::{now_ms, trim};
 use crate::pricing::{DEFAULT_USD_BRL, Provider, TokenUsage, UsageKind, estimate_cost_usd};
 use crate::prompts::{AudioSummary, DEFAULT_INSTRUCTIONS, PERSONA_WINDOW, PersonaRecord, Summary};
-use crate::vigilancia::config::{ConfigLida, ler_config};
-use crate::vigilancia::job::{Enviador, WaEnviador};
-use crate::vigilancia::mensagem::MODELO as MODELO_VIGILANCIA;
-use crate::vigilancia::{PatchVigilancia, ResultadoCiclo, StatusVigilancia, Vigilancia, aplicar_patch, criar_vigilancia};
 
 /// Áudio curto não ganha resumo automático: a transcrição já basta.
 pub const AUTO_SUMMARY_SECONDS: f64 = 15.0;
@@ -143,18 +139,6 @@ pub struct UsageExtra {
     pub urgent: Option<f64>,
 }
 
-struct SemWhatsApp;
-
-#[async_trait]
-impl Enviador for SemWhatsApp {
-    async fn enviar(&self, _jid: &str, _texto: &str) -> Result<Option<String>, String> {
-        Ok(None)
-    }
-    fn conectado(&self) -> bool {
-        false
-    }
-}
-
 pub struct Ai {
     pub store: Arc<Store>,
     pub data_dir: PathBuf,
@@ -171,8 +155,6 @@ pub struct Ai {
     queue: tokio::sync::Mutex<()>,
     pending: Mutex<HashMap<String, JoinHandle<()>>>,
     jobs: Mutex<HashMap<String, AgentJob>>,
-    vigilancia: Mutex<Option<Arc<Vigilancia>>>,
-    remontagem: tokio::sync::Mutex<()>,
 }
 
 fn non_empty(v: Option<String>) -> Option<String> {
@@ -198,8 +180,6 @@ impl Ai {
             queue: tokio::sync::Mutex::new(()),
             pending: Mutex::new(HashMap::new()),
             jobs: Mutex::new(HashMap::new()),
-            vigilancia: Mutex::new(None),
-            remontagem: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -530,14 +510,10 @@ impl Ai {
         );
     }
 
-    /// Cancela os agendamentos de classificação e para a vigilância (fechamento do servidor).
+    /// Cancela os agendamentos de classificação (fechamento do servidor).
     pub async fn shutdown(&self) {
         for (_, h) in self.pending.lock().unwrap().drain() {
             h.abort();
-        }
-        let v = self.vigilancia.lock().unwrap().clone();
-        if let Some(v) = v {
-            v.parar().await;
         }
     }
 
@@ -842,109 +818,5 @@ impl Ai {
     pub fn set_instructions(&self, text: Option<&str>) -> Result<()> {
         let t = text.map(trim).filter(|t| !t.is_empty());
         self.put("ai_instructions", t)
-    }
-
-    // ---- vigilância
-
-    fn config_vigilancia(&self) -> ConfigLida {
-        let store = self.store.clone();
-        let env = self.env.clone();
-        ler_config(&move |k| store.get_setting(k).ok().flatten(), &move |k| env(k))
-    }
-
-    fn enviador(&self) -> Arc<dyn Enviador> {
-        match &self.wa {
-            Some(wa) => Arc::new(WaEnviador(wa.clone())),
-            None => Arc::new(SemWhatsApp),
-        }
-    }
-
-    /// Grava direto (sem `record_usage`): o modelo já é o ID da API.
-    fn registrar_uso_vigilancia(store: &Store, usage: Option<TokenUsage>, ok: bool) {
-        let at = now_ms();
-        let u = usage.unwrap_or_default();
-        let row = AiUsageRow {
-            at,
-            provider: "claude".into(),
-            kind: "vigilancia".into(),
-            chat_jid: store.get_setting("vigilancia_grupo_jid").ok().flatten(),
-            model: MODELO_VIGILANCIA.into(),
-            usage: u.into(),
-            cost_usd: if usage.is_some() { estimate_cost_usd(Provider::Claude, u, at, Some(MODELO_VIGILANCIA)) } else { 0.0 },
-            label: None,
-            confidence: None,
-            needs_reply: None,
-            urgent: None,
-            ok,
-        };
-        if let Err(e) = store.record_ai_usage(&row) {
-            eprintln!("Vigilância: falha ao gravar o uso: {e}");
-        }
-    }
-
-    /// Para o job atual e sobe outro com a configuração de agora (só uma remontagem por vez); `montarVigilancia`.
-    pub async fn montar_vigilancia(self: &Arc<Self>) {
-        let _turn = self.remontagem.lock().await;
-        let antiga = self.vigilancia.lock().unwrap().take();
-        if let Some(v) = antiga {
-            v.parar().await;
-        }
-        let this = self.clone();
-        let chave: Arc<dyn Fn() -> Option<String> + Send + Sync> = Arc::new(move || this.anthropic_key());
-        let store = self.store.clone();
-        let registrar: crate::vigilancia::job::RegistrarUso = Arc::new(move |usage, ok| Self::registrar_uso_vigilancia(&store, usage, ok));
-        let env = self.env.clone();
-        let nova = criar_vigilancia(self.client.clone(), self.store.clone(), &move |k| env(k), chave, self.enviador(), Some(registrar), Arc::new(|m| eprintln!("{m}")));
-        if let Some(v) = &nova
-            && self.setting("vigilancia_ativa").as_deref() == Some("1")
-        {
-            v.iniciar();
-        }
-        *self.vigilancia.lock().unwrap() = nova;
-    }
-
-    /// GET `/api/vigilancia` (`vigilanciaStatus`).
-    pub fn vigilancia_status(&self) -> StatusVigilancia {
-        let c = self.config_vigilancia();
-        let v = self.vigilancia.lock().unwrap().clone();
-        let grupos = self.store.list_chats(5000).unwrap_or_default().into_iter().filter(|ch| ch.is_group).map(|ch| (ch.jid, ch.name)).collect();
-        StatusVigilancia {
-            ativa: c.ativa,
-            em_execucao: v.as_ref().is_some_and(|v| v.em_execucao()),
-            faltando: c.faltando.clone(),
-            grupo_jid: c.valores.grupo_jid.clone(),
-            grupos,
-            margem_min: c.valores.margem_min,
-            janela_min: c.valores.janela_min,
-            cadencia_min: c.valores.cadencia_min,
-            ensaio: c.valores.ensaio,
-            segredos: (self.anthropic_key().is_some(), c.dataverse.is_some(), c.infleet_token.is_some(), c.tomtom_key.is_some()),
-            ultimo: v.and_then(|v| v.ultimo()),
-        }
-    }
-
-    /// PUT `/api/vigilancia` (`vigilanciaSalvar`).
-    pub async fn vigilancia_salvar(self: &Arc<Self>, patch: &PatchVigilancia) -> Result<StatusVigilancia> {
-        let mut erro: Option<anyhow::Error> = None;
-        aplicar_patch(
-            &mut |k, v| {
-                if let Err(e) = self.store.set_setting(k, v) {
-                    erro.get_or_insert(e);
-                }
-            },
-            patch,
-        );
-        if let Some(e) = erro {
-            return Err(e);
-        }
-        self.montar_vigilancia().await;
-        Ok(self.vigilancia_status())
-    }
-
-    /// POST `/api/vigilancia/ciclo` (`vigilanciaCiclo`).
-    pub async fn vigilancia_ciclo(&self) -> Result<ResultadoCiclo> {
-        let v = self.vigilancia.lock().unwrap().clone();
-        let Some(v) = v else { bail!("Vigilância sem configuração: {}.", self.config_vigilancia().faltando.join(", ")) };
-        v.ciclo().await.map_err(|e| anyhow!(e))
     }
 }

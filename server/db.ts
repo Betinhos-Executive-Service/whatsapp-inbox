@@ -3,7 +3,6 @@ import type { ContactCard } from "./contacts.ts";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { CLAUDE_API_RATES, claudePlanEquivalentUsd, type Provider, type TokenUsage, type UsageKind } from "./pricing.ts";
 import type { Extra } from "./text.ts";
-import type { Coord, Nivel } from "./vigilancia/tipos.ts";
 
 export const STATUSES = ["aberta", "aguardando", "resolvida"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -331,18 +330,6 @@ create table if not exists ai_usage (
 );
 create index if not exists ai_usage_at on ai_usage(at desc);
 create index if not exists ai_usage_chat on ai_usage(chat_jid);
-create table if not exists vigilancia_alertas (
-  os_id text primary key,
-  nivel text not null,
-  saida_at integer not null,
-  enviado_em integer not null
-);
-create table if not exists vigilancia_geocache (
-  endereco text primary key,
-  lat real not null,
-  lon real not null,
-  criado_em integer not null
-);
 create table if not exists reactions (
   chat_jid text not null references chats(jid) on delete cascade on update cascade,
   message_id text not null,
@@ -628,9 +615,21 @@ export class Store {
       if (!cols.some((c) => c.name === column)) this.db.exec(`alter table ${table} add column ${column} ${ddl}`);
     }
     this.migrateUsageProviders();
+    this.dropVigilancia();
     this.setupSearch();
     const count = this.q("select count(*) n from labels").get() as Row;
     if (Number(count.n) === 0) this.saveLabels(DEFAULT_LABELS);
+  }
+
+  /**
+   * A Vigilância da operação saiu do app: apaga as tabelas e as configurações dela, inclusive os acessos
+   * guardados (Dataverse, Infleet, TomTom). O uso antigo de IA com kind 'vigilancia' fica no histórico de gastos.
+   */
+  private dropVigilancia() {
+    this.db.exec(`drop table if exists vigilancia_alertas;
+      drop table if exists vigilancia_geocache;
+      delete from settings where key like 'vigilancia\\_%' escape '\\'
+        or key in ('dv_environment_url', 'dv_tenant_id', 'dv_client_id', 'dv_client_secret', 'infleet_token', 'tomtom_key');`);
   }
 
   /** Bancos antigos têm os checks de provider/kind sem 'claude', 'vigilancia' ou 'traduzir': recria a tabela mantendo os dados. */
@@ -1978,33 +1977,5 @@ export class Store {
   setSetting(key: string, value: string | null): void {
     if (value === null) this.q("delete from settings where key = ?").run(key);
     else this.q("insert into settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value").run(key, value);
-  }
-
-  // ---- vigilância da operação
-
-  vigilanciaNivel(osId: string): Nivel | null {
-    const row = this.q("select nivel from vigilancia_alertas where os_id = ?").get(osId) as Row | undefined;
-    return row ? (String(row.nivel) as Nivel) : null;
-  }
-
-  vigilanciaRegistrar(osId: string, nivel: Nivel, saidaAt: number, at: number): void {
-    this.q(
-      `insert into vigilancia_alertas (os_id, nivel, saida_at, enviado_em) values (?, ?, ?, ?)
-       on conflict(os_id) do update set nivel = excluded.nivel, saida_at = excluded.saida_at, enviado_em = excluded.enviado_em`,
-    ).run(osId, nivel, saidaAt, at);
-  }
-
-  /** Apaga o estado das OS cuja saída já passou; devolve quantas saíram. */
-  vigilanciaLimpar(saidaAntesDe: number): number {
-    return Number(this.q("delete from vigilancia_alertas where saida_at < ?").run(saidaAntesDe).changes);
-  }
-
-  geocacheGet(endereco: string): Coord | null {
-    const row = this.q("select lat, lon from vigilancia_geocache where endereco = ?").get(endereco) as Row | undefined;
-    return row ? { lat: Number(row.lat), lon: Number(row.lon) } : null;
-  }
-
-  geocacheSet(endereco: string, coord: Coord, at: number): void {
-    this.q("insert or replace into vigilancia_geocache (endereco, lat, lon, criado_em) values (?, ?, ?, ?)").run(endereco, coord.lat, coord.lon, at);
   }
 }

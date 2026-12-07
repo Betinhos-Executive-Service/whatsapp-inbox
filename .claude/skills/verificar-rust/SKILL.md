@@ -34,5 +34,5 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - Saída do `cargo test` e das duas paridades em `.verificacao/<data>-<branch>/`.
 
 ## Limites
-- Não verificável aqui nem na nuvem: WhatsApp real (`inbox-wa`, QR, envio, mídia, `ServerAck`), app Tauri no Windows (bandeja, instalador, atualização), IA e vigilância reais, MCP registrado no Claude Code real.
+- Não verificável aqui nem na nuvem: WhatsApp real (`inbox-wa`, QR, envio, mídia, `ServerAck`), app Tauri no Windows (bandeja, instalador, atualização), IA real, MCP registrado no Claude Code real.
 - Trocar do Baileys para o whatsapp-rust exige parear de novo (sessão em `DATA_DIR/wa-rust/`).

@@ -445,11 +445,3 @@ pub struct AiUsageSummary {
     pub classification: UsageClassification,
     pub top_chats: Vec<UsageTopChat>,
 }
-
-#[derive(Deserialize, Serialize, Clone, Copy, Debug)]
-pub struct Coord {
-    #[serde(serialize_with = "js_f64")]
-    pub lat: f64,
-    #[serde(serialize_with = "js_f64")]
-    pub lon: f64,
-}

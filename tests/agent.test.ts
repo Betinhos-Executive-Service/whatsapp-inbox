@@ -15,7 +15,7 @@ test("agente: analisar não grava no Dataverse; só agendar cria e propõe o vou
   assert.ok(write.allowed.includes("mcp__Dataverse_PROD__create_record"));
   assert.ok(write.allowed.includes("mcp__whatsapp-inbox__propor_voucher"));
   for (const tools of [read, write]) {
-    for (const denied of ["mcp__Dataverse_PROD__update_record", "mcp__Dataverse_PROD__delete_record", "mcp__Dataverse_DEV", "Bash"]) assert.ok(tools.disallowed.includes(denied), denied);
+    for (const denied of ["mcp__Dataverse_PROD__update_record", "mcp__Dataverse_PROD__delete_record", "mcp__Dataverse_DEV", "Bash", "mcp__whatsapp-inbox__confirmar_acao"]) assert.ok(tools.disallowed.includes(denied), denied);
     assert.ok(!tools.allowed.some((t) => tools.disallowed.includes(t)));
   }
 });

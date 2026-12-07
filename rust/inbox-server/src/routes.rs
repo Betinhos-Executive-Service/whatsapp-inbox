@@ -1,6 +1,6 @@
 //! Todas as rotas da API em um despachante só, na mesma ordem de verificação do `createHandler`
 //! de `server/http.ts` (a primeira que casa responde; as que não casam caem em 404).
-//! Rotas de IA, MCP, vigilância e transcrição vão para `ai::handle`.
+//! Rotas de IA, MCP e transcrição vão para `ai::handle`.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -353,7 +353,7 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         }
     }
 
-    // MCP, agente, IA, transcrição e vigilância
+    // MCP, agente, IA e transcrição
     if path == "/api/mcp/status" && get {
         return ai(ctx, "mcp.status", None, None, Value::Null).await;
     }
@@ -478,17 +478,6 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         let v = ctx.body().await?;
         actions::save_settings(&app, sc::settings(&v)?).await?;
         return state_json(&app);
-    }
-    if path == "/api/vigilancia" && get {
-        return ai(ctx, "vigilancia.status", None, None, Value::Null).await;
-    }
-    if path == "/api/vigilancia" && m == "PUT" {
-        let v = ctx.body().await?;
-        sc::vigilancia(&v)?;
-        return ai(ctx, "vigilancia.save", None, None, v).await;
-    }
-    if path == "/api/vigilancia/ciclo" && post {
-        return ai(ctx, "vigilancia.ciclo", None, None, Value::Null).await;
     }
     if path == "/api/reconnect" && post {
         if app.wa.enabled() {
