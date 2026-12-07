@@ -1,13 +1,13 @@
 # Estilos de interface
 
 - Nível: 2 (pedido vago, várias telas)
-- Etapa: 2 de 7 Protótipo
-- Próximo passo: referências e protótipo dos 4 estilos lado a lado · com você
+- Etapa: 4 de 7 Go
+- Próximo passo: Go no card · com você
 - Branch e PR: feat/estilos-de-interface (empilhada em t3/tela-configuracoes-tema-ui, PR #157) · ainda não
-- Protótipo: pendente
+- Protótipo: aprovado em 07/12/2026 (Minimalista e Vidro; `prototipos/`)
 - Go: pendente
 - PROD: ainda não
-- Atualizado: 07/12/2026 03:11
+- Atualizado: 07/12/2026 03:24
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -16,13 +16,25 @@
 | 07/12/2026 | Cada estilo pode mudar visual e layout (lista, conversa, cabeçalho, barra lateral) | "Reformular a UI do zero" | Renan |
 | 07/12/2026 | Direções: Minimalista claro, Escuro premium, Nativo de mensagens e Moderno Apple em vidro | Escolha dele; "Denso operacional" ficou de fora | Renan |
 | 07/12/2026 | PR novo empilhado no #157 | Os estilos aproveitam a aba Aparência e as prefs criadas nele | Renan |
+| 07/12/2026 | Entram Minimalista e Apple em vidro; Escuro premium e Nativo de mensagens saem | "Gosto apenas do atual, do minimalista e do apple em vidro" | Renan |
+| 07/12/2026 | O visual atual fica como "Clássico" e continua padrão | Ninguém é surpreendido na atualização | Renan |
+| 07/12/2026 | Tema só onde faz sentido: Vidro claro e escuro, Minimalista só claro | Escolha no card | Renan |
+| 07/12/2026 | Protótipos seguem sem ajuste; detalhes finos na construção | Escolha no card | Renan |
+
+## Antes
+App atual em `prints/antes-app-claro.png` e `prints/antes-app-escuro.png` (1440x900, seed fictício, `WA_DISABLED=1`, primeira conversa aberta).
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
+| 1 | Pref `uiStyle`, `data-style` e seletor em cartões na aba Aparência (`server/prefs.ts`, `ui/api.ts`, `ui/theme.ts`, `ui/index.html`, `ui/settings.tsx`, `ui/app.css`, `tests/prefs.test.ts`) · Sonnet | - | Aparência → cartão de estilo → `data-style` muda e persiste ao recarregar | `pnpm test` de prefs + print do seletor | 2 | |
+| 2 | Estilo Minimalista, só claro, com seletor de tema desabilitado (CSS escopado; `ui/settings.tsx`, `ui/theme.ts`) · Sonnet | 1 | Cenários 3 a 6 da spec no Minimalista | prints: app, conversa, Configurações, 640px | 2 | |
+| 3 | Estilo Vidro, claro e escuro, com queda para opaco (CSS escopado) · Sonnet | 1 | Cenários 1, 2, 4 a 6 e 8 no Vidro | prints: claro, escuro, Configurações, 640px | 2 | |
+| 4 | Regressão do Clássico e `verificar-interface` com o passo dos estilos · Sonnet | 2, 3 | Cenário 7: Clássico igual aos prints de antes | comparação com `prints/antes-*` + `pnpm typecheck` e `pnpm test` no CI | 2 | |
 
 ## Pendências e fora de escopo
-- Estilo "Denso operacional": não escolhido.
+- Estilos "Denso operacional", "Escuro premium" e "Nativo de mensagens": não escolhidos.
+- Minimalista escuro: fora de escopo.
 
 ## Retro
 -
