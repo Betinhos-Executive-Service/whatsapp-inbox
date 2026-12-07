@@ -5,10 +5,10 @@ import type { Prefs, Theme } from "./api.ts";
 const KEY = "inbox:theme";
 const media = matchMedia("(prefers-color-scheme: dark)");
 let current: Theme = "system";
-// O estilo Minimalista é só claro: ignora o tema sem apagar a escolha.
-let lightOnly = false;
 
 function paint() {
+  // O estilo Minimalista é só claro: ignora o tema sem apagar a escolha.
+  const lightOnly = document.documentElement.dataset.style === "minimal";
   const dark = !lightOnly && (current === "dark" || (current === "system" && media.matches));
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
@@ -52,7 +52,6 @@ export function applyAppearance(prefs: Appearance) {
   };
   const d = document.documentElement.dataset;
   d.style = a.uiStyle;
-  lightOnly = a.uiStyle === "minimal";
   paint();
   d.accent = a.accent;
   d.textSize = a.textSize;

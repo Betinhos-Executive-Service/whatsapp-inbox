@@ -199,7 +199,7 @@
 
 /* ---- notas e painéis laterais */
 :root[data-style='minimal'] .chat-pane__body { background: #fff; }
-:root[data-style='minimal'] [class*='notes'] { box-shadow: none; }
+:root[data-style='minimal'] .notes { box-shadow: none; }
 
 /* ---- design system: botões, seletores, diálogos */
 :root[data-style='minimal'] .bt-segmented,
@@ -243,10 +243,6 @@
 :root[data-style='minimal'] .drawer__body section.surface { border: 0; border-bottom: 1px solid var(--mn-line); border-radius: 0; padding-inline: 0; }
 :root[data-style='minimal'] .style-card { border-radius: 4px; }
 :root[data-style='minimal'] .style-card:has(input:checked) { border-color: var(--mn-ink); box-shadow: 0 0 0 1px var(--mn-ink); }
-
-/* Notas e painéis laterais */
-:root[data-style='minimal'] .notes-panel,
-:root[data-style='minimal'] .chat-pane__side { background: #fff; border-left: 1px solid var(--mn-line); }
 
 /* ações da mensagem flutuam à direita: a linha de texto ocupa a largura toda */
 :root[data-style='minimal'] .message-line { position: relative; }

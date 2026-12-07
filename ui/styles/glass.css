@@ -7,7 +7,7 @@
 
 /* ---- variáveis do estilo (claro) */
 :root[data-style='glass'] {
-  --glass-accent: var(--bt-accent-solid, #1a5fe0);
+  --glass-accent: var(--bt-accent-solid, #2159d2);
   --glass-accent-top: color-mix(in srgb, var(--glass-accent) 90%, #fff);
   --glass-bg:
     radial-gradient(60% 70% at 10% 6%, #ffd9c4 0, transparent 60%),
@@ -226,7 +226,6 @@ html:root[data-style='glass'][data-theme='dark'] .bt-segmented__item.is-active {
 
 /* Contadores e etiquetas */
 :root[data-style='glass'] .count { background: var(--glass-accent); color: #fff; }
-:root[data-style='glass'][data-theme='dark'] .count { background: var(--glass-accent); color: #fff; }
 :root[data-style='glass'] .day {
   background: var(--glass-pill); border-color: var(--glass-pill-line); color: var(--bt-color-text-secondary); box-shadow: var(--glass-shadow-soft);
 }
@@ -334,8 +333,7 @@ html:root[data-style='glass'][data-theme='dark'] .bt-segmented__item.is-active {
   background: var(--glass-pill-strong); box-shadow: var(--glass-shadow-soft);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
 }
-:root[data-style='glass'] .selection-bar__num,
-:root[data-style='glass'][data-theme='dark'] .selection-bar__num { background: var(--glass-accent); color: #fff; }
+:root[data-style='glass'] .selection-bar__num { background: var(--glass-accent); color: #fff; }
 
 /* Painel de notas: cartão de vidro dentro da conversa */
 :root[data-style='glass'] .chat-pane__body { padding: 0; }
