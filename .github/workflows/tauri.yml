@@ -40,6 +40,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          # Mesma chave do rust.yml, que a salva na main (o PR novo começa com as dependências prontas).
+          shared-key: windows
       - name: Gerar instalador Tauri (sem publicar)
         env:
           TZ: America/Sao_Paulo
@@ -151,9 +153,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          shared-key: linux
       - name: Gerar AppImage Tauri (sem publicar)
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          # Os mesmos RUSTFLAGS do job "test" do rust.yml: com flags diferentes o cache "linux"
+          # não serviria (o cargo recompila tudo quando os RUSTFLAGS mudam).
+          RUSTFLAGS: -D warnings
         run: pnpm exe:tauri
       - name: Conferir AppImage e feed
         run: |

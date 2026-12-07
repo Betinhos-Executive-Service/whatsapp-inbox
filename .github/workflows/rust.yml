@@ -1,16 +1,23 @@
 # Testes e build do workspace Rust (rust/**) em todo PR que mexe nele.
 # Linux: testes do workspace inteiro; Windows: build release do servidor e do app Tauri.
+# Também roda na main depois do merge: confere a main e deixa o cache do Rust ("linux" e
+# "windows") salvo no escopo da main, o único que um PR novo consegue ler. O tauri.yml usa as
+# mesmas chaves, então o primeiro run de um PR já começa com as dependências compiladas.
+# Nada aqui publica: o release.yml é outro workflow.
 name: rust
 
 on:
   pull_request:
+    paths: ["rust/**", ".github/workflows/rust.yml"]
+  push:
+    branches: [main]
     paths: ["rust/**", ".github/workflows/rust.yml"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-${{ github.event.pull_request.number }}
+  group: rust-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -35,6 +42,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          shared-key: linux
       - name: Build release sem avisos
         run: cargo build --release --workspace
         env:
@@ -58,5 +66,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          shared-key: windows
       - name: Build release (servidor e app desktop)
         run: cargo build --release -p inbox-server -p inbox-desktop
