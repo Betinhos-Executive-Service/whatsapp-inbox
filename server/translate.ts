@@ -1,7 +1,7 @@
 // Tradução automática de mensagens: detecção local do idioma (sem dependência nem chamada de rede),
 // prompt e leitura da resposta da IA, e cache em disco por conversa e mensagem (data/translations).
 import { mkdirSync } from "node:fs";
-import { readFile, rename, writeFile } from "node:fs/promises";
+import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Prompt } from "./ai.ts";
 
@@ -27,15 +27,17 @@ export const isLanguage = (v: unknown): v is LanguageCode => typeof v === "strin
 const MIN_LETTERS = 12;
 /** Escritas sem espaço entre palavras dizem muito em poucos caracteres. */
 const MIN_LETTERS_CJK = 4;
+/** Detecção incerta: abaixo disso não vale chamar a IA. */
+const MIN_WORDS_UNCERTAIN = 6;
 
 // Palavras comuns por idioma. Ficam de fora as que se repetem em mais de um idioma (de, que, no, la, me...).
 const STOPWORDS: Record<"pt" | "en" | "es" | "fr" | "it" | "de", string> = {
-  pt: "não você voce está estou obrigado obrigada bom boa tudo bem pra então também já são tem vou preciso gostaria com uma mais os dia tarde noite seu sua meu minha nosso hoje amanhã aqui ele ela isso esse essa foi ser só até às ao dos das em olá oi",
-  en: "the and you your is are was we they have has with for this that what will would please thank thanks hello hi need can could from not be to of it my our at tomorrow today pickup airport flight hotel when where how just but if on good morning evening",
-  es: "el los las y pero muy más hola gracias buenos buenas días necesito quiero puedo estoy mañana hoy aquí usted tengo tiene hay por favor su mi nos está están cuando donde cómo también",
-  fr: "les des une et est je vous nous pas pour dans avec cette mais bonjour merci plaît besoin voudrais demain suis sont très aussi où comment votre notre mon mes ça il elle",
-  it: "il lo gli che non per sono è ho ha ciao grazie buongiorno buonasera prego vorrei bisogno domani oggi molto anche come quando dove questo questa mio mia nostro vostro più già",
-  de: "der die das und ist nicht ich du sie wir ihr mit für von auf ein eine einen bitte danke hallo guten morgen tag abend brauche möchte können heute hier auch aber wie wann wo noch dass sind haben habe",
+  pt: "não você voce está estou obrigado obrigada bom boa tudo bem pra então também já são tem vou preciso gostaria com uma mais os dia tarde noite seu sua meu minha nosso hoje amanhã aqui ele ela isso esse essa foi ser só até às ao dos das em olá oi pode podem posso poderia confirmar confirma confirmo horário horas hora qual quais quanto quando onde sim favor desculpe desculpa chegada saída reserva motorista carro viagem voo endereço combinado certo perfeito ótimo claro ainda ficou fica estava estamos estão temos tenho",
+  en: "the and you your is are was we they have has with for this that what will would please thank thanks hello hi need can could from not be to of it my our at tomorrow today pickup airport flight hotel when where how just but if on good morning evening do does did am here there time confirm confirmed booking driver car trip arrive arrival address yes no thanks okay sure great about after before",
+  es: "el los las y pero muy más hola gracias buenos buenas días necesito quiero puedo estoy mañana hoy aquí usted tengo tiene hay por favor su mi nos está están cuando donde cómo también sí claro vale perfecto reserva conductor viaje vuelo dirección hora llegada puede pueden podría confirmar",
+  fr: "les des une et est je vous nous pas pour dans avec cette mais bonjour merci plaît besoin voudrais demain suis sont très aussi où comment votre notre mon mes ça il elle oui d'accord réservation chauffeur voiture voyage vol adresse heure arrivée pouvez confirmer",
+  it: "il lo gli che non per sono è ho ha ciao grazie buongiorno buonasera prego vorrei bisogno domani oggi molto anche come quando dove questo questa mio mia nostro vostro più già sì va bene perfetto prenotazione autista macchina viaggio volo indirizzo ora arrivo può confermare",
+  de: "der die das und ist nicht ich du sie wir ihr mit für von auf ein eine einen bitte danke hallo guten morgen tag abend brauche möchte können heute hier auch aber wie wann wo noch dass sind haben habe ja nein gut genau fahrer auto fahrt flug adresse uhr ankunft können bestätigen reservierung",
 };
 const WORDS = Object.entries(STOPWORDS).map(([lang, list]) => [lang, new Set(list.split(" "))] as const);
 
@@ -74,8 +76,9 @@ export function shouldTranslate(text: string, target: string): boolean {
   const detected = detectLanguage(t);
   const min = detected === "zh" || detected === "ja" ? MIN_LETTERS_CJK : MIN_LETTERS;
   if (n < min) return false;
-  // Incerto com texto de tamanho razoável: a IA decide e o cache guarda "não precisa".
-  return detected !== target;
+  if (detected) return detected !== target;
+  // Incerto: a IA só decide em texto com 6+ palavras; o cache guarda "não precisa".
+  return (t.match(/\p{L}+/gu)?.length ?? 0) >= MIN_WORDS_UNCERTAIN;
 }
 
 /** Idioma dominante de várias mensagens (as últimas do contato); null se nenhuma deu para detectar. */
@@ -144,6 +147,26 @@ export async function cachedTranslation(dir: string, jid: string, id: string): P
   } catch {
     return null;
   }
+}
+
+/** Traduções em cache da conversa para o idioma `to`, por id da mensagem (só as que têm texto). */
+export async function cachedTranslations(dir: string, jid: string, to: string): Promise<Record<string, { from: string; text: string }>> {
+  const base = join(dir, safe(jid));
+  const out: Record<string, { from: string; text: string }> = {};
+  const names = await readdir(base).catch(() => [] as string[]);
+  await Promise.all(
+    names
+      .filter((n) => n.endsWith(".json"))
+      .map(async (n) => {
+        try {
+          const data = JSON.parse(await readFile(join(base, n), "utf8")) as Partial<Translation>;
+          if (typeof data.text === "string" && data.text && data.to === to) out[n.slice(0, -5)] = { from: data.from ?? "", text: data.text };
+        } catch {
+          /* arquivo parcial ou inválido: ignora */
+        }
+      }),
+  );
+  return out;
 }
 
 export async function saveTranslation(dir: string, jid: string, id: string, value: Translation): Promise<void> {

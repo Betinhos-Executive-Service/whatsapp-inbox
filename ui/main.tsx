@@ -1047,9 +1047,11 @@ function UnreadDivider({ count }: { count: number }) {
   );
 }
 
-const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, loadingMore, onPhone, askingPhone, chatName, canAct, targetId, hitId, onReply, onDelete, onCopy, onAuthor, onJump, onReact, onForward, onEdit, onRetry, onDiscard, onMenu, selected, onToggleSelect, onOpenContact, onSaveContact, onCopyText, rich, unreadMark, mentionNames }: {
+const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, loadingMore, onPhone, askingPhone, chatName, canAct, targetId, hitId, onReply, onDelete, onCopy, onAuthor, onJump, onReact, onForward, onEdit, onRetry, onDiscard, onMenu, selected, onToggleSelect, onOpenContact, onSaveContact, onCopyText, rich, unreadMark, mentionNames, autoTranslate }: {
   /** Nomes conhecidos (participantes do grupo), para "@Nome Sobrenome" destacar inteiro. */
   mentionNames?: readonly string[];
+  /** Exceção de tradução da conversa (null: segue a opção geral). */
+  autoTranslate: "on" | "off" | null;
   /** Faixa "N mensagens não lidas" antes desta mensagem (fica até sair da conversa). */
   unreadMark: { id: string; count: number } | null;
   /** Enquete, evento e convite: votar e entrar no grupo. */
@@ -1228,7 +1230,7 @@ const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, lo
                     ) : (
                       (!m.media || caption) && <p className="bubble__text"><WaText text={caption} mentions={names} /></p>
                     )}
-                    {!m.fromMe && !m.media && !m.contacts && <Translation m={m} />}
+                    {!m.fromMe && !m.media && !m.contacts && <Translation m={m} auto={autoTranslate} />}
                   </>
                 )}
                 {m.pending === "failed" ? (
@@ -2195,7 +2197,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     return () => {
       alive = false;
     };
-  }, [chat.jid, lastIncomingId]);
+  }, [chat.jid, chat.translateLang, lastIncomingId, translateCfg?.lang]);
   const translateTarget = chatLang && translateCfg && chatLang !== translateCfg.lang ? chatLang : null;
   const canTranslateDraft = !!translateTarget && !editing && !showMention && !showEmoji && !showQuick && !!draft.trim() && connected;
   const translateDraft = async () => {
@@ -2872,6 +2874,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
             onCopyText={copyText}
             unreadMark={unreadMark}
             mentionNames={mentionNames}
+            autoTranslate={chat.autoTranslate}
           />
         )}
         {messages && awayFromBottom && (

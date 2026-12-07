@@ -8,6 +8,7 @@ import { Store } from "../server/db.ts";
 import { incomingRouter } from "../server/incoming.ts";
 import {
   cachedTranslation,
+  cachedTranslations,
   detectLanguage,
   dominantLanguage,
   isLanguage,
@@ -49,13 +50,15 @@ test("shouldTranslate: curto, emoji, link e idioma alvo não chamam a IA", () =>
   assert.equal(shouldTranslate("https://exemplo.com/um/caminho/bem/longo/aqui", "pt"), false);
   assert.equal(shouldTranslate("Preciso de um carro amanhã às oito horas", "pt"), false);
   assert.equal(shouldTranslate("Hello, I need a car tomorrow at the airport please", "en"), false);
+  assert.equal(shouldTranslate("Pode confirmar o horário?", "pt"), false);
+  assert.equal(shouldTranslate("Xyzzy plugh frobnicate quux", "pt"), false);
 });
 
 test("shouldTranslate: outro idioma traduz; incerto com texto longo deixa a IA decidir", () => {
   assert.equal(shouldTranslate("Hello, I need a car tomorrow at the airport please", "pt"), true);
   assert.equal(shouldTranslate("Здравствуйте, мне нужна машина завтра", "pt"), true);
   assert.equal(shouldTranslate("你好，我明天需要接机", "pt"), true);
-  assert.equal(shouldTranslate("Xyzzy plugh frobnicate quux", "pt"), true);
+  assert.equal(shouldTranslate("Xyzzy plugh frobnicate quux wibble wobble", "pt"), true);
 });
 
 test("idioma dominante das últimas mensagens", () => {
@@ -98,6 +101,8 @@ test("cache de tradução guarda também o 'não precisa' e não sai da pasta", 
   assert.deepEqual(await cachedTranslation(dir, "55@s.whatsapp.net", "A1"), { from: "en", to: "pt", text: "Olá" });
   await saveTranslation(dir, "55@s.whatsapp.net", "A2", { from: "pt", to: "pt", text: "" });
   assert.deepEqual(await cachedTranslation(dir, "55@s.whatsapp.net", "A2"), { from: "pt", to: "pt", text: "" });
+  assert.deepEqual(await cachedTranslations(dir, "55@s.whatsapp.net", "pt"), { A1: { from: "en", text: "Olá" } });
+  assert.deepEqual(await cachedTranslations(dir, "outra", "pt"), {});
   await saveTranslation(dir, "..", "../../x", { from: "en", to: "pt", text: "ok" });
   assert.equal((await cachedTranslation(dir, "..", "../../x"))?.text, "ok");
 });
@@ -116,7 +121,7 @@ test("escolhas da conversa (tradução automática e idioma) persistem", () => {
 const msg = (id: string, over: Partial<Message> = {}) => ({ id, fromMe: false, kind: "text", text: "Hello there my friend", media: null, ...over }) as Message;
 const chat = (jid: string) => ({ jid, archived: false, mutedUntil: null }) as Chat;
 
-test("fluxo: texto recebido ao vivo chama a tradução; áudio e mídia não", () => {
+test("fluxo: texto recebido ao vivo chama a tradução, uma por vez; áudio e mídia não", async () => {
   const seen: string[] = [];
   const router = incomingRouter({
     classify: () => undefined,
@@ -129,7 +134,9 @@ test("fluxo: texto recebido ao vivo chama a tradução; áudio e mídia não", (
   router.message({ message: msg("T2", { fromMe: true }), chat: chat("a"), live: true });
   router.message({ message: msg("T3", { media: { type: "image" } as Message["media"] }), chat: chat("a"), live: true });
   router.message({ message: msg("T4", { media: { type: "audio" } as Message["media"] }), chat: chat("a"), live: true });
-  assert.deepEqual(seen, ["T1"]);
+  router.message({ message: msg("T5"), chat: chat("a"), live: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(seen, ["T1", "T5"]);
 });
 
 test("fluxo: fila offline só traduz depois do fim e só nas conversas que a IA pode tocar", async () => {

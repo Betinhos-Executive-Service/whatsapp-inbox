@@ -117,7 +117,7 @@ export type Api = {
   transcribe: (jid: string, id: string) => Promise<string>;
   transcribeRecording: (body: Buffer, mimetype: string) => Promise<string>;
   /** Tradução da mensagem recebida, só do cache: `null` se não houve (ou não precisou). */
-  cachedTranslation: (jid: string, id: string) => Promise<{ from: string; text: string } | null>;
+  cachedTranslations: (jid: string) => Promise<Record<string, { from: string; text: string }>>;
   /** Idioma da conversa: o fixado (`fixed`) ou o detectado nas últimas recebidas (ou o padrão). */
   chatLanguage: (jid: string) => { lang: string; fixed: boolean };
   /** Traduz o texto do campo de mensagem para o idioma da conversa. */
@@ -905,9 +905,9 @@ export function createHandler(api: Api) {
       });
       return json(res, 200, { text });
     }
-    const translationMatch = path.match(/^\/api\/translation\/([^/]+)\/([^/]+)$/);
-    if (translationMatch && method === "GET") {
-      return json(res, 200, await api.cachedTranslation(decodeURIComponent(translationMatch[1]), decodeURIComponent(translationMatch[2])));
+    const translationsMatch = path.match(/^\/api\/translations\/([^/]+)$/);
+    if (translationsMatch && method === "GET") {
+      return json(res, 200, await api.cachedTranslations(decodeURIComponent(translationsMatch[1])));
     }
     const chatLanguageMatch = path.match(/^\/api\/chat-language\/([^/]+)$/);
     if (chatLanguageMatch && method === "GET") {

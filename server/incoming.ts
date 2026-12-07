@@ -72,7 +72,8 @@ export function incomingRouter(actions: IncomingActions) {
       }
       if (asks) actions.classify(chat.jid);
       if (audio) actions.audio(chat, message, true).catch(() => undefined);
-      if (plain) actions.text?.(chat, message, true)?.catch(() => undefined);
+      // Uma tradução por vez (mesma cadeia da fila offline); não bloqueia o recebimento nem a classificação.
+      if (plain && actions.text) texts = texts.then(() => actions.text?.(chat, message, true)).catch(() => undefined);
       actions.notify(chat, message);
     },
     /** Estado da conexão: a fila terminou (ou a conexão caiu), solta o que esperava. */

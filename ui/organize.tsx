@@ -1,6 +1,6 @@
 import { Archive, ArchiveRestore, AudioLines, Bell, BellOff, Check, ChevronLeft, ChevronRight, Clock, Keyboard, Languages, Mail, MailOpen, MessageSquareText, Pin, PinOff, Tags, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { api, type Chat, type ChatPatch, type SearchHit } from "./api.ts";
+import { type Chat, type ChatPatch, type SearchHit } from "./api.ts";
 import { dayLabel, formatTime, listTime } from "./format.ts";
 import { Button, Dialog } from "./ds/index.ts";
 import { useTranslateConfig } from "./translation.tsx";

@@ -451,8 +451,7 @@ export const api = {
   summarizeAudio: (jid: string, id: string, force = false) =>
     request<{ summary: AudioSummary }>("POST", `/api/transcribe/${encodeURIComponent(jid)}/${encodeURIComponent(id)}/summary`, force ? { force } : {}),
   /** Tradução da mensagem recebida (só do cache); null se não houve ou não precisou. */
-  cachedTranslation: (jid: string, id: string) =>
-    request<{ from: string; text: string } | null>("GET", `/api/translation/${encodeURIComponent(jid)}/${encodeURIComponent(id)}`),
+  cachedTranslations: (jid: string) => request<Record<string, { from: string; text: string }>>("GET", `/api/translations/${encodeURIComponent(jid)}`),
   /** Idioma da conversa: o fixado (`fixed`) ou o detectado nas últimas recebidas (ou o padrão). */
   chatLanguage: (jid: string) => request<{ lang: string; fixed: boolean }>("GET", `/api/chat-language/${encodeURIComponent(jid)}`),
   /** Traduz o texto do campo de mensagem para o idioma da conversa. */

@@ -18,7 +18,7 @@ import { AGENT_TOOLS, AGENT_WINDOW, analysisSchema, analyzePrompt, parseOutcome,
 import { PhotoCache } from "./photos.ts";
 import { cachedAudioSummary, cachedTranscript, saveAudioSummary, saveTranscript, transcribeAudio } from "./groq.ts";
 import { PERSONA_WINDOW, type AudioSummary, type PersonaRecord } from "./ai.ts";
-import { cachedTranslation, dominantLanguage, DEFAULT_LANGUAGE, isLanguage, LANGUAGES, parseTranslation, saveTranslation, shouldTranslate, translateIncomingPrompt, translateOutgoingPrompt } from "./translate.ts";
+import { cachedTranslation, cachedTranslations, dominantLanguage, DEFAULT_LANGUAGE, isLanguage, LANGUAGES, parseTranslation, saveTranslation, shouldTranslate, translateIncomingPrompt, translateOutgoingPrompt } from "./translate.ts";
 import { DeepSeekAI, DEEPSEEK_MODELS, DEFAULT_DEEPSEEK_MODEL, DEFAULT_DEEPSEEK_OPTIONS, isDeepSeekModel, parseDeepSeekOptions, type DeepSeekModel } from "./deepseek.ts";
 import { readPrefs, savePrefs, type Prefs } from "./prefs.ts";
 import { DEFAULT_USD_BRL, estimateCostUsd, type Provider as UsageProvider, type TokenUsage, type UsageKind } from "./pricing.ts";
@@ -1029,10 +1029,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     },
     media: (jid, id) => readMedia(jid, id, true),
     transcribe,
-    cachedTranslation: async (jid, id) => {
-      const cached = await cachedTranslation(translationsDir(), jid, id);
-      return cached?.text && cached.to === translateLang() ? { from: cached.from, text: cached.text } : null;
-    },
+    cachedTranslations: (jid) => cachedTranslations(translationsDir(), jid, translateLang()),
     chatLanguage,
     translate: async (jid, text) => {
       const { lang } = chatLanguage(jid);

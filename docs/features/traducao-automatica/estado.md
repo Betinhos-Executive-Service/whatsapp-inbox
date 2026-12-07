@@ -18,6 +18,7 @@
 | 07/12/2026 | Idioma de envio detectado nas últimas mensagens do contato, com opção de fixar outro na conversa | Funciona sozinho e permite corrigir | Renan |
 | 07/12/2026 | Assumido: opção geral nas Configurações + exceção por conversa (padrão/sempre/nunca), como a transcrição; traduções em cache | Mesmo modelo que o usuário já conhece; não pagar duas vezes | Renan Code |
 | 07/12/2026 | Assumido: detecção de idioma local sem dependência nova (palavras comuns + escrita Unicode), IA só para mensagem com 12+ letras que não for claramente do idioma padrão | Não chamar a IA a cada mensagem em português; sem mexer no lockfile | Renan Code |
+| 07/12/2026 | Opção geral vem ligada | Mostrado no plano antes do Go | Renan (Go) |
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |

@@ -68,7 +68,7 @@ export function fakeApi(store: Store, over: Partial<Api> = {}): Api {
     cachedTranscript: async () => ({ text: null, summary: null }),
     summarizeAudio: async () => ({}),
     transcribeRecording: async () => "texto",
-    cachedTranslation: async () => null,
+    cachedTranslations: async () => ({}),
     chatLanguage: () => ({ lang: "pt", fixed: false }),
     translate: async (_jid, text) => ({ to: "pt", text }),
     mcp: { status: async () => ({ claudeFound: false, registered: false, command: null, file: "" }), register: async () => undefined, unregister: async () => undefined },
