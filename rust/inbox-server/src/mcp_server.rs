@@ -1,12 +1,16 @@
 //! Servidor MCP (stdio) do WhatsApp Inbox para o Claude Code, porte de `server/mcp.ts`, `server/inbox-client.ts` e
-//! `server/mcp-main.ts`. Só leitura e organização; a resposta ao cliente vira um rascunho pendente que a pessoa
-//! envia, edita ou descarta na interface. O protocolo é JSON-RPC em linhas, por stdin/stdout: stdout é só do
-//! protocolo (nada de `println!` solto), e os erros voltam ao Claude como `isError`.
+//! `server/mcp-main.ts`, ampliado só aqui: lê (com transcrição dos áudios), organiza, propõe rascunhos e, com dupla
+//! validação, envia e executa ações que o contato vê ou que não têm volta. Essas ferramentas só preparam a ação e
+//! devolvem uma prévia com um código; `confirmar_acao` executa depois que o usuário disse "sim" a essa prévia.
+//! O protocolo é JSON-RPC em linhas, por stdin/stdout: stdout é só do protocolo (nada de `println!` solto), e os
+//! erros voltam ao Claude como `isError`.
 //! Processo próprio e síncrono (sem tokio): fala com o app pela API HTTP local com o token do `mcp.json`.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -29,14 +33,30 @@ pub struct MediaFile {
     pub file_name: Option<String>,
 }
 
+/// Ação preparada à espera de `confirmar_acao`: a chamada exata à API local, já montada.
+struct Prepared {
+    method: &'static str,
+    path: String,
+    body: Option<Value>,
+    summary: String,
+    done: String,
+    at: Instant,
+}
+
+/// Prazo para o usuário confirmar a prévia; depois disso, prepara de novo.
+const CONFIRM_TTL: Duration = Duration::from_secs(10 * 60);
+/// Ações pendentes guardadas (com anexo, o corpo inteiro fica na memória).
+const MAX_PENDING: usize = 10;
+
 pub struct Client {
     file: PathBuf,
     agent: ureq::Agent,
+    pending: RefCell<HashMap<String, Prepared>>,
 }
 
 impl Client {
     pub fn new(file: PathBuf) -> Self {
-        Self { file, agent: ureq::Agent::config_builder().http_status_as_error(false).build().into() }
+        Self { file, agent: ureq::Agent::config_builder().http_status_as_error(false).build().into(), pending: RefCell::default() }
     }
 
     fn chat_path(jid: &str) -> String {
@@ -49,6 +69,7 @@ impl Client {
         let url = format!("http://127.0.0.1:{}{path}", info.port);
         let sent = match (method, body) {
             ("GET", _) => self.agent.get(&url).header("x-inbox-token", &info.token).call(),
+            ("DELETE", _) => self.agent.delete(&url).header("x-inbox-token", &info.token).header("content-type", "application/json").call(),
             (m, body) => {
                 let text = body.map(Value::to_string).unwrap_or_default();
                 let req = match m {
@@ -133,6 +154,46 @@ impl Client {
     pub fn propose_voucher(&self, jid: &str, body: &Value) -> Result<Value, String> {
         self.request("POST", &format!("{}/voucher", Self::chat_path(jid)), Some(body))
     }
+
+    /// Guarda a chamada e devolve a prévia com o código; nada vai ao app até `confirm`.
+    fn prepare(&self, method: &'static str, path: String, body: Option<Value>, summary: String, done: &str) -> Tool {
+        let mut pending = self.pending.borrow_mut();
+        pending.retain(|_, p| p.at.elapsed() < CONFIRM_TTL);
+        if pending.len() >= MAX_PENDING
+            && let Some(oldest) = pending.iter().min_by_key(|(_, p)| p.at).map(|(k, _)| k.clone())
+        {
+            pending.remove(&oldest);
+        }
+        let code = new_code();
+        pending.insert(code.clone(), Prepared { method, path, body, summary: summary.clone(), done: done.into(), at: Instant::now() });
+        text(format!(
+            "NADA FOI FEITO AINDA. Ação preparada:\n{summary}\n\nCódigo: {code} (uso único, vale 10 minutos).\nMostre esta prévia ao usuário como está e pergunte se ele tem certeza. Só chame confirmar_acao depois de um \"sim\" explícito dele a esta prévia; o pedido original não conta. Se ele pedir mudança, chame cancelar_acao e prepare de novo."
+        ))
+    }
+
+    /// Executa a ação do código (uso único: some mesmo se falhar, para não repetir um envio sem nova prévia).
+    fn confirm(&self, code: &str, answer: &str) -> Result<Tool, String> {
+        const AGAIN: &str = "Prepare a ação de novo e mostre a prévia ao usuário.";
+        let p = self.pending.borrow_mut().remove(&code.trim().to_uppercase()).ok_or_else(|| format!("Código inválido ou já usado. {AGAIN}"))?;
+        if p.at.elapsed() >= CONFIRM_TTL {
+            return Err(format!("Código vencido (10 minutos). {AGAIN}"));
+        }
+        self.request(p.method, &p.path, p.body.as_ref())
+            .map_err(|e| format!("{e} A ação pode não ter sido feita: confira (ler_mensagens) antes de preparar de novo."))?;
+        Ok(text(format!("{} Confirmado pelo usuário: \"{}\".\n{}", p.done, answer.trim(), p.summary)))
+    }
+
+    fn cancel(&self, code: &str) -> bool {
+        self.pending.borrow_mut().remove(&code.trim().to_uppercase()).is_some()
+    }
+}
+
+/// 6 caracteres sem os ambíguos (0/O, 1/I).
+fn new_code() -> String {
+    use rand::Rng;
+    const ALPHA: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut r = rand::rng();
+    (0..6).map(|_| ALPHA[r.random_range(0..ALPHA.len())] as char).collect()
 }
 
 /// `encodeURIComponent`.
@@ -310,11 +371,12 @@ fn tools() -> Vec<Value> {
             "soNaoLidas": { "type": "boolean", "description": "Só conversas com mensagem não lida." },
             "limite": { "type": "integer", "minimum": 1, "maximum": 200, "default": 30 },
         }), &["limite"])),
-        t("ler_mensagens", "Ler mensagens", "Mensagens de uma conversa em ordem cronológica. Cada linha termina com #id, usado para citar em propor_resposta ou abrir mídia em ler_midia. Resposta a outra mensagem traz \"(respondendo: \"...\" #id)\" com o id da citada, que também abre em ler_midia.", schema(json!({
+        t("ler_mensagens", "Ler mensagens", "Mensagens de uma conversa em ordem cronológica. Cada linha termina com #id, usado para citar, reagir, editar, apagar ou abrir mídia em ler_midia. Resposta a outra mensagem traz \"(respondendo: \"...\" #id)\" com o id da citada. Áudio já transcrito vem com a transcrição na linha de baixo; com transcrever=true, os áudios sem transcrição são transcritos agora pelo Groq (com custo).", schema(json!({
             "jid": { "type": "string", "description": "JID da conversa (de listar_conversas)." },
             "antes": { "type": "integer", "exclusiveMinimum": 0, "description": "Só mensagens anteriores a este instante (ms desde 1970), para paginar." },
             "limite": { "type": "integer", "minimum": 1, "maximum": 500, "default": 80 },
-        }), &["jid", "limite"])),
+            "transcrever": { "type": "boolean", "default": false, "description": "Transcreve agora os áudios desta página que ainda não têm transcrição (Groq, com custo)." },
+        }), &["jid", "limite", "transcrever"])),
         t("buscar_mensagens", "Buscar mensagens", "Busca um texto em todas as conversas. O trecho encontrado vem entre **.", schema(json!({ "texto": { "type": "string", "minLength": 1, "maxLength": 200 } }), &["texto"])),
         t("ler_midia", "Ler mídia", "Abre a mídia de uma mensagem: áudio vira transcrição (usa a transcrição salva; sem ela, transcreve agora pelo Groq, com custo), imagem vem como imagem, os demais são salvos em uma pasta temporária e devolvem o caminho.", schema(json!({
             "jid": { "type": "string" },
@@ -323,11 +385,17 @@ fn tools() -> Vec<Value> {
         t("listar_etiquetas", "Listar etiquetas", "Etiquetas disponíveis para classificar conversas, com descrição.", schema(json!({}), &[])),
         t("perfil_contato", "Perfil do contato", "Dados da conversa (nome, telefone, nota interna, status) e o perfil no WhatsApp (recado, participantes de grupo).", schema(json!({ "jid": { "type": "string" } }), &["jid"])),
         t("marcar_lida", "Marcar como lida", "Marca a conversa como lida (também manda o recibo de leitura ao WhatsApp).", schema(json!({ "jid": { "type": "string" } }), &["jid"])),
-        t("atualizar_conversa", "Atualizar conversa", "Muda status, etiqueta principal ou nota interna da conversa. Etiqueta precisa existir em listar_etiquetas; null remove.", schema(json!({
+        t("atualizar_conversa", "Atualizar conversa", "Organiza a conversa (só para quem usa o Inbox; o contato não vê): status, etiqueta principal e extras (precisam existir em listar_etiquetas; null remove a principal), nota interna, fixar no topo, arquivar, silenciar ou adiar até um horário (ISO 8601; null desfaz) e marcar como não lida.", schema(json!({
             "jid": { "type": "string" },
             "status": { "type": "string", "enum": STATUSES },
             "etiqueta": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "etiquetasExtras": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 30 }, "description": "Lista completa das etiquetas extras (substitui a atual)." },
             "nota": { "anyOf": [{ "type": "string", "maxLength": 5000 }, { "type": "null" }] },
+            "fixada": { "type": "boolean" },
+            "arquivada": { "type": "boolean" },
+            "silenciarAte": { "anyOf": [{ "type": "string", "minLength": 10 }, { "type": "null" }], "description": "ISO 8601, ex.: 2026-12-08T09:00:00-03:00; null tira o silêncio." },
+            "adiarAte": { "anyOf": [{ "type": "string", "minLength": 10 }, { "type": "null" }], "description": "Some da lista até este horário (ISO 8601, no futuro); null desfaz." },
+            "naoLida": { "type": "boolean", "description": "true marca como não lida; false marca como lida." },
         }), &["jid"])),
         t("abrir_conversa", "Abrir conversa", "Abre (ou acha) a conversa de um telefone com DDI, ex.: 5511999990000. Devolve o jid para as outras ferramentas.", schema(json!({ "telefone": { "type": "string", "minLength": 8, "maxLength": 40 } }), &["telefone"])),
         t("propor_resposta", "Propor resposta", "Cria um rascunho de resposta na conversa. NÃO envia: a pessoa vê o rascunho no WhatsApp Inbox e decide enviar, editar ou descartar. Um rascunho novo substitui o anterior.", schema(json!({
@@ -341,7 +409,133 @@ fn tools() -> Vec<Value> {
             "legenda": { "type": "string", "maxLength": 4096 },
         }), &["jid", "caminhoArquivo"])),
         t("propor_voucher", "Propor voucher de confirmação", "Gera o PDF do voucher de confirmação (mesmo modelo da Tela Voucher do Dynamics) com os dados das OS lidos do Dataverse e cria um rascunho na conversa com o PDF e a legenda. NÃO envia: a pessoa confirma no WhatsApp Inbox. Use só dados consultados; campo vazio fica vazio.", schema(voucher, &["jid", "legenda", "servicos", "passageiros", "empresa", "solicitante", "email", "telefone", "observacoes", "categoriaVeiculo"])),
+        // ---- leitura e organização, sem confirmação
+        t("buscar_na_conversa", "Buscar na conversa", "Busca um texto só dentro de uma conversa.", schema(json!({ "jid": { "type": "string" }, "texto": { "type": "string", "minLength": 1, "maxLength": 200 } }), &["jid", "texto"])),
+        t("info_mensagem", "Informações da mensagem", "Uma mensagem com os recibos (entregue e lida por quem, quando).", schema(json!({ "jid": { "type": "string" }, "id": { "type": "string", "minLength": 1, "maxLength": 200 } }), &["jid", "id"])),
+        t("carregar_historico", "Carregar histórico", "Pede ao celular as mensagens anteriores à mais antiga salva. Chegam em alguns segundos; leia de novo com ler_mensagens.", schema(json!({ "jid": { "type": "string" } }), &["jid"])),
+        t("resumir_conversa", "Resumir conversa", "Resumo da conversa feito pela IA configurada no app (com custo).", schema(json!({ "jid": { "type": "string" } }), &["jid"])),
+        t("favoritar_mensagem", "Favoritar mensagem", "Marca ou desmarca uma mensagem como favorita (só na sua conta; o contato não vê).", schema(json!({ "jid": { "type": "string" }, "id": { "type": "string", "minLength": 1, "maxLength": 200 }, "favorita": { "type": "boolean" } }), &["jid", "id", "favorita"])),
+        t("mensagens_favoritas", "Mensagens favoritas", "Mensagens marcadas como favoritas, de todas as conversas.", schema(json!({}), &[])),
+        t("listar_lembretes", "Listar lembretes", "Lembretes pendentes de uma conversa.", schema(json!({ "jid": { "type": "string" } }), &["jid"])),
+        t("criar_lembrete", "Criar lembrete", "Cria um lembrete interno na conversa (o contato não vê).", schema(json!({
+            "jid": { "type": "string" },
+            "quando": { "type": "string", "minLength": 10, "description": "ISO 8601 com fuso, ex.: 2026-12-08T09:00:00-03:00." },
+            "texto": { "type": "string", "maxLength": 300, "default": "" },
+        }), &["jid", "quando", "texto"])),
+        t("concluir_lembrete", "Concluir lembrete", "Marca um lembrete como feito ou o exclui.", schema(json!({ "id": { "type": "integer", "minimum": 1 }, "excluir": { "type": "boolean", "default": false } }), &["id", "excluir"])),
+        t("listar_contatos", "Listar contatos", "Contatos salvos na conta do WhatsApp.", schema(json!({}), &[])),
+        t("salvar_contato", "Salvar contato", "Salva ou renomeia um contato na conta do WhatsApp (o contato não é avisado).", schema(json!({
+            "telefone": { "type": "string", "minLength": 8, "maxLength": 40, "description": "Com DDI, ex.: 5511999990000." },
+            "nome": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "sobrenome": { "type": "string", "maxLength": 100 },
+        }), &["telefone", "nome"])),
+        t("participantes_grupo", "Participantes do grupo", "Participantes de um grupo, com quem é admin.", schema(json!({ "jid": { "type": "string" } }), &["jid"])),
+        t("respostas_rapidas", "Respostas rápidas", "Respostas rápidas cadastradas no app (atalho e texto).", schema(json!({}), &[])),
+        // ---- dupla validação: preparam, mostram a prévia e só executam em confirmar_acao
+        t("enviar_mensagem", "Enviar mensagem (com confirmação)", &confirm_desc("Envia um texto ao contato ou grupo, de verdade, pelo WhatsApp."), schema(json!({
+            "jid": { "type": "string" },
+            "texto": { "type": "string", "minLength": 1, "maxLength": 65536, "description": "Texto final, em pt-BR, com a formatação do WhatsApp." },
+            "citarId": { "type": "string", "minLength": 1, "maxLength": 200, "description": "id da mensagem a responder (citação), opcional." },
+            "mencionar": { "type": "array", "maxItems": 256, "items": { "type": "string" }, "description": "JIDs a mencionar em grupo (o texto deve trazer @número)." },
+            "mencionarTodos": { "type": "boolean", "description": "Menciona o grupo inteiro." },
+        }), &["jid", "texto"])),
+        t("enviar_arquivo", "Enviar arquivo (com confirmação)", &confirm_desc("Envia um arquivo local (imagem, vídeo, PDF, documento, áudio) com legenda opcional. Limite de 100 MB."), schema(json!({
+            "jid": { "type": "string" },
+            "caminhoArquivo": { "type": "string", "minLength": 1, "description": "Caminho completo do arquivo neste computador." },
+            "legenda": { "type": "string", "maxLength": 4096 },
+            "citarId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        }), &["jid", "caminhoArquivo"])),
+        t("enviar_rascunho", "Enviar rascunho pendente (com confirmação)", &confirm_desc("Envia o rascunho pendente da conversa (o de propor_resposta, propor_midia ou propor_voucher) como está."), schema(json!({ "jid": { "type": "string" } }), &["jid"])),
+        t("enviar_localizacao", "Enviar localização (com confirmação)", &confirm_desc("Envia um ponto no mapa."), schema(json!({
+            "jid": { "type": "string" },
+            "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+            "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+            "nome": { "type": "string", "maxLength": 200 },
+            "endereco": { "type": "string", "maxLength": 300 },
+        }), &["jid", "latitude", "longitude"])),
+        t("enviar_contatos", "Enviar contatos (com confirmação)", &confirm_desc("Envia cartões de contato."), schema(json!({
+            "jid": { "type": "string" },
+            "contatos": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "object", "properties": {
+                "nome": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "telefone": { "type": "string", "minLength": 8, "maxLength": 15, "description": "Só dígitos, com DDI." },
+            }, "required": ["nome", "telefone"], "additionalProperties": false } },
+        }), &["jid", "contatos"])),
+        t("enviar_enquete", "Enviar enquete (com confirmação)", &confirm_desc("Envia uma enquete."), schema(json!({
+            "jid": { "type": "string" },
+            "pergunta": { "type": "string", "minLength": 1, "maxLength": 255 },
+            "opcoes": { "type": "array", "minItems": 2, "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 100 } },
+            "multipla": { "type": "boolean", "default": false, "description": "Permite marcar mais de uma opção." },
+        }), &["jid", "pergunta", "opcoes", "multipla"])),
+        t("reagir", "Reagir a uma mensagem (com confirmação)", &confirm_desc("Reage a uma mensagem com um emoji; emoji vazio tira a reação."), schema(json!({
+            "jid": { "type": "string" }, "id": { "type": "string", "minLength": 1, "maxLength": 200 }, "emoji": { "type": "string", "maxLength": 32 },
+        }), &["jid", "id", "emoji"])),
+        t("editar_mensagem", "Editar mensagem (com confirmação)", &confirm_desc("Edita o texto de uma mensagem enviada por você (o WhatsApp aceita até 15 minutos depois do envio)."), schema(json!({
+            "jid": { "type": "string" }, "id": { "type": "string", "minLength": 1, "maxLength": 200 }, "texto": { "type": "string", "minLength": 1, "maxLength": 65536 },
+        }), &["jid", "id", "texto"])),
+        t("encaminhar_mensagem", "Encaminhar mensagem (com confirmação)", &confirm_desc("Encaminha uma mensagem para outra conversa."), schema(json!({
+            "jid": { "type": "string", "description": "Conversa de origem." }, "id": { "type": "string", "minLength": 1, "maxLength": 200 }, "para": { "type": "string", "minLength": 1, "maxLength": 200, "description": "JID da conversa de destino." },
+        }), &["jid", "id", "para"])),
+        t("fixar_mensagem", "Fixar mensagem (com confirmação)", &confirm_desc("Fixa uma mensagem no topo da conversa para todos, ou desafixa."), schema(json!({
+            "jid": { "type": "string" }, "id": { "type": "string", "minLength": 1, "maxLength": 200 }, "duracao": { "type": "string", "enum": PIN_CHOICES },
+        }), &["jid", "id", "duracao"])),
+        t("apagar_mensagem", "Apagar mensagem (com confirmação)", &confirm_desc("Apaga uma mensagem para todos (sem volta) ou só para você."), schema(json!({
+            "jid": { "type": "string" }, "id": { "type": "string", "minLength": 1, "maxLength": 200 }, "modo": { "type": "string", "enum": ["todos", "so_para_mim"] },
+        }), &["jid", "id", "modo"])),
+        t("apagar_conversa", "Apagar conversa (com confirmação)", &confirm_desc("Apaga a conversa inteira deste app e da sua conta (sem volta)."), schema(json!({ "jid": { "type": "string" } }), &["jid"])),
+        t("bloquear_contato", "Bloquear contato (com confirmação)", &confirm_desc("Bloqueia ou desbloqueia o contato."), schema(json!({ "jid": { "type": "string" }, "bloquear": { "type": "boolean" } }), &["jid", "bloquear"])),
+        t("mensagens_temporarias", "Mensagens temporárias (com confirmação)", &confirm_desc("Liga ou desliga as mensagens temporárias da conversa (todos veem o aviso)."), schema(json!({
+            "jid": { "type": "string" }, "duracao": { "type": "string", "enum": EPHEMERAL_CHOICES },
+        }), &["jid", "duracao"])),
+        t("criar_grupo", "Criar grupo (com confirmação)", &confirm_desc("Cria um grupo com os participantes."), schema(json!({
+            "nome": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "participantes": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "type": "string" }, "description": "JIDs (número@s.whatsapp.net)." },
+        }), &["nome", "participantes"])),
+        t("editar_grupo", "Editar grupo (com confirmação)", &confirm_desc("Muda o nome e/ou a descrição do grupo."), schema(json!({
+            "jid": { "type": "string" }, "nome": { "type": "string", "minLength": 1, "maxLength": 100 }, "descricao": { "type": "string", "maxLength": 2048 },
+        }), &["jid"])),
+        t("gerenciar_participantes", "Gerenciar participantes (com confirmação)", &confirm_desc("Adiciona, remove, promove a admin ou rebaixa participantes do grupo."), schema(json!({
+            "jid": { "type": "string" },
+            "acao": { "type": "string", "enum": ["adicionar", "remover", "promover", "rebaixar"] },
+            "participantes": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "type": "string" }, "description": "JIDs (número@s.whatsapp.net)." },
+        }), &["jid", "acao", "participantes"])),
+        t("sair_do_grupo", "Sair do grupo (com confirmação)", &confirm_desc("Sai do grupo."), schema(json!({ "jid": { "type": "string" } }), &["jid"])),
+        t("confirmar_acao", "Confirmar ação", "Executa de verdade uma ação preparada (envio, edição, exclusão...). Só chame depois de mostrar a prévia ao usuário e ele responder que tem certeza, nesta conversa, depois da prévia. O pedido original não vale como confirmação. Código de uso único, vale 10 minutos; se falhar ou vencer, prepare de novo.", schema(json!({
+            "codigo": { "type": "string", "minLength": 6, "maxLength": 6, "description": "Código devolvido pela ferramenta que preparou a ação." },
+            "respostaDoUsuario": { "type": "string", "minLength": 1, "maxLength": 500, "description": "A resposta do usuário à prévia, palavra por palavra." },
+        }), &["codigo", "respostaDoUsuario"])),
+        t("cancelar_acao", "Cancelar ação", "Descarta uma ação preparada (o usuário disse não ou pediu mudança).", schema(json!({ "codigo": { "type": "string", "minLength": 1, "maxLength": 6 } }), &["codigo"])),
     ]
+    .into_iter()
+    .map(|mut tool| {
+        let name = s(&tool, "name").unwrap_or("").to_string();
+        // A dica de destrutiva faz o Claude Code pedir permissão a cada execução: mais uma trava além da prévia.
+        tool["annotations"] = if name == "confirmar_acao" {
+            json!({ "destructiveHint": true, "openWorldHint": true })
+        } else if READ_ONLY.contains(&name.as_str()) || CONFIRMED.contains(&name.as_str()) {
+            json!({ "readOnlyHint": true })
+        } else {
+            json!({ "readOnlyHint": false, "destructiveHint": false })
+        };
+        tool
+    })
+    .collect()
+}
+
+/// Só leem. As de `CONFIRMED` também só preparam (nada muda até `confirmar_acao`).
+const READ_ONLY: [&str; 15] = [
+    "listar_conversas", "ler_mensagens", "buscar_mensagens", "ler_midia", "listar_etiquetas", "perfil_contato", "buscar_na_conversa",
+    "info_mensagem", "mensagens_favoritas", "listar_lembretes", "listar_contatos", "participantes_grupo", "respostas_rapidas", "cancelar_acao", "resumir_conversa",
+];
+const CONFIRMED: [&str; 18] = [
+    "enviar_mensagem", "enviar_arquivo", "enviar_rascunho", "enviar_localizacao", "enviar_contatos", "enviar_enquete", "reagir", "editar_mensagem",
+    "encaminhar_mensagem", "fixar_mensagem", "apagar_mensagem", "apagar_conversa", "bloquear_contato", "mensagens_temporarias", "criar_grupo",
+    "editar_grupo", "gerenciar_participantes", "sair_do_grupo",
+];
+const PIN_CHOICES: [&str; 4] = ["24h", "7d", "30d", "desafixar"];
+const EPHEMERAL_CHOICES: [&str; 4] = ["desligado", "24h", "7d", "90d"];
+
+fn confirm_desc(what: &str) -> String {
+    format!("{what} NÃO executa agora: devolve uma prévia e um código. Mostre a prévia ao usuário, pergunte se ele tem certeza e só depois de um \"sim\" explícito chame confirmar_acao com o código. Use só quando o usuário pedir para fazer direto; para sugerir, use propor_resposta.")
 }
 
 /// Valida os argumentos pelo esquema (tipos, limites, enum) e aplica os `default`; devolve a 1ª mensagem de erro.
@@ -389,6 +583,7 @@ fn check(name: &str, spec: &Value, v: &Value) -> Result<(), String> {
     let ok = match ty {
         "string" => v.is_string(),
         "integer" => v.as_f64().is_some_and(|f| f.fract() == 0.0),
+        "number" => v.is_number(),
         "boolean" => v.is_boolean(),
         "array" => v.is_array(),
         "object" => v.is_object(),
@@ -417,7 +612,7 @@ fn check(name: &str, spec: &Value, v: &Value) -> Result<(), String> {
             return Err(format!("{name}: Too big: expected string to have <={max} characters"));
         }
     }
-    if let Some(f) = v.as_f64().filter(|_| ty == "integer") {
+    if let Some(f) = v.as_f64().filter(|_| ty == "integer" || ty == "number") {
         if let Some(min) = spec.get("minimum").and_then(Value::as_f64)
             && f < min
         {
@@ -443,6 +638,14 @@ fn check(name: &str, spec: &Value, v: &Value) -> Result<(), String> {
         {
             return Err(format!("{name}: Too big: expected array to have <={max} items"));
         }
+        if let Some(item) = spec.get("items") {
+            for (i, x) in a.iter().enumerate() {
+                check(&format!("{name}[{i}]"), item, x)?;
+            }
+        }
+    }
+    if ty == "object" && spec.get("properties").is_some() {
+        validate(spec, v).map_err(|e| format!("{name}.{e}"))?;
     }
     Ok(())
 }
@@ -520,7 +723,9 @@ fn run_tool(client: &Client, name: &str, a: &Map<String, Value>) -> Result<Tool,
                     format!("{}{phone} · status {}{label}\n", s(c, "name").unwrap_or(""), s(c, "status").unwrap_or(""))
                 })
                 .unwrap_or_default();
-            Ok(text(header + &messages.iter().map(|m| format_message(m, chat.as_ref())).collect::<Vec<_>>().join("\n")))
+            let transcribe = a.get("transcrever").and_then(Value::as_bool) == Some(true);
+            let lines: Vec<String> = messages.iter().map(|m| format_message(m, chat.as_ref()) + &transcript_line(client, &jid, m, transcribe)).collect();
+            Ok(text(header + &lines.join("\n")))
         }
         "buscar_mensagens" => {
             let hits = client.search(&string_arg(a, "texto"))?;
@@ -572,13 +777,32 @@ fn run_tool(client: &Client, name: &str, a: &Map<String, Value>) -> Result<Tool,
         }
         "atualizar_conversa" => {
             let mut patch = Map::new();
-            for (arg, field) in [("status", "status"), ("etiqueta", "label"), ("nota", "note")] {
+            for (arg, field) in [
+                ("status", "status"),
+                ("etiqueta", "label"),
+                ("etiquetasExtras", "extraLabels"),
+                ("nota", "note"),
+                ("fixada", "pinned"),
+                ("arquivada", "archived"),
+                ("naoLida", "markedUnread"),
+            ] {
                 if let Some(v) = a.get(arg) {
                     patch.insert(field.into(), v.clone());
                 }
             }
+            for (arg, field) in [("silenciarAte", "mutedUntil"), ("adiarAte", "snoozedUntil")] {
+                match a.get(arg) {
+                    Some(Value::String(iso_text)) => {
+                        patch.insert(field.into(), json!(date_ms(arg, iso_text)?));
+                    }
+                    Some(Value::Null) => {
+                        patch.insert(field.into(), Value::Null);
+                    }
+                    _ => {}
+                }
+            }
             if patch.is_empty() {
-                return Ok(fail("Informe status, etiqueta ou nota."));
+                return Ok(fail("Informe ao menos um campo para mudar."));
             }
             Ok(text(chat_summary(&client.update(&jid, &Value::Object(patch))?).to_string()))
         }
@@ -613,8 +837,306 @@ fn run_tool(client: &Client, name: &str, a: &Map<String, Value>) -> Result<Tool,
             client.propose_voucher(&jid, &json!({ "legenda": legenda, "voucher": voucher }))?;
             Ok(text(format!("Voucher gerado. {PROPOSED}")))
         }
+        // ---- leitura e organização
+        "buscar_na_conversa" => {
+            let hits: Vec<Value> = client.search(&string_arg(a, "texto"))?.into_iter().filter(|h| s(h, "chatJid") == Some(jid.as_str())).collect();
+            if hits.is_empty() {
+                return Ok(text("Nada encontrado nesta conversa."));
+            }
+            let lines: Vec<String> = hits
+                .iter()
+                .map(|h| format!("[{}] {}: {}  #{}", when(num(h, "at") as i64), if truthy(h, "fromMe") { "eu" } else { "contato" }, s(h, "snippet").unwrap_or("").replace(['\u{2}', '\u{3}'], "**"), s(h, "id").unwrap_or("")))
+                .collect();
+            Ok(text(lines.join("\n")))
+        }
+        "info_mensagem" => Ok(text(client.request("GET", &format!("{}/info?id={}", Client::chat_path(&jid), encode(&string_arg(a, "id"))), None)?.to_string())),
+        "carregar_historico" => {
+            client.request("POST", &format!("{}/history", Client::chat_path(&jid)), Some(&json!({})))?;
+            Ok(text("Pedido enviado ao celular. As mensagens anteriores chegam em alguns segundos; leia de novo com ler_mensagens."))
+        }
+        "resumir_conversa" => Ok(text(client.request("POST", &format!("{}/summary", Client::chat_path(&jid)), Some(&json!({})))?.to_string())),
+        "favoritar_mensagem" => {
+            let starred = a.get("favorita").and_then(Value::as_bool).unwrap_or(false);
+            client.request("POST", &format!("{}/star", Client::chat_path(&jid)), Some(&json!({ "id": string_arg(a, "id"), "starred": starred })))?;
+            Ok(text(if starred { "Mensagem favoritada." } else { "Mensagem tirada das favoritas." }))
+        }
+        "mensagens_favoritas" => Ok(text(client.request("GET", "/api/starred", None)?.to_string())),
+        "listar_lembretes" => Ok(text(client.request("GET", &format!("{}/reminders", Client::chat_path(&jid)), None)?.to_string())),
+        "criar_lembrete" => {
+            let due = date_ms("quando", &string_arg(a, "quando"))?;
+            let r = client.request("POST", &format!("{}/reminders", Client::chat_path(&jid)), Some(&json!({ "dueAt": due, "text": string_arg(a, "texto") })))?;
+            Ok(text(format!("Lembrete criado para {}: {r}", when(due))))
+        }
+        "concluir_lembrete" => {
+            let id = a.get("id").and_then(Value::as_u64).unwrap_or(0);
+            if a.get("excluir").and_then(Value::as_bool) == Some(true) {
+                client.request("DELETE", &format!("/api/reminders/{id}"), None)?;
+                Ok(text("Lembrete excluído."))
+            } else {
+                client.request("POST", &format!("/api/reminders/{id}/done"), Some(&json!({})))?;
+                Ok(text("Lembrete concluído."))
+            }
+        }
+        "listar_contatos" => Ok(text(client.request("GET", "/api/contacts", None)?.to_string())),
+        "salvar_contato" => {
+            let mut body = json!({ "phone": string_arg(a, "telefone"), "firstName": string_arg(a, "nome") });
+            if let Some(last) = a.get("sobrenome") {
+                body["lastName"] = last.clone();
+            }
+            Ok(text(format!("Contato salvo: {}", client.request("POST", "/api/contacts", Some(&body))?)))
+        }
+        "participantes_grupo" => Ok(text(client.request("GET", &format!("{}/participants", Client::chat_path(&jid)), None)?.to_string())),
+        "respostas_rapidas" => Ok(text(client.request("GET", "/api/quick-replies", None)?.to_string())),
+        // ---- dupla validação
+        "confirmar_acao" => client.confirm(&string_arg(a, "codigo"), &string_arg(a, "respostaDoUsuario")),
+        "cancelar_acao" => Ok(text(if client.cancel(&string_arg(a, "codigo")) { "Ação descartada; nada foi feito." } else { "Código não encontrado (já usado, vencido ou descartado); nada foi feito." })),
+        _ if CONFIRMED.contains(&name) => prepare_tool(client, name, &jid, a),
         _ => Err(format!("Tool {name} not found")),
     }
+}
+
+/// Linha extra com a transcrição de um áudio (salva; ou feita agora, se `transcribe`).
+fn transcript_line(client: &Client, jid: &str, m: &Value, transcribe: bool) -> String {
+    if m.get("media").and_then(|x| s(x, "type")) != Some("audio") || truthy(m, "deleted") {
+        return String::new();
+    }
+    let id = s(m, "id").unwrap_or("");
+    let cached = client.cached_transcript(jid, id).ok().and_then(|c| s(&c, "text").map(|t| t.trim().to_string()));
+    let result = match cached {
+        Some(t) => Ok(t),
+        None if transcribe => client.transcribe(jid, id).map(|v| s(&v, "text").unwrap_or("").trim().to_string()),
+        None => return "\n    ↳ sem transcrição (use transcrever=true ou ler_midia)".into(),
+    };
+    match result {
+        Ok(t) if t.is_empty() => "\n    ↳ transcrição: (sem fala reconhecida)".into(),
+        Ok(t) => format!("\n    ↳ transcrição: {t}"),
+        Err(e) => format!("\n    ↳ transcrição falhou: {e}"),
+    }
+}
+
+fn date_ms(arg: &str, value: &str) -> Result<i64, String> {
+    crate::voucher::parse_date_ms(value.trim()).ok_or_else(|| format!("{arg}: data inválida; use ISO 8601, ex.: 2026-12-08T09:00:00-03:00."))
+}
+
+/// "Ana (+5511...)" ou "grupo X"; também confere que a conversa existe antes de preparar.
+fn who(client: &Client, jid: &str) -> Result<String, String> {
+    let chat = client.chat(jid)?.ok_or("Conversa não encontrada.")?;
+    let phone = s(&chat, "phone").filter(|p| !p.is_empty()).map(|p| format!(" (+{p})")).unwrap_or_default();
+    Ok(format!("{}{}{phone}", if truthy(&chat, "isGroup") { "grupo " } else { "" }, s(&chat, "name").filter(|n| !n.is_empty()).unwrap_or(jid)))
+}
+
+/// A mensagem alvo como aparece em ler_mensagens; 404 do app vira "Mensagem não encontrada".
+fn target(client: &Client, jid: &str, id: &str) -> Result<String, String> {
+    let info = client.request("GET", &format!("{}/info?id={}", Client::chat_path(jid), encode(id)), None)?;
+    let chat = client.chat(jid)?;
+    Ok(format_message(&info["message"], chat.as_ref()))
+}
+
+fn quoted_block(t: &str) -> String {
+    format!("\n-----\n{t}\n-----")
+}
+
+/// Monta a chamada da ação e a prévia em português; quem executa é `confirmar_acao`.
+fn prepare_tool(client: &Client, name: &str, jid: &str, a: &Map<String, Value>) -> Result<Tool, String> {
+    const IRREVERSIBLE: &str = "\nAtenção: não tem volta.";
+    let chat = Client::chat_path(jid);
+    let id = string_arg(a, "id");
+    let (method, path, body, summary, done): (&'static str, String, Option<Value>, String, &str) = match name {
+        "enviar_mensagem" => {
+            let texto = string_arg(a, "texto");
+            let mut body = json!({ "text": texto });
+            let mut quote = String::new();
+            if let Some(q) = a.get("citarId").and_then(Value::as_str) {
+                body["quotedId"] = json!(q);
+                quote = format!("\nRespondendo a: {}", target(client, jid, q)?);
+            }
+            if let Some(m) = a.get("mencionar") {
+                body["mentions"] = m.clone();
+            }
+            if a.get("mencionarTodos").and_then(Value::as_bool) == Some(true) {
+                body["mentionAll"] = json!(true);
+            }
+            (
+                "POST",
+                format!("{chat}/send"),
+                Some(body),
+                format!("Enviar mensagem para {}:{}{quote}", who(client, jid)?, quoted_block(&texto)),
+                "Mensagem enviada.",
+            )
+        }
+        "enviar_arquivo" => {
+            let path = string_arg(a, "caminhoArquivo");
+            let info = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+            if !info.is_file() {
+                return Err("O caminho não é um arquivo.".into());
+            }
+            if info.len() > MAX_MEDIA {
+                return Err("Arquivo maior que 100 MB.".into());
+            }
+            let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+            let file_name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let mime = mime_by_extension(&file_name);
+            let legenda = string_arg(a, "legenda");
+            let mut body = json!({ "fileName": file_name, "mimetype": mime, "data": B64.encode(&data) });
+            if !legenda.trim().is_empty() {
+                body["caption"] = json!(legenda);
+            }
+            let mut quote = String::new();
+            if let Some(q) = a.get("citarId").and_then(Value::as_str) {
+                body["quotedId"] = json!(q);
+                quote = format!("\nRespondendo a: {}", target(client, jid, q)?);
+            }
+            let caption = if legenda.trim().is_empty() { " (sem legenda)".to_string() } else { format!(", com a legenda:{}", quoted_block(&legenda)) };
+            (
+                "POST",
+                format!("{chat}/send-media"),
+                Some(body),
+                format!("Enviar o arquivo {file_name} ({mime}, {} KB) para {}{caption}{quote}", data.len().div_ceil(1024), who(client, jid)?),
+                "Arquivo enviado.",
+            )
+        }
+        "enviar_rascunho" => {
+            let c = client.chat(jid)?.ok_or("Conversa não encontrada.")?;
+            let draft = c.get("pendingDraft").filter(|d| d.is_object()).ok_or("Esta conversa não tem rascunho pendente.")?;
+            let attach = if truthy(draft, "hasMedia") { " (com anexo)" } else { "" };
+            (
+                "POST",
+                format!("{chat}/pending-draft/send"),
+                Some(json!({})),
+                format!("Enviar o rascunho pendente{attach} para {}, como estiver no app na hora da confirmação:{}", who(client, jid)?, quoted_block(s(draft, "text").unwrap_or(""))),
+                "Rascunho enviado.",
+            )
+        }
+        "enviar_localizacao" => {
+            let mut body = json!({ "lat": a.get("latitude"), "lng": a.get("longitude") });
+            if let Some(n) = a.get("nome") {
+                body["name"] = n.clone();
+            }
+            if let Some(e) = a.get("endereco") {
+                body["address"] = e.clone();
+            }
+            let label = [string_arg(a, "nome"), string_arg(a, "endereco")].into_iter().filter(|x| !x.trim().is_empty()).collect::<Vec<_>>().join(" · ");
+            (
+                "POST",
+                format!("{chat}/location"),
+                Some(body),
+                format!("Enviar localização para {}: {}, {}{}", who(client, jid)?, a.get("latitude").unwrap_or(&Value::Null), a.get("longitude").unwrap_or(&Value::Null), if label.is_empty() { String::new() } else { format!(" ({label})") }),
+                "Localização enviada.",
+            )
+        }
+        "enviar_contatos" => {
+            let list = a.get("contatos").and_then(Value::as_array).cloned().unwrap_or_default();
+            let contacts: Vec<Value> = list.iter().map(|c| json!({ "name": c.get("nome"), "phone": c.get("telefone") })).collect();
+            let names: Vec<String> = list.iter().map(|c| format!("{} (+{})", s(c, "nome").unwrap_or(""), s(c, "telefone").unwrap_or(""))).collect();
+            ("POST", format!("{chat}/send-contacts"), Some(json!({ "contacts": contacts })), format!("Enviar para {} os contatos: {}", who(client, jid)?, names.join(", ")), "Contatos enviados.")
+        }
+        "enviar_enquete" => {
+            let options = a.get("opcoes").cloned().unwrap_or(json!([]));
+            let multiple = a.get("multipla").and_then(Value::as_bool) == Some(true);
+            let listed: Vec<String> = options.as_array().map(|o| o.iter().filter_map(Value::as_str).map(|x| format!("• {x}")).collect()).unwrap_or_default();
+            (
+                "POST",
+                format!("{chat}/poll"),
+                Some(json!({ "question": string_arg(a, "pergunta"), "options": options, "multiple": multiple })),
+                format!("Enviar enquete para {} ({}):{}", who(client, jid)?, if multiple { "várias respostas" } else { "uma resposta" }, quoted_block(&format!("{}\n{}", string_arg(a, "pergunta"), listed.join("\n")))),
+                "Enquete enviada.",
+            )
+        }
+        "reagir" => {
+            let emoji = string_arg(a, "emoji");
+            let what = if emoji.is_empty() { "Tirar a reação de".to_string() } else { format!("Reagir com {emoji} a") };
+            ("POST", format!("{chat}/react"), Some(json!({ "id": id, "emoji": emoji })), format!("{what} esta mensagem em {}:\n{}", who(client, jid)?, target(client, jid, &id)?), "Reação enviada.")
+        }
+        "editar_mensagem" => {
+            let texto = string_arg(a, "texto");
+            (
+                "POST",
+                format!("{chat}/edit"),
+                Some(json!({ "id": id, "text": texto })),
+                format!("Editar esta mensagem em {} (o contato vê \"editada\"):\n{}\nNovo texto:{}", who(client, jid)?, target(client, jid, &id)?, quoted_block(&texto)),
+                "Mensagem editada.",
+            )
+        }
+        "encaminhar_mensagem" => {
+            let to = string_arg(a, "para");
+            ("POST", format!("{chat}/forward"), Some(json!({ "id": id, "to": to })), format!("Encaminhar para {} esta mensagem de {}:\n{}", who(client, &to)?, who(client, jid)?, target(client, jid, &id)?), "Mensagem encaminhada.")
+        }
+        "fixar_mensagem" => {
+            let (seconds, label) = match string_arg(a, "duracao").as_str() {
+                "24h" => (json!(86_400), "por 24 horas"),
+                "7d" => (json!(604_800), "por 7 dias"),
+                "30d" => (json!(2_592_000), "por 30 dias"),
+                _ => (Value::Null, ""),
+            };
+            let what = if seconds.is_null() { "Desafixar".to_string() } else { format!("Fixar {label}, para todos,") };
+            ("POST", format!("{chat}/pin"), Some(json!({ "id": id, "seconds": seconds })), format!("{what} esta mensagem em {}:\n{}", who(client, jid)?, target(client, jid, &id)?), "Feito.")
+        }
+        "apagar_mensagem" => {
+            let everyone = string_arg(a, "modo") == "todos";
+            (
+                "POST",
+                format!("{chat}/delete"),
+                Some(json!({ "id": id, "mode": if everyone { "everyone" } else { "me" } })),
+                format!("Apagar {} esta mensagem em {}:\n{}{IRREVERSIBLE}", if everyone { "PARA TODOS" } else { "só para mim" }, who(client, jid)?, target(client, jid, &id)?),
+                "Mensagem apagada.",
+            )
+        }
+        "apagar_conversa" => ("DELETE", chat, None, format!("Apagar a conversa inteira com {} (deste app e da sua conta).{IRREVERSIBLE}", who(client, jid)?), "Conversa apagada."),
+        "bloquear_contato" => {
+            let block = a.get("bloquear").and_then(Value::as_bool) == Some(true);
+            ("POST", format!("{chat}/block"), Some(json!({ "blocked": block })), format!("{} {}.", if block { "Bloquear" } else { "Desbloquear" }, who(client, jid)?), if block { "Contato bloqueado." } else { "Contato desbloqueado." })
+        }
+        "mensagens_temporarias" => {
+            let (seconds, label) = match string_arg(a, "duracao").as_str() {
+                "24h" => (86_400, "ligar com 24 horas"),
+                "7d" => (604_800, "ligar com 7 dias"),
+                "90d" => (7_776_000, "ligar com 90 dias"),
+                _ => (0, "desligar"),
+            };
+            ("POST", format!("{chat}/ephemeral"), Some(json!({ "seconds": seconds })), format!("Mensagens temporárias em {}: {label} (todos veem o aviso).", who(client, jid)?), "Mensagens temporárias atualizadas.")
+        }
+        "criar_grupo" => {
+            let participants = a.get("participantes").cloned().unwrap_or(json!([]));
+            let n = participants.as_array().map_or(0, Vec::len);
+            (
+                "POST",
+                "/api/groups".into(),
+                Some(json!({ "subject": string_arg(a, "nome"), "participants": participants })),
+                format!("Criar o grupo \"{}\" com {n} participante(s): {}", string_arg(a, "nome"), participants.as_array().map(|p| p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
+                "Grupo criado.",
+            )
+        }
+        "editar_grupo" => {
+            let mut body = json!({});
+            let mut parts = Vec::new();
+            if let Some(n) = a.get("nome").and_then(Value::as_str) {
+                body["subject"] = json!(n);
+                parts.push(format!("nome para \"{n}\""));
+            }
+            if let Some(d) = a.get("descricao").and_then(Value::as_str) {
+                body["description"] = json!(d);
+                parts.push(format!("descrição para:{}", quoted_block(d)));
+            }
+            if parts.is_empty() {
+                return Err("Informe nome ou descrição.".into());
+            }
+            ("POST", format!("{chat}/group-info"), Some(body), format!("Mudar em {}: {}", who(client, jid)?, parts.join("; ")), "Grupo atualizado.")
+        }
+        "gerenciar_participantes" => {
+            let (action, label) = match string_arg(a, "acao").as_str() {
+                "adicionar" => ("add", "Adicionar a"),
+                "remover" => ("remove", "Remover de"),
+                "promover" => ("promote", "Promover a admin em"),
+                _ => ("demote", "Tirar de admin em"),
+            };
+            let participants = a.get("participantes").cloned().unwrap_or(json!([]));
+            let list = participants.as_array().map(|p| p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+            ("POST", format!("{chat}/participants"), Some(json!({ "action": action, "participants": participants })), format!("{label} {}: {list}", who(client, jid)?), "Participantes atualizados.")
+        }
+        "sair_do_grupo" => ("POST", format!("{chat}/leave"), Some(json!({})), format!("Sair de {}.", who(client, jid)?), "Você saiu do grupo."),
+        _ => return Err(format!("Tool {name} not found")),
+    };
+    Ok(client.prepare(method, path, body, summary, done))
 }
 
 // ---- protocolo
@@ -708,7 +1230,12 @@ mod tests {
         assert_eq!(init["result"]["serverInfo"]["name"], "whatsapp-inbox");
         assert!(handle(&c, &json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
         let list = handle(&c, &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 12);
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 45);
+        let names: Vec<&str> = tools.iter().filter_map(|t| s(t, "name")).collect();
+        assert!(CONFIRMED.iter().chain(READ_ONLY.iter()).all(|n| names.contains(n)), "lista de ferramentas desatualizada");
+        let confirm = tools.iter().find(|t| s(t, "name") == Some("confirmar_acao")).unwrap();
+        assert_eq!(confirm["annotations"]["destructiveHint"], true);
         let bad = handle(&c, &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"buscar_mensagens","arguments":{"texto":""}}})).unwrap();
         assert_eq!(bad["result"]["isError"], true);
         assert!(bad["result"]["content"][0]["text"].as_str().unwrap().contains("Too small"));
@@ -716,6 +1243,130 @@ mod tests {
         let off = handle(&c, &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"listar_etiquetas","arguments":{}}})).unwrap();
         assert_eq!(off["result"]["content"][0]["text"], format!("Erro: {INBOX_UNAVAILABLE}"));
         assert_eq!(handle(&c, &json!({"jsonrpc":"2.0","id":5,"method":"x"})).unwrap()["error"]["code"], -32601);
+    }
+
+    const JID: &str = "5511999990000@s.whatsapp.net";
+    const CHAT: &str = "/api/chats/5511999990000%40s.whatsapp.net";
+
+    /// App de mentira na porta local: responde pela rota e anota cada pedido como "MÉTODO caminho corpo".
+    fn fake_app(routes: fn(&str, &str) -> Option<String>) -> (Client, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let dir = std::env::temp_dir().join(format!("inbox-mcp-teste-{port}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("mcp.json");
+        crate::mcp::write_file(&file, &crate::mcp::McpInfo { port, token: "b".repeat(64), account: "t".into(), pid: 1 }).unwrap();
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = log.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let mut len = 0;
+                loop {
+                    let mut h = String::new();
+                    reader.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; len];
+                reader.read_exact(&mut body).unwrap();
+                let mut parts = first.split_whitespace();
+                let (m, p) = (parts.next().unwrap().to_string(), parts.next().unwrap().to_string());
+                seen.lock().unwrap().push(format!("{m} {p} {}", String::from_utf8_lossy(&body)));
+                let (status, out) = match routes(&m, &p) {
+                    Some(b) => ("200 OK", b),
+                    None => ("404 Not Found", json!({ "error": "Mensagem não encontrada." }).to_string()),
+                };
+                let _ = write!(stream, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{out}", out.len());
+            }
+        });
+        (Client::new(file), log)
+    }
+
+    fn call(c: &Client, name: &str, args: Value) -> Value {
+        handle(c, &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}})).unwrap()["result"].clone()
+    }
+
+    fn chats() -> Option<String> {
+        Some(json!([{ "jid": JID, "name": "Ana", "phone": "5511999990000", "isGroup": false, "status": "aberta" }]).to_string())
+    }
+
+    #[test]
+    fn envio_so_depois_da_confirmacao() {
+        let (c, log) = fake_app(|m, p| match (m, p) {
+            ("GET", "/api/chats") => chats(),
+            ("POST", p) if p == format!("{CHAT}/send") => Some("{}".into()),
+            _ => None,
+        });
+        let sends = || log.lock().unwrap().iter().filter(|l| l.contains("/send")).cloned().collect::<Vec<_>>();
+        let prep = call(&c, "enviar_mensagem", json!({ "jid": JID, "texto": "Carro confirmado às 8h." }));
+        let t = prep["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(t.starts_with("NADA FOI FEITO AINDA"), "{t}");
+        assert!(t.contains("Ana (+5511999990000)") && t.contains("Carro confirmado às 8h."), "{t}");
+        assert!(sends().is_empty(), "preparar não pode enviar");
+        let code = t.split("Código: ").nth(1).unwrap()[..6].to_string();
+
+        assert_eq!(call(&c, "confirmar_acao", json!({ "codigo": "ZZZZZZ", "respostaDoUsuario": "sim" }))["isError"], true);
+        assert!(sends().is_empty());
+
+        let ok = call(&c, "confirmar_acao", json!({ "codigo": code.to_lowercase(), "respostaDoUsuario": "sim, pode enviar" }));
+        assert_eq!(ok["isError"], Value::Null, "{ok}");
+        assert!(ok["content"][0]["text"].as_str().unwrap().starts_with("Mensagem enviada."));
+        assert_eq!(sends(), vec![format!("POST {CHAT}/send {{\"text\":\"Carro confirmado às 8h.\"}}")]);
+
+        // Uso único: o mesmo código não envia de novo.
+        assert_eq!(call(&c, "confirmar_acao", json!({ "codigo": code, "respostaDoUsuario": "sim" }))["isError"], true);
+        assert_eq!(sends().len(), 1);
+
+        // Cancelada, a ação não executa.
+        let prep = call(&c, "apagar_conversa", json!({ "jid": JID }));
+        let t = prep["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(t.contains("não tem volta"), "{t}");
+        let code = t.split("Código: ").nth(1).unwrap()[..6].to_string();
+        assert!(call(&c, "cancelar_acao", json!({ "codigo": code }))["content"][0]["text"].as_str().unwrap().starts_with("Ação descartada"));
+        assert_eq!(call(&c, "confirmar_acao", json!({ "codigo": code, "respostaDoUsuario": "sim" }))["isError"], true);
+        assert!(!log.lock().unwrap().iter().any(|l| l.starts_with("DELETE")));
+    }
+
+    #[test]
+    fn conversa_inexistente_nao_prepara() {
+        let (c, _) = fake_app(|m, p| if (m, p) == ("GET", "/api/chats") { chats() } else { None });
+        let r = call(&c, "enviar_mensagem", json!({ "jid": "x@s.whatsapp.net", "texto": "oi" }));
+        assert_eq!(r["isError"], true);
+        assert!(c.pending.borrow().is_empty());
+    }
+
+    #[test]
+    fn transcricao_na_leitura() {
+        let (c, log) = fake_app(|m, p| match (m, p) {
+            ("GET", "/api/chats") => chats(),
+            ("GET", p) if p.starts_with(&format!("{CHAT}/messages")) => Some(
+                json!([
+                    { "id": "A1", "at": 1_796_553_000_000_i64, "fromMe": false, "text": "", "media": { "type": "audio", "seconds": 5 } },
+                    { "id": "A2", "at": 1_796_553_060_000_i64, "fromMe": false, "text": "", "media": { "type": "audio", "seconds": 3 } },
+                ])
+                .to_string(),
+            ),
+            ("GET", p) if p.ends_with("/A1") => Some(json!({ "text": " quero um carro amanhã " }).to_string()),
+            ("GET", p) if p.ends_with("/A2") => Some(json!({ "text": null }).to_string()),
+            ("POST", p) if p.ends_with("/A2") => Some(json!({ "text": "às oito" }).to_string()),
+            _ => None,
+        });
+        let r = call(&c, "ler_mensagens", json!({ "jid": JID }));
+        let t = r["content"][0]["text"].as_str().unwrap();
+        assert!(t.contains("#A1\n    ↳ transcrição: quero um carro amanhã\n"), "{t}");
+        assert!(t.contains("#A2\n    ↳ sem transcrição"), "{t}");
+        assert!(!log.lock().unwrap().iter().any(|l| l.starts_with("POST")), "sem transcrever=true não gasta Groq");
+        let r = call(&c, "ler_mensagens", json!({ "jid": JID, "transcrever": true }));
+        assert!(r["content"][0]["text"].as_str().unwrap().contains("#A2\n    ↳ transcrição: às oito"));
     }
 
     #[test]
