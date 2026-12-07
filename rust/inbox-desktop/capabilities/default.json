@@ -1,9 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Janela principal, trilho de contas e as páginas das contas (servidor embutido em 127.0.0.1).",
+  "description": "Janela principal e trilho de contas (páginas do próprio app).",
   "windows": ["main", "splash-*"],
   "webviews": ["rail", "acct-*"],
-  "remote": { "urls": ["http://127.0.0.1:*/*"] },
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "allow-bridge"]
 }
