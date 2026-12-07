@@ -30,6 +30,12 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # sccache guarda cada crate compilado no cache do GitHub, pelo conteúdo: os crates do
+      # workspace que o PR não mexeu (ex.: PR só de interface) não recompilam. O rust-cache
+      # cuida das dependências; o sccache, do código do workspace.
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -39,6 +45,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
