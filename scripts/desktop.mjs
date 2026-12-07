@@ -2,13 +2,13 @@
 // pnpm exe      → gera o instalador deste sistema em release/ (sem publicar)
 // pnpm release  → (CI) gera o instalador deste sistema (Windows ou Linux) na versão já gravada e
 //                 o envia à release em rascunho criada por scripts/release.mjs prepare
-import { statSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { copyFile, mkdir, rm } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { resolve } from "node:path";
 import * as esbuild from "esbuild";
 import { writeIcon, writePng } from "./icon.mjs";
 import { bumpVersion, copyHtml, root, uiOptions } from "./ui-build.mjs";
+import { uploadAssets } from "./upload-assets.mjs";
 
 const runOnly = process.argv.includes("--run");
 const release = process.argv.includes("--publish");
@@ -96,40 +96,6 @@ if (runOnly) {
   if (!release) {
     console.log(`Instalador pronto: ${installer}`);
   } else {
-    await uploadAssets(build.version, files);
+    await uploadAssets(build.version, files, resolve(root, "release", linux ? "latest-linux.yml" : "latest.yml"));
   }
-}
-
-/**
- * Envia cada arquivo com novas tentativas e confere os tamanhos no GitHub. A release ainda é
- * rascunho; o scripts/release.mjs finish a libera quando Windows e Linux terminaram.
- */
-async function uploadAssets(version, files) {
-  const tag = `v${version}`;
-  const repo = "Betinhos-Executive-Service/whatsapp-inbox";
-  const gh = (...args) => execFileSync("gh", [...args, "-R", repo], { cwd: root, encoding: "utf8" }).trim();
-  const send = async (list) => {
-    for (const file of list) {
-      for (let attempt = 1; ; attempt++) {
-        try {
-          gh("release", "upload", tag, file, "--clobber");
-          break;
-        } catch (error) {
-          if (attempt >= 5) throw new Error(`Falha ao enviar ${basename(file)} depois de 5 tentativas: ${error.message}`);
-          console.warn(`Envio de ${basename(file)} falhou (tentativa ${attempt}); tentando de novo…`);
-          await new Promise((r) => setTimeout(r, 3000 * attempt));
-        }
-      }
-    }
-    const remote = JSON.parse(gh("release", "view", tag, "--json", "assets")).assets;
-    for (const file of list) {
-      const name = basename(file);
-      const found = remote.find((a) => a.name === name);
-      if (!found || found.size !== statSync(file).size) throw new Error(`Arquivo ${name} não confere no GitHub; a release ficou em rascunho.`);
-    }
-  };
-  // O latest*.yml vai só depois dos instaladores conferidos: o finish libera a versão ao vê-lo.
-  await send(files.filter((f) => /\.(exe|AppImage|blockmap)$/.test(f)));
-  await send([resolve(root, "release", linux ? "latest-linux.yml" : "latest.yml")]);
-  console.log(`Instalador ${linux ? "Linux" : "Windows"} enviado à versão ${tag} (rascunho).`);
 }

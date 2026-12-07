@@ -24,7 +24,9 @@
     "test": "node --test tests/*.test.ts",
     "app": "node scripts/desktop.mjs --run",
     "exe": "node scripts/desktop.mjs",
-    "release": "node scripts/desktop.mjs --publish"
+    "release": "node scripts/desktop.mjs --publish",
+    "exe:tauri": "node scripts/tauri.mjs",
+    "release:tauri": "node scripts/tauri.mjs --publish"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.133.0",
@@ -38,6 +40,7 @@
   "devDependencies": {
     "@fontsource-variable/manrope": "5.3.0",
     "@modelcontextprotocol/sdk": "1.32.1",
+    "@tauri-apps/cli": "2.13.0",
     "@types/node": "24.19.1",
     "@types/qrcode": "1.5.6",
     "@types/react": "19.3.0",
