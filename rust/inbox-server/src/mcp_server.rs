@@ -388,7 +388,7 @@ fn tools() -> Vec<Value> {
         t("listar_etiquetas", "Listar etiquetas", "Etiquetas disponíveis para classificar conversas, com descrição.", schema(json!({}), &[])),
         t("perfil_contato", "Perfil do contato", "Dados da conversa (nome, telefone, nota interna, status) e o perfil no WhatsApp (recado, participantes de grupo).", schema(json!({ "jid": { "type": "string" } }), &["jid"])),
         t("marcar_lida", "Marcar como lida", "Marca a conversa como lida (também manda o recibo de leitura ao WhatsApp).", schema(json!({ "jid": { "type": "string" } }), &["jid"])),
-        t("atualizar_conversa", "Atualizar conversa", "Organiza a conversa (só para quem usa o Inbox; o contato não vê): status, etiqueta principal e extras (precisam existir em listar_etiquetas; null remove a principal), nota interna, fixar no topo, arquivar, silenciar ou adiar até um horário (ISO 8601; null desfaz) e marcar como não lida.", schema(json!({
+        t("atualizar_conversa", "Atualizar conversa", "Organiza a conversa (só para quem usa o Inbox; o contato não vê): status, etiqueta principal e extras (precisam existir em listar_etiquetas; null remove a principal), nota interna, fixar no topo, arquivar, silenciar ou adiar até um horário (ISO 8601; null desfaz) e marcar como não lida (naoLida=false marca como lida e manda o recibo de leitura, que o contato vê).", schema(json!({
             "jid": { "type": "string" },
             "status": { "type": "string", "enum": STATUSES },
             "etiqueta": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
@@ -511,7 +511,7 @@ fn tools() -> Vec<Value> {
     .into_iter()
     .map(|mut tool| {
         let name = s(&tool, "name").unwrap_or("").to_string();
-        // A dica de destrutiva faz o Claude Code pedir permissão a cada execução: mais uma trava além da prévia.
+        // Dica de destrutiva: o Claude Code pede permissão se as regras dele não liberarem a ferramenta (não é garantia).
         tool["annotations"] = if name == "confirmar_acao" {
             json!({ "destructiveHint": true, "openWorldHint": true })
         } else if READ_ONLY.contains(&name.as_str()) || CONFIRMED.contains(&name.as_str()) {
@@ -851,7 +851,10 @@ fn run_tool(client: &Client, name: &str, a: &Map<String, Value>) -> Result<Tool,
             let chat = client.chat(&jid)?;
             let mut lines = vec![format!("{} mensagem(ns) encontrada(s){}:", hits.len(), if hits.len() > SHOWN { format!("; as {SHOWN} mais recentes") } else { String::new() })];
             for h in hits.iter().take(SHOWN) {
-                lines.push(format_message(&client.message_info(&jid, s(h, "id").unwrap_or(""))?["message"], chat.as_ref()));
+                // Apagada entre a busca e a leitura: pula, sem derrubar o resultado inteiro.
+                if let Ok(info) = client.message_info(&jid, s(h, "id").unwrap_or("")) {
+                    lines.push(format_message(&info["message"], chat.as_ref()));
+                }
             }
             Ok(text(lines.join("\n")))
         }
@@ -874,7 +877,8 @@ fn run_tool(client: &Client, name: &str, a: &Map<String, Value>) -> Result<Tool,
             Ok(text(format!("Lembrete criado para {}: {r}", when(due))))
         }
         "concluir_lembrete" => {
-            let id = a.get("id").and_then(Value::as_u64).unwrap_or(0);
+            // `3.0` passa no "integer" do esquema, mas `as_u64` não o lê.
+            let id = a.get("id").and_then(Value::as_f64).unwrap_or(0.0) as u64;
             if a.get("excluir").and_then(Value::as_bool) == Some(true) {
                 client.request("DELETE", &format!("/api/reminders/{id}"), None)?;
                 Ok(text("Lembrete excluído."))
@@ -920,8 +924,14 @@ fn transcript_line(client: &Client, jid: &str, m: &Value, transcribe: bool) -> S
     }
 }
 
+/// Data e hora ISO 8601 (sem fuso vale -03:00). Só a data é recusada: o `Date.parse` a lê em UTC, 21h da véspera em São Paulo.
 fn date_ms(arg: &str, value: &str) -> Result<i64, String> {
-    crate::voucher::parse_date_ms(value.trim()).ok_or_else(|| format!("{arg}: data inválida; use ISO 8601, ex.: 2026-12-08T09:00:00-03:00."))
+    let value = value.trim();
+    let invalid = || format!("{arg}: data inválida; use data e hora ISO 8601, ex.: 2026-12-08T09:00:00-03:00.");
+    if !value.contains('T') {
+        return Err(invalid());
+    }
+    crate::voucher::parse_date_ms(value).ok_or_else(invalid)
 }
 
 /// "Ana (+5511...)" ou "grupo X"; também confere que a conversa existe antes de preparar.
@@ -929,6 +939,14 @@ fn who(client: &Client, jid: &str) -> Result<String, String> {
     let chat = client.chat(jid)?.ok_or("Conversa não encontrada.")?;
     let phone = s(&chat, "phone").filter(|p| !p.is_empty()).map(|p| format!(" (+{p})")).unwrap_or_default();
     Ok(format!("{}{}{phone}", if truthy(&chat, "isGroup") { "grupo " } else { "" }, s(&chat, "name").filter(|n| !n.is_empty()).unwrap_or(jid)))
+}
+
+/// Como `who`, mas recusa conversa que não é grupo antes da prévia (o app só recusaria depois do "sim").
+fn group(client: &Client, jid: &str) -> Result<String, String> {
+    if !jid.ends_with("@g.us") {
+        return Err("Esta conversa não é um grupo.".into());
+    }
+    who(client, jid)
 }
 
 /// A mensagem alvo como aparece em ler_mensagens; 404 do app vira "Mensagem não encontrada".
@@ -963,17 +981,23 @@ fn prepare_tool(client: &Client, name: &str, jid: &str, a: &Map<String, Value>) 
             let texto = string_arg(a, "texto");
             let mut body = json!({ "text": texto });
             let quote = with_quote(client, jid, a, &mut body)?;
+            let mut notice = String::new();
             if let Some(m) = a.get("mencionar") {
                 body["mentions"] = m.clone();
+                let names = jids_text(m);
+                if !names.is_empty() {
+                    notice += &format!("\nMenciona: {names}");
+                }
             }
             if a.get("mencionarTodos").and_then(Value::as_bool) == Some(true) {
                 body["mentionAll"] = json!(true);
+                notice += "\nMenciona o grupo inteiro (todos são notificados).";
             }
             (
                 "POST",
                 format!("{chat}/send"),
                 Some(body),
-                format!("Enviar mensagem para {}:{}{quote}", who(client, jid)?, quoted_block(&texto)),
+                format!("Enviar mensagem para {}:{}{quote}{notice}", who(client, jid)?, quoted_block(&texto)),
                 "Mensagem enviada.",
             )
         }
@@ -1129,7 +1153,7 @@ fn prepare_tool(client: &Client, name: &str, jid: &str, a: &Map<String, Value>) 
             if parts.is_empty() {
                 return Err("Informe nome ou descrição.".into());
             }
-            ("POST", format!("{chat}/group-info"), Some(body), format!("Mudar em {}: {}", who(client, jid)?, parts.join("; ")), "Grupo atualizado.")
+            ("POST", format!("{chat}/group-info"), Some(body), format!("Mudar em {}: {}", group(client, jid)?, parts.join("; ")), "Grupo atualizado.")
         }
         "gerenciar_participantes" => {
             let (action, label) = match string_arg(a, "acao").as_str() {
@@ -1140,9 +1164,9 @@ fn prepare_tool(client: &Client, name: &str, jid: &str, a: &Map<String, Value>) 
             };
             let participants = a.get("participantes").cloned().unwrap_or(json!([]));
             let list = jids_text(&participants);
-            ("POST", format!("{chat}/participants"), Some(json!({ "action": action, "participants": participants })), format!("{label} {}: {list}", who(client, jid)?), "Participantes atualizados.")
+            ("POST", format!("{chat}/participants"), Some(json!({ "action": action, "participants": participants })), format!("{label} {}: {list}", group(client, jid)?), "Participantes atualizados.")
         }
-        "sair_do_grupo" => ("POST", format!("{chat}/leave"), Some(json!({})), format!("Sair de {}.", who(client, jid)?), "Você saiu do grupo."),
+        "sair_do_grupo" => ("POST", format!("{chat}/leave"), Some(json!({})), format!("Sair de {}.", group(client, jid)?), "Você saiu do grupo."),
         _ => return Err(format!("Tool {name} not found")),
     };
     Ok(client.prepare(method, path, body, summary, done))
@@ -1351,6 +1375,16 @@ mod tests {
         let r = call(&c, "enviar_mensagem", json!({ "jid": "x@s.whatsapp.net", "texto": "oi" }));
         assert_eq!(r["isError"], true);
         assert!(c.pending.borrow().is_empty());
+        // Ação de grupo numa conversa individual: recusada antes da prévia.
+        let r = call(&c, "sair_do_grupo", json!({ "jid": JID }));
+        assert_eq!(r["isError"], true);
+        assert!(c.pending.borrow().is_empty());
+    }
+
+    #[test]
+    fn data_sem_hora_recusada() {
+        assert!(date_ms("quando", "2026-12-08").is_err(), "só a data seria 21h da véspera em São Paulo");
+        assert_eq!(date_ms("quando", "2026-12-08T09:00:00").unwrap(), date_ms("quando", "2026-12-08T09:00:00-03:00").unwrap());
     }
 
     #[test]
