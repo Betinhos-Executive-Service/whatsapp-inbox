@@ -63,10 +63,6 @@ impl Str {
         self.max = Some(n);
         self
     }
-    pub const fn re(mut self, pattern: &'static str, msg: &'static str) -> Self {
-        self.re = Some((pattern, Some(msg)));
-        self
-    }
 
     pub fn check(&self, text: &str) -> V<String> {
         let text = if self.trim { js_trim(text) } else { text };

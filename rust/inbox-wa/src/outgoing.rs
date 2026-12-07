@@ -263,18 +263,27 @@ pub fn context_for(jid: &str, quoted: Option<&MessageKeyRef>, opts: &SendOptions
     any.then_some(ctx)
 }
 
-/// Texto: `conversation` puro ou `extendedTextMessage` quando há contexto.
-pub fn text_message(text: &str, ctx: Option<wa::ContextInfo>) -> wa::Message {
+/// Texto: `conversation` puro ou `extendedTextMessage` quando há contexto ou prévia de link.
+pub fn text_message(text: &str, ctx: Option<wa::ContextInfo>, preview: Option<&inbox_core::wa::LinkPreview>) -> wa::Message {
     let mut m = wa::Message::default();
-    match ctx {
-        None => m.conversation = Some(text.to_owned()),
-        Some(ctx) => {
-            let mut x = wa::message::ExtendedTextMessage::default();
-            x.text = Some(text.to_owned());
-            x.context_info = MessageField::some(ctx);
-            m.extended_text_message = MessageField::some(x);
-        }
+    if ctx.is_none() && preview.is_none() {
+        m.conversation = Some(text.to_owned());
+        return m;
     }
+    let mut x = wa::message::ExtendedTextMessage::default();
+    x.text = Some(text.to_owned());
+    if let Some(ctx) = ctx {
+        x.context_info = MessageField::some(ctx);
+    }
+    if let Some(p) = preview {
+        x.matched_text = Some(p.matched_text.clone());
+        x.title = Some(p.title.clone());
+        x.description = p.description.clone();
+        x.jpeg_thumbnail = p.jpeg_thumbnail.clone();
+        // Como o Baileys: o cartão sai sem tipo de prévia (NONE = 0).
+        x.preview_type = Some(wa::message::extended_text_message::PreviewType::NONE.into());
+    }
+    m.extended_text_message = MessageField::some(x);
     m
 }
 
@@ -507,9 +516,9 @@ mod tests {
         assert!(context_for("a@s.whatsapp.net", None, &SendOptions::default(), vec![], false).is_none());
         let c = context_for("a@s.whatsapp.net", None, &opts, vec!["b@s.whatsapp.net".into()], true).unwrap();
         assert_eq!((c.is_forwarded, c.forwarding_score, c.non_jid_mentions, c.mentioned_jid.len()), (Some(true), Some(5), Some(1), 1));
-        let t = text_message("oi", None);
+        let t = text_message("oi", None, None);
         assert_eq!(t.conversation.as_deref(), Some("oi"));
-        let e = text_message("oi", Some(c));
+        let e = text_message("oi", Some(c), None);
         assert_eq!(e.extended_text_message.as_option().unwrap().text.as_deref(), Some("oi"));
     }
 
@@ -522,7 +531,7 @@ mod tests {
         assert_eq!(pm.poll_creation_message.as_option().unwrap().options[0].option_name.as_deref(), Some("a"));
         let h = album_header(2, 1, [1; 32]);
         assert_eq!(h.album_message.as_option().unwrap().expected_image_count, Some(2));
-        let mut m = text_message("x", None);
+        let mut m = text_message("x", None, None);
         associate_album(&mut m, "a@s.whatsapp.net", "P1");
         let a = m.message_context_info.as_option().unwrap().message_association.as_option().unwrap();
         assert_eq!(a.association_type, Some(wa::message_association::AssociationType::MEDIA_ALBUM));

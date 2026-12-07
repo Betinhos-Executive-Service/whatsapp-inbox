@@ -1123,7 +1123,7 @@ impl Inner {
         let mut seen = HashSet::new();
         let list: Vec<String> = opts.mentions.iter().cloned().chain(everyone).filter(|m| seen.insert(m.clone())).collect();
         let ctx = context_for(jid, opts.quoted.as_ref(), opts, list, all);
-        let id = self.send_confirmed(jid, text_message(text, ctx), opts.id.clone()).await?;
+        let id = self.send_confirmed(jid, text_message(text, ctx, opts.link_preview.as_ref()), opts.id.clone()).await?;
         Ok(Some(id))
     }
 
@@ -1548,7 +1548,7 @@ impl WaClient for WhatsApp {
         if let Some(e) = sent_change_error(msg.from_me, &msg.kind, msg.at, msg.deleted.then_some(1), Change::Edit, now_ms()) {
             bail!(e);
         }
-        client.edit_message_raw(jid_of(&key.raw_jid)?, id, text_message(text, None), EditOptions::default()).await.map_err(err)?;
+        client.edit_message_raw(jid_of(&key.raw_jid)?, id, text_message(text, None, None), EditOptions::default()).await.map_err(err)?;
         if let Some(r) = inner.store().edit_message(jid, id, text, None)? {
             inner.core.emit(WaEvent::Update(Box::new(r)));
         }

@@ -340,6 +340,24 @@ pub(crate) fn fetch_thumbnail(raw: &str) -> Option<Vec<u8>> {
     None
 }
 
+/// Prévia completa do primeiro link do texto (bloqueante; o chamador limita a espera a `SEND_WAIT`).
+pub(crate) fn send_preview(text: &str) -> Option<inbox_core::wa::LinkPreview> {
+    let (matched, url) = first_url(text)?;
+    let p = fetch_preview(&url).ok()??;
+    let s = |k: &str| p.get(k).and_then(Value::as_str).map(String::from);
+    let jpeg_thumbnail = s("image").and_then(|img| fetch_thumbnail(&img));
+    Some(inbox_core::wa::LinkPreview { canonical_url: s("url")?, matched_text: matched, title: s("title")?, description: s("description").filter(|d| !d.is_empty()), jpeg_thumbnail })
+}
+
+/// `send_preview` com no máximo 3,5 s de espera; falha ou demora envia sem prévia.
+pub(crate) async fn send_preview_async(text: &str) -> Option<inbox_core::wa::LinkPreview> {
+    if first_url(text).is_none() {
+        return None;
+    }
+    let text = text.to_owned();
+    tokio::time::timeout(SEND_WAIT, tokio::task::spawn_blocking(move || send_preview(&text))).await.ok()?.ok()?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

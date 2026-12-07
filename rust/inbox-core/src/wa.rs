@@ -69,6 +69,18 @@ pub struct SendOptions {
     pub mention_all: bool,
     pub forwarding_score: Option<u32>,
     pub id: Option<String>,
+    /// Cartão do primeiro link do texto (só em texto).
+    pub link_preview: Option<LinkPreview>,
+}
+
+/// Prévia de link enviada junto com o texto, como o `linkPreview` do Baileys.
+#[derive(Clone, Debug, Default)]
+pub struct LinkPreview {
+    pub canonical_url: String,
+    pub matched_text: String,
+    pub title: String,
+    pub description: Option<String>,
+    pub jpeg_thumbnail: Option<Vec<u8>>,
 }
 
 /// Anexo a enviar; o tipo da mensagem sai do mimetype. `waveform`: 64 amostras 0..100 da voz.

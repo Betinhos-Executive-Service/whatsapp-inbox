@@ -112,7 +112,8 @@ pub async fn send_text(app: &Shared, jid: &str, text: &str, quoted_id: Option<&s
         Some(q) => app.store.message_key(quoted_chat.unwrap_or(jid), q)?,
         None => None,
     };
-    app.wa.send(jid, text, SendOptions { quoted, mentions, mention_all, id, ..Default::default() }).await?;
+    let link_preview = crate::link_preview::send_preview_async(text).await;
+    app.wa.send(jid, text, SendOptions { quoted, mentions, mention_all, id, link_preview, ..Default::default() }).await?;
     Ok(())
 }
 
@@ -350,7 +351,8 @@ pub async fn forward(app: &Shared, from: &str, id: &str, to: &str) -> R<()> {
     }
     let Some(media) = media else {
         connected(app)?;
-        app.wa.send(to, &text, SendOptions { forwarding_score: Some(score), ..Default::default() }).await?;
+        let link_preview = crate::link_preview::send_preview_async(&text).await;
+        app.wa.send(to, &text, SendOptions { forwarding_score: Some(score), link_preview, ..Default::default() }).await?;
         return Ok(());
     };
     // Mídia: baixa (ou lê do cache) e envia de novo, com a mesma legenda.
@@ -462,7 +464,7 @@ pub async fn save_settings(app: &Shared, s: crate::schemas::SettingsIn) -> R<()>
 
 // ---- arquivos de saída
 
-pub async fn export_chat(app: &Shared, jid: &str, with_media: bool) -> R<ExportFile> {
+pub(crate) async fn export_chat(app: &Shared, jid: &str, with_media: bool) -> R<ExportFile> {
     let Some(chat) = chat_of(app, jid)? else { return Err(plain("Conversa não encontrada.")) };
     let rows = app.store.export_rows(jid)?;
     // Mídia do cache (ou baixada do WhatsApp); a que expirou fica marcada no texto em vez de derrubar o export.
@@ -505,7 +507,7 @@ pub async fn backup(app: &Shared) -> R<Vec<u8>> {
 }
 
 /// Voucher em PDF vira rascunho pendente da conversa.
-pub async fn propose_voucher(app: &Shared, jid: &str, caption: String, voucher: crate::voucher::Voucher) -> R<Chat> {
+pub(crate) async fn propose_voucher(app: &Shared, jid: &str, caption: String, voucher: crate::voucher::Voucher) -> R<Chat> {
     let dir = app.dist_dir.join("voucher");
     let (body, file_name) = tokio::task::spawn_blocking(move || crate::voucher::render_voucher_pdf(&dir, &voucher)).await.map_err(anyhow::Error::from)??;
     let draft = inbox_core::inputs::PendingDraftIn {
