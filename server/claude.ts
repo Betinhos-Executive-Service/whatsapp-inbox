@@ -200,7 +200,8 @@ export class ClaudePlanAI {
       "--output-format", "json",
       "--model", this.model(),
       "--append-system-prompt", system + (tools ? tools.hint : DATAVERSE_HINT),
-      ...((tools?.allowed ?? CLAUDE_ALLOWED_TOOLS).length ? ["--allowedTools", (tools?.allowed ?? CLAUDE_ALLOWED_TOOLS).join(",")] : []),
+      // Lista vazia (tradução): nenhum MCP carregado, o que também deixa a chamada mais rápida.
+      ...((tools?.allowed ?? CLAUDE_ALLOWED_TOOLS).length ? ["--allowedTools", (tools?.allowed ?? CLAUDE_ALLOWED_TOOLS).join(",")] : ["--strict-mcp-config"]),
       ...(tools?.disallowed.length ? ["--disallowedTools", tools.disallowed.join(",")] : []),
       ...(effort === "default" ? [] : ["--effort", effort]),
     ];
