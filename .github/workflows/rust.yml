@@ -1,8 +1,8 @@
 # Testes e build do workspace Rust (rust/**) em todo PR que mexe nele.
 # Linux: testes do workspace inteiro; Windows: build release do servidor e do app Tauri.
 # Também roda na main depois do merge: confere a main e deixa o cache do Rust ("linux" e
-# "windows") salvo no escopo da main, o único que um PR novo consegue ler. O tauri.yml usa as
-# mesmas chaves, então o primeiro run de um PR já começa com as dependências compiladas.
+# "windows-tauri") salvo no escopo da main, o único que um PR novo consegue ler. O tauri.yml usa
+# as mesmas chaves, então o primeiro run de um PR já começa com as dependências compiladas.
 # Nada aqui publica: o release.yml é outro workflow.
 name: rust
 
@@ -61,6 +61,8 @@ jobs:
           RUSTFLAGS: -D warnings
 
   windows:
+    # Na main o windows-tauri-cache já compila o mesmo código no Windows.
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: windows-latest
     env:
       # Iguais ao windows do tauri.yml: entram na chave do rust-cache "windows-tauri".
