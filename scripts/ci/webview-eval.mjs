@@ -2,8 +2,10 @@
 // O app precisa ter sido aberto com WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222.
 // Uso: node scripts/ci/webview-eval.mjs "<expressão>"  → imprime o valor (JSON).
 const expression = process.argv[2];
-const targets = await (await fetch("http://127.0.0.1:9222/json")).json();
-const page = targets.find((t) => t.type === "page" && t.url.startsWith("http://127.0.0.1:"));
+// CDP_PORT: controle no Edge do runner (página about:blank); sem ele, o app na 9222.
+const port = process.env.CDP_PORT ?? "9222";
+const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+const page = targets.find((t) => t.type === "page" && (process.env.CDP_PORT || t.url.startsWith("http://127.0.0.1:")));
 if (!page) throw new Error(`Página da conta não encontrada: ${targets.map((t) => t.url).join(", ")}`);
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((ok, fail) => {
