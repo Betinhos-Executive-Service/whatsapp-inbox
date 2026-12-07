@@ -70,6 +70,9 @@ jobs:
           New-Item -ItemType Directory -Force "$env:APPDATA\WhatsApp Inbox" | Out-Null
           Set-Content "$env:APPDATA\WhatsApp Inbox\marcador.txt" 'dados do Electron'
           # Nome diferente do AppUserModelId: o hook acha o valor pelo caminho, não pelo nome.
+          # A imagem do runner pode vir sem a chave Run.
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          if (-not (Test-Path $run)) { New-Item -Path $run | Out-Null }
           New-ItemProperty -Force -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'electron.app.WhatsApp Inbox' -Value "`"$old`" --hidden" | Out-Null
           # Electron aberto, como na máquina de quem atualiza: o hook tem que encerrá-lo.
           Start-Process $old -ArgumentList '--hidden'
