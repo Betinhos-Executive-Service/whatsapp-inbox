@@ -9,5 +9,8 @@ fn main() {
         .and_then(|v| v["version"].as_str().map(String::from))
         .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap());
     println!("cargo:rustc-env=INBOX_VERSION={version}");
-    tauri_build::build();
+    // Manifesto do comando `bridge`: as páginas das contas vêm de 127.0.0.1, que o Tauri trata como
+    // origem remota, e origem remota só chama comando do app com a permissão `allow-bridge` (capabilities/).
+    let manifest = tauri_build::AppManifest::new().commands(&["bridge"]);
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).expect("tauri-build");
 }

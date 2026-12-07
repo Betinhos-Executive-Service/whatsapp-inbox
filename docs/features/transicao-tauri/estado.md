@@ -24,12 +24,14 @@
 | 3 | `tauri.yml`: instalador Tauri no PR + prova da migração (instala Electron v0.0.169, roda o Tauri por cima, confere) | 1, 2 | 2, 3, 4 | log e print do job | 3 | ✅ app Tauri aberto após migrar e após Tauri → Tauri (print) |
 | 4 | `release.yml`: job `installer` usa Rust + `release:tauri` | 2 | 1 | revisão (só roda na main) | 1 | ✅ revisão Opus; mesmo script provado no CI |
 | 5 | Piloto | 1–4 | 5 | Renan | — | — |
+| 6 | Hotfix v0.0.170 (PR #162): Sair fecha o app; roda e teclado voltam à página (sem `set_focus` no evento de foco da janela) | 1–4 | — | CI Windows com entrada real do `user32` (runs 47840516791 e seguinte) | 1 | ✅ rolagem 300 → 600, "abc" no campo, `document.hasFocus` true; falta o Renan conferir abrir pela bandeja e digitar sem clicar |
 
 ## Pendências e fora de escopo
 - Remover `desktop/` e o electron-builder (outro PR); no mesmo PR, trocar o instalador Electron do `pr.yml` pelo Tauri.
-- Apagar `%LOCALAPPDATA%\whatsapp-inbox-updater` (cache do electron-updater) depois da migração.
+- Apagar `%LOCALAPPDATA%\whatsapp-inbox-updater` (cache do electron-updater) depois da migração: feito no betinhos-renan em 07/12/2026 (111 MB); nas outras máquinas, fica até o PR que remove o Electron.
 - Instalador aberto com janela (sem `/S`) mostra o assistente do Tauri; só o caminho silencioso foi desenhado.
 - Reabertura pelo `/R` pode não herdar `WA_DISABLED` (só afeta o CI).
+- `INBOX_DEVTOOLS_PORT` abre o DevTools do WebView2 no app publicado (usado só pelo teste de entrada do CI); avaliar um gate se virar preocupação.
 
 ## Retro
 -
