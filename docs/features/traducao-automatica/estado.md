@@ -2,7 +2,7 @@
 
 - Nível: 2 (servidor, IA, Configurações, conversa e campo de mensagem)
 - Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 1 (servidor) · sozinho
+- Próximo passo: tarefa 2 (Configurações) · sozinho
 - Branch e PR: t3/traducao-automatica-mensagens · ainda não
 - Protótipo: sem protótipo (segue o visual da transcrição de áudio)
 - Go: 07/12/2026 15:15 por Renan (clique no card)
@@ -22,7 +22,7 @@
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
-| 1 | Servidor: idioma padrão e opção geral nas prefs; colunas `auto_translate` e `translate_lang` em `chats`; `server/translate.ts` (detecção + prompt + cache em `data/translations`); tradução automática de recebidas com evento `translation`; `POST /api/translate` para o campo; testes | — | Recebida em inglês com opção ligada → evento `translation` com texto em pt-BR; recebida em pt → nada chamado | `pnpm test` (fake-api com IA falsa) | 4 | pendente |
+| 1 | Servidor: idioma padrão e opção geral nas prefs; colunas `auto_translate` e `translate_lang` em `chats`; `server/translate.ts` (detecção + prompt + cache em `data/translations`); tradução automática de recebidas com evento `translation`; `POST /api/translate` para o campo; testes | — | Recebida em inglês com opção ligada → evento `translation` com texto em pt-BR; recebida em pt → nada chamado | `pnpm test` (fake-api com IA falsa) | 4 | pendente (CI) |
 | 2 | Configurações: idioma padrão (lista) e "Traduzir mensagens recebidas"; menu da conversa: traduzir padrão/sempre/nunca e idioma da conversa (automático ou fixo) | 1 | Trocar idioma e salvar → reabrir mostra o salvo; menu da conversa grava a exceção | dev server `WA_DISABLED=1` + print | 4 | pendente |
 | 3 | Conversa: tradução abaixo do balão com "Traduzido do <idioma>", ao vivo pelo evento e do cache ao abrir | 1 | Mensagem do seed em inglês → tradução aparece embaixo, original intacto | dev server + print | 4 | pendente |
 | 4 | Campo: dica "Tab · traduzir para <idioma>" quando o idioma da conversa ≠ padrão e há texto; Tab troca pelo texto traduzido; não briga com menção, emoji e resposta rápida | 1 | Conversa em inglês, digitar "bom dia, o motorista chega às 8h" + Tab → campo em inglês; Ctrl+Z volta | dev server + print | 4 | pendente |

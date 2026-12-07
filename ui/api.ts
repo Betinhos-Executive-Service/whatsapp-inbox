@@ -53,6 +53,10 @@ export type Chat = {
   snoozedUntil: number | null;
   /** Transcrição automática: null segue a opção global. */
   autoTranscribe: "on" | "off" | null;
+  /** Tradução automática das recebidas: null segue a opção global. */
+  autoTranslate: "on" | "off" | null;
+  /** Idioma da conversa fixado (ISO 639-1); null = detectado nas últimas mensagens. */
+  translateLang: string | null;
   /** Marcada como não lida (aqui ou no celular). */
   markedUnread: boolean;
   /** Mensagens temporárias: prazo em segundos; null = desligadas. */
@@ -96,7 +100,7 @@ export type Extra =
 
 export type PollResult = { options: { name: string; count: number; mine: boolean; voters: string[] }[]; voters: number };
 
-export type UsageKind = "classificar" | "rascunho" | "resumo";
+export type UsageKind = "classificar" | "rascunho" | "resumo" | "traduzir";
 export type UsageProvider = "jev" | "deepseek" | "local" | "claude";
 export type AiUsageSummary = {
   sinceAt: number | null;
@@ -184,6 +188,8 @@ export type ChatPatch = {
   mutedUntil?: number | null;
   snoozedUntil?: number | null;
   autoTranscribe?: "on" | "off" | null;
+  autoTranslate?: "on" | "off" | null;
+  translateLang?: string | null;
   markedUnread?: boolean;
 };
 
@@ -305,6 +311,8 @@ export type AppState = {
   classifier: { provider: Classifier; configured: boolean; deepseekConfigured: boolean };
   /** Transcrição de áudio (Groq Whisper). */
   groq: { configured: boolean; fromEnv: boolean; autoTranscribe: boolean; autoSummarize: boolean };
+  /** Tradução de mensagens: idioma padrão (ISO 639-1), opção geral e lista de idiomas aceitos com nomes em pt-BR. */
+  translate: { lang: string; auto: boolean; languages: Record<string, string> };
   labels: Label[];
 };
 
@@ -442,13 +450,20 @@ export const api = {
     request<{ text: string | null; summary: AudioSummary | null }>("GET", `/api/transcribe/${encodeURIComponent(jid)}/${encodeURIComponent(id)}`),
   summarizeAudio: (jid: string, id: string, force = false) =>
     request<{ summary: AudioSummary }>("POST", `/api/transcribe/${encodeURIComponent(jid)}/${encodeURIComponent(id)}/summary`, force ? { force } : {}),
+  /** Tradução da mensagem recebida (só do cache); null se não houve ou não precisou. */
+  cachedTranslation: (jid: string, id: string) =>
+    request<{ from: string; text: string } | null>("GET", `/api/translation/${encodeURIComponent(jid)}/${encodeURIComponent(id)}`),
+  /** Idioma da conversa: o fixado (`fixed`) ou o detectado nas últimas recebidas (ou o padrão). */
+  chatLanguage: (jid: string) => request<{ lang: string; fixed: boolean }>("GET", `/api/chat-language/${encodeURIComponent(jid)}`),
+  /** Traduz o texto do campo de mensagem para o idioma da conversa. */
+  translate: (jid: string, text: string) => request<{ to: string; text: string }>("POST", "/api/translate", { jid, text }),
   transcribeRecording: (data: string, mimetype: string) => request<{ text: string }>("POST", "/api/transcribe-recording", { data, mimetype }),
   transcribe: (jid: string, id: string) =>
     request<{ text: string }>("POST", `/api/transcribe/${encodeURIComponent(jid)}/${encodeURIComponent(id)}`, {}),
   classify: (jid: string) => request<Chat>("POST", `${chatPath(jid)}/classify`, {}),
   saveLabels: (labels: Label[]) => request<Label[]>("PUT", "/api/labels", labels),
   importLabels: () => request<{ labels: Label[]; found: number; created: number; skipped: number }>("POST", "/api/labels/import", {}),
-  saveSettings: (s: { jevApiKey?: string | null; deepseekApiKey?: string | null; groqApiKey?: string | null; anthropicApiKey?: string | null; autoTranscribe?: boolean; autoSummarize?: boolean; autoClassify?: boolean; classifyProvider?: Classifier; prefs?: Partial<Prefs> }) =>
+  saveSettings: (s: { jevApiKey?: string | null; deepseekApiKey?: string | null; groqApiKey?: string | null; anthropicApiKey?: string | null; autoTranscribe?: boolean; translateLang?: string; autoTranslate?: boolean; autoSummarize?: boolean; autoClassify?: boolean; classifyProvider?: Classifier; prefs?: Partial<Prefs> }) =>
     request<AppState>("PUT", "/api/settings", s),
   logout: () => request<AppState>("POST", "/api/logout", {}),
   reconnect: () => request<AppState>("POST", "/api/reconnect", {}),

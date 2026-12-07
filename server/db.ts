@@ -57,6 +57,10 @@ export type Chat = {
   snoozedUntil: number | null;
   /** Transcrição automática dos áudios recebidos: null segue a opção global. */
   autoTranscribe: AutoTranscribe | null;
+  /** Tradução automática das recebidas: null segue a opção global. */
+  autoTranslate: AutoTranslate | null;
+  /** Idioma da conversa (ISO 639-1) fixado pela pessoa; null = detectado nas últimas mensagens. */
+  translateLang: string | null;
   /** Marcada como não lida (aqui ou no celular), mesmo sem mensagem nova. */
   markedUnread: boolean;
   /** Mensagens temporárias: prazo em segundos; null = desligadas. */
@@ -83,6 +87,7 @@ export type PendingDraft = {
 };
 
 export type AutoTranscribe = "on" | "off";
+export type AutoTranslate = "on" | "off";
 
 /** Resultado da busca no histórico; `snippet` marca o trecho achado entre \u0002 e \u0003. */
 export type SearchHit = { chatJid: string; id: string; at: number; fromMe: boolean; snippet: string };
@@ -97,6 +102,8 @@ export type ChatPatch = {
   mutedUntil?: number | null;
   snoozedUntil?: number | null;
   autoTranscribe?: AutoTranscribe | null;
+  autoTranslate?: AutoTranslate | null;
+  translateLang?: string | null;
   markedUnread?: boolean;
 };
 
@@ -417,6 +424,8 @@ const COLUMNS: [table: string, column: string, ddl: string][] = [
   ["chats", "muted_until", "integer"],
   ["chats", "snoozed_until", "integer"],
   ["chats", "auto_transcribe", "text"],
+  ["chats", "auto_translate", "text"],
+  ["chats", "translate_lang", "text"],
   ["messages", "extra", "text"],
   ["messages", "starred", "integer not null default 0"],
   ["chats", "marked_unread", "integer not null default 0"],
@@ -483,6 +492,8 @@ function toChat(r: Row): Chat {
     mutedUntil: r.muted_until == null ? null : Number(r.muted_until),
     snoozedUntil: r.snoozed_until == null ? null : Number(r.snoozed_until),
     autoTranscribe: r.auto_transcribe === "on" || r.auto_transcribe === "off" ? r.auto_transcribe : null,
+    autoTranslate: r.auto_translate === "on" || r.auto_translate === "off" ? r.auto_translate : null,
+    translateLang: typeof r.translate_lang === "string" && r.translate_lang ? r.translate_lang : null,
     markedUnread: r.marked_unread === 1,
     ephemeral: r.ephemeral == null || Number(r.ephemeral) <= 0 ? null : Number(r.ephemeral),
     pins: parsePins(r.pins),
@@ -750,6 +761,8 @@ export class Store {
     if (patch.mutedUntil !== undefined) this.q("update chats set muted_until = ? where jid = ?").run(patch.mutedUntil, jid);
     if (patch.snoozedUntil !== undefined) this.q("update chats set snoozed_until = ? where jid = ?").run(patch.snoozedUntil, jid);
     if (patch.autoTranscribe !== undefined) this.q("update chats set auto_transcribe = ? where jid = ?").run(patch.autoTranscribe, jid);
+    if (patch.autoTranslate !== undefined) this.q("update chats set auto_translate = ? where jid = ?").run(patch.autoTranslate, jid);
+    if (patch.translateLang !== undefined) this.q("update chats set translate_lang = ? where jid = ?").run(patch.translateLang, jid);
     if (patch.markedUnread !== undefined) this.q("update chats set marked_unread = ? where jid = ?").run(patch.markedUnread ? 1 : 0, jid);
     if (patch.extraLabels) {
       const list = [...new Set(patch.extraLabels)];

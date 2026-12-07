@@ -14,7 +14,7 @@ const PN = "5511999990000@s.whatsapp.net";
 const chat = (over: Record<string, unknown> = {}) => ({
   jid: PN, name: "Ana", phone: "5511999990000", isGroup: false, lastAt: 1_700_000_000_000, lastText: "Tem carro?", lastFromMe: false, unread: 1,
   status: "aberta", label: "Cotação", labelSource: "manual", ai: { priority: "alta" }, aiError: null, note: null, reminderAt: null, aiUsage: { calls: 0, tokens: 0, costUsd: 0 },
-  extraLabels: [], pinnedAt: null, archived: false, mutedUntil: null, snoozedUntil: null, autoTranscribe: null, markedUnread: false, ephemeral: null, pins: [], pendingDraft: null, ...over,
+  extraLabels: [], pinnedAt: null, archived: false, mutedUntil: null, snoozedUntil: null, autoTranscribe: null, autoTranslate: null, translateLang: null, markedUnread: false, ephemeral: null, pins: [], pendingDraft: null, ...over,
 });
 
 type Call = { method: string; path: string; headers: Record<string, string>; body: unknown };

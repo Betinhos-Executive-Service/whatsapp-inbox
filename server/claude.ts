@@ -228,6 +228,11 @@ export class ClaudePlanAI {
     return { text: guardDraft(unquote(text), plainTranscript(contactName, messages, window)), usage };
   }
 
+  /** Tradução (JSON `{from,text}`, lido por `parseTranslation`). */
+  async translate(prompt: Prompt): Promise<{ text: string; usage: TokenUsage }> {
+    return this.complete(prompt);
+  }
+
   async summarize(contactName: string, messages: Message[]): Promise<{ summary: Summary; usage: TokenUsage }> {
     const { text, usage } = await this.complete(summaryPrompt(contactName, messages, true, this.window));
     return { summary: parseSummary(text), usage };
