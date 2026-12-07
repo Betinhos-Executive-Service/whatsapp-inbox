@@ -60,3 +60,10 @@ description: "Verifica a interface do WhatsApp Inbox no navegador, sem WhatsApp:
 - Só aparece com a ponte do app desktop. No Chromium headless, injete um `window.desktop` falso com `addInitScript` (`copyFile`, `copyFiles`, `copyImage`, `warmCopy` gravando as chamadas) e intercepte `GET /api/chats/*/messages*` para pôr `media` em três mensagens (um documento e duas imagens com o mesmo `media.album`) e `GET /api/media/**` devolvendo um PNG.
 - Esperado: botão direito na foto do álbum mostra "Copiar imagem", "Copiar como arquivo" e "Copiar álbum (2 arquivos)"; abrir o menu chama `warmCopy`; "Copiar álbum" chama `copyFiles` com os dois ids e o toast "2 arquivos copiados. Cole com Ctrl+V onde quiser."; na seleção com mídia, "Copiar" chama `copyFiles` (com o texto junto quando há legenda ou mensagem de texto).
 - A gravação real na área de transferência (Windows: PowerShell que fica aberto, `desktop/clipboard-files.ts`) só se prova no Windows: copiar e conferir com `[Windows.Forms.Clipboard]::GetFileDropList()`. Não entra nos testes automáticos porque troca a área de transferência de quem roda.
+
+## Tradução automática (balão e Tab)
+- Sem IA na VM: grave 2 ou 3 mensagens recebidas em inglês numa conversa do seed e o cache em `data/translations/<jid>/<id>.json` (`{"from":"en","to":"pt","text":"..."}`); reabra a conversa.
+- Esperado: abaixo de cada balão, "Traduzido · inglês" e o texto em português; o original intacto. Um único `GET /api/translations/<jid>` por conversa aberta, nenhum por balão.
+- Configurações › IA, bloco "Tradução": "Idioma padrão" e "Traduzir mensagens recebidas". Menu da conversa: "Traduzir recebidas" e "Idioma da conversa".
+- Campo com texto numa conversa em inglês (com a tela "Conectado"): dica "Tab · traduzir para inglês". Tab sem chave de IA → erro amigável e texto intacto (502 de `/api/translate` é esperado). Com `:sor` digitado, o Tab escolhe o emoji e não traduz.
+- Tradução real pela IA, automática ao receber e Ctrl+Z depois do Tab: só no app com chave real.
