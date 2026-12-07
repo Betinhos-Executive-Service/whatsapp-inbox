@@ -3,15 +3,28 @@
 //! continua igual, lendo as mesmas variáveis de ambiente.
 
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use anyhow::Context;
 use inbox_core::Store;
 use tokio::sync::{broadcast, oneshot};
 
+pub mod actions;
+pub mod ai;
 pub mod app;
+mod dlog;
+mod events;
+mod export;
 pub mod http;
+mod link_preview;
+mod media;
+mod photos;
 pub mod prefs;
+pub mod routes;
+mod schemas;
+mod valid;
+mod voucher;
+mod zip;
 
 /// Onde o servidor guarda os dados, de onde serve a interface e em qual porta escuta.
 #[derive(Clone, Debug)]
@@ -93,29 +106,38 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
     let port = listener.local_addr()?.port();
     let token = random_token();
     let (events, _) = broadcast::channel(1024);
+    let wa = app::make_wa(config.wa_disabled, &store, &config.data_dir);
     let state = Arc::new(app::AppState {
-        store,
+        store: store.clone(),
         port,
         token: token.clone(),
         dist_dir: config.dist_dir,
-        data_dir: config.data_dir,
         wa_disabled: config.wa_disabled,
-        connection: RwLock::new(app::ConnectionState { status: "iniciando".into(), qr: None, me: None, error: None, syncing: None }),
+        ai: app::make_ai(),
+        delivery: dlog::DeliveryLog::new(config.data_dir.join("envios.log")),
+        conn_log: config.data_dir.join("conexao.log"),
+        media: media::MediaStore::default(),
+        photos: Arc::new(photos::Photos::new(config.data_dir.join("photos"), store, wa.clone())),
+        wa,
+        data_dir: config.data_dir,
         events,
     });
-    // Batida a cada 25 s para o navegador manter o SSE aberto.
-    let beat = {
+    // Eventos do WhatsApp, lembretes (a cada 30 s e já ao abrir) e a batida de 25 s do SSE.
+    let tasks = events::start(&state);
+    {
         let s = state.clone();
+        tokio::spawn(async move { events::fire_reminders(&s).await });
+    }
+    if !config.wa_disabled && state.wa.enabled() {
+        let wa = state.wa.clone();
         tokio::spawn(async move {
-            let mut t = tokio::time::interval(std::time::Duration::from_secs(25));
-            t.tick().await;
-            loop {
-                t.tick().await;
-                s.broadcast("ping", &inbox_core::js::now_ms());
+            if let Err(e) = wa.start().await {
+                eprintln!("[whatsapp] {e}");
             }
-        })
-    };
+        });
+    }
     let (stop, stopped) = oneshot::channel::<()>();
+    let wa = state.wa.clone();
     let router = http::router(state.clone());
     let done = tokio::spawn(async move {
         let _ = axum::serve(listener, router)
@@ -123,7 +145,10 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
                 let _ = stopped.await;
             })
             .await;
-        beat.abort();
+        for t in &tasks {
+            t.abort();
+        }
+        let _ = wa.stop().await;
     });
     Ok(Running { port, token, state, stop: Some(stop), done })
 }

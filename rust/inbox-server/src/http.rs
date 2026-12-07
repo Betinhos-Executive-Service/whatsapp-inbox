@@ -6,17 +6,17 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Path as UrlPath, Query, Request, State};
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
 use axum::Router;
 use serde::Serialize;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::app::Shared;
+use crate::routes::{self, Ctx};
 
 #[derive(Debug)]
 pub struct HttpError {
@@ -109,79 +109,8 @@ fn token_matches(given: &[u8], token: &[u8]) -> bool {
     given.iter().zip(token).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
-type Q = Query<HashMap<String, String>>;
-
-fn slice200(s: Option<&String>) -> String {
-    s.map(|s| s.chars().take(200).collect()).unwrap_or_default()
-}
-
-async fn state(State(app): State<Shared>) -> ApiResult {
-    json(&app.public_state())
-}
-
-async fn chats(State(app): State<Shared>) -> ApiResult {
-    let store = app.store.clone();
-    raw_json(tokio::task::spawn_blocking(move || store.list_chats_json(5000)).await??)
-}
-
-async fn search(State(app): State<Shared>, Query(q): Q) -> ApiResult {
-    let store = app.store.clone();
-    let query = slice200(q.get("q"));
-    raw_json(tokio::task::spawn_blocking(move || store.cached_json(format!("search\u{1}{query}"), |s| s.search(&query, 50))).await??)
-}
-
-async fn starred(State(app): State<Shared>) -> ApiResult {
-    let store = app.store.clone();
-    json(&tokio::task::spawn_blocking(move || store.list_starred(300)).await??)
-}
-
-async fn contacts(State(app): State<Shared>) -> ApiResult {
-    let store = app.store.clone();
-    json(&tokio::task::spawn_blocking(move || store.list_contacts()).await??)
-}
-
-async fn labels(State(app): State<Shared>) -> ApiResult {
-    json(&app.store.list_labels()?)
-}
-
-async fn quick_replies(State(app): State<Shared>) -> ApiResult {
-    json(&app.store.list_quick_replies()?)
-}
-
-/// `/api/chats/:jid` e `/api/chats/:jid/:ação` (GET).
-async fn chat_get(State(app): State<Shared>, UrlPath(rest): UrlPath<String>, Query(q): Q) -> ApiResult {
-    let (jid_enc, action) = match rest.split_once('/') {
-        Some((j, a)) => (j.to_string(), format!("/{a}")),
-        None => (rest.clone(), String::new()),
-    };
-    let jid = jid_enc;
-    let store = app.store.clone();
-    if !store.has_chat(&jid)? {
-        return Err(HttpError::new(404, "Conversa não encontrada."));
-    }
-    match action.as_str() {
-        "/messages" => {
-            if let Some(around) = q.get("around").filter(|a| !a.is_empty()).cloned() {
-                let list = tokio::task::spawn_blocking(move || store.list_messages_around(&jid, &around, 20, 1000)).await??;
-                return match list {
-                    Some(l) => json(&l),
-                    None => Err(HttpError::new(404, "Mensagem não encontrada.")),
-                };
-            }
-            let before = q.get("before").and_then(|b| b.parse::<f64>().ok()).filter(|b| *b != 0.0 && !b.is_nan()).map(|b| b as i64);
-            let limit = q.get("limit").and_then(|l| l.parse::<f64>().ok()).filter(|l| *l != 0.0 && !l.is_nan()).unwrap_or(80.0).clamp(1.0, 500.0) as i64;
-            let key = format!("msgs\u{1}{jid}\u{1}{before:?}\u{1}{limit}");
-            raw_json(tokio::task::spawn_blocking(move || store.cached_json(key, |s| s.list_messages(&jid, before, limit))).await??)
-        }
-        "/search" => {
-            let query = slice200(q.get("q"));
-            json(&tokio::task::spawn_blocking(move || store.search_in_chat(&jid, &query, 500)).await??)
-        }
-        _ => Err(HttpError::new(404, "Rota não encontrada.")),
-    }
-}
-
-async fn events(State(app): State<Shared>) -> Response {
+/// `/api/events`: primeiro o estado, depois cada evento (SSE).
+pub fn events(app: &Shared) -> Response {
     let first = format!("event: state\ndata: {}\n\n", serde_json::to_string(&app.public_state()).unwrap_or_default());
     let rx = BroadcastStream::new(app.events.subscribe());
     let stream = tokio_stream::once(Ok::<Bytes, Infallible>(Bytes::from(first)))
@@ -235,11 +164,8 @@ async fn read_static(file: &Path) -> std::io::Result<Arc<StaticFile>> {
     Ok(entry)
 }
 
-async fn fallback(State(app): State<Shared>, method: Method, headers: HeaderMap, req: Request) -> ApiResult {
-    let path = req.uri().path().to_string();
-    if path.starts_with("/api/") {
-        return Err(HttpError::new(404, "Rota não encontrada."));
-    }
+/// Arquivos da interface (`GET` fora de `/api`); outro método é 405.
+pub async fn static_file(app: &Shared, method: &Method, headers: &HeaderMap, path: &str) -> ApiResult {
     if method != Method::GET {
         return Err(HttpError::new(405, "Método não permitido."));
     }
@@ -286,18 +212,16 @@ pub fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+async fn dispatch(State(app): State<Shared>, req: Request) -> Response {
+    let (parts, body) = req.into_parts();
+    let query = parts.uri.query().map(|q| url::form_urlencoded::parse(q.as_bytes()).map(|(k, v)| (k.into_owned(), v.into_owned())).collect()).unwrap_or_default();
+    let mut ctx = Ctx { app, method: parts.method, path: parts.uri.path().to_string(), query, headers: parts.headers, body: std::sync::Mutex::new(body) };
+    match routes::handle(&mut ctx).await {
+        Ok(res) => res,
+        Err(e) => e.into_response(),
+    }
+}
+
 pub fn router(app: Shared) -> Router {
-    Router::new()
-        .route("/api/events", get(events))
-        .route("/api/state", get(state))
-        .route("/api/chats", get(chats))
-        .route("/api/search", get(search))
-        .route("/api/starred", get(starred))
-        .route("/api/contacts", get(contacts))
-        .route("/api/labels", get(labels))
-        .route("/api/quick-replies", get(quick_replies))
-        .route("/api/chats/{*rest}", get(chat_get))
-        .fallback(fallback)
-        .layer(middleware::from_fn_with_state(app.clone(), guard))
-        .with_state(app)
+    Router::new().fallback(dispatch).layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app)
 }
