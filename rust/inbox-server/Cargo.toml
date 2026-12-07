@@ -3,6 +3,14 @@ name = "inbox-server"
 edition.workspace = true
 version.workspace = true
 
+[lib]
+name = "inbox_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "inbox-server"
+path = "src/main.rs"
+
 [dependencies]
 inbox-core.workspace = true
 anyhow.workspace = true
