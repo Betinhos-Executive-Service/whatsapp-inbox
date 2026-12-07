@@ -147,6 +147,31 @@ jobs:
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, int d, UIntPtr e);
+            [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; }
+            [StructLayout(LayoutKind.Sequential)] public struct G { public int cb, flags; public IntPtr active, focus, capture, menu, size, caret; public R rc; }
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr p);
+            [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref G g);
+            [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+            [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
+            static string Nome(IntPtr h) { var s = new System.Text.StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
+            // Diagnóstico: árvore de janelas do app, com quem tem o foco do teclado e quem está sob o cursor.
+            public static string Arvore(IntPtr top, int x, int y) {
+              var g = new G(); g.cb = Marshal.SizeOf(typeof(G));
+              GetGUIThreadInfo(GetWindowThreadProcessId(top, IntPtr.Zero), ref g);
+              var p = new P(); p.X = x; p.Y = y;
+              var sob = WindowFromPoint(p);
+              var o = new System.Text.StringBuilder();
+              o.AppendLine("foco=" + g.focus + " (" + Nome(g.focus) + ") ativa=" + g.active + " sob o cursor=" + sob + " (" + Nome(sob) + ")");
+              Andar(top, 0, g.focus, sob, o);
+              return o.ToString();
+            }
+            static void Andar(IntPtr h, int n, IntPtr f, IntPtr sob, System.Text.StringBuilder o) {
+              R r; GetWindowRect(h, out r);
+              o.AppendLine(new string(' ', n * 2) + h + " " + Nome(h) + (IsWindowVisible(h) ? " visível " : " oculta ") + r.L + "," + r.T + "-" + r.Rt + "," + r.B + (h == f ? " <FOCO>" : "") + (h == sob ? " <CURSOR>" : ""));
+              for (var c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) Andar(c, n + 1, f, sob, o);
+            }
           }
           '@
           $app.Refresh()
@@ -165,10 +190,12 @@ jobs:
           [U]::SetForegroundWindow($h) | Out-Null
           [U]::SetCursorPos($x, $yRolagem) | Out-Null
           Start-Sleep -Seconds 1
+          [U]::Arvore($h, $x, $yRolagem)
           & $roda; $semClique = [int](& $js "document.getElementById('rolagem').scrollTop")
           & $clique; & $roda; $comClique = [int](& $js "document.getElementById('rolagem').scrollTop")
           [U]::SetCursorPos($x, $yCampo) | Out-Null
           & $clique
+          [U]::Arvore($h, $x, $yCampo)
           [System.Windows.Forms.SendKeys]::SendWait('abc')
           Start-Sleep -Seconds 3
           $texto = & $js "document.getElementById('campo').value"

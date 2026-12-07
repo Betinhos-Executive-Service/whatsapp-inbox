@@ -1152,8 +1152,9 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .icon(icon)?
         .build()?;
-    // A página do trilho de contas; só aparece com duas ou mais contas.
-    let rail = with_devtools_port(WebviewBuilder::new("rail", WebviewUrl::App("rail.html".into()))).background_color(Color(0x0b, 0x12, 0x20, 255));
+    // A página do trilho de contas; só aparece com duas ou mais contas. Criada sem foco: senão o
+    // WebView2 dela, escondido logo depois, fica com o foco do teclado do Windows.
+    let rail = with_devtools_port(WebviewBuilder::new("rail", WebviewUrl::App("rail.html".into()))).focused(false).background_color(Color(0x0b, 0x12, 0x20, 255));
     window.add_child(rail, LogicalPosition::new(0.0, 0.0), LogicalSize::new(RAIL_WIDTH, 820.0))?;
     let app2 = app.clone();
     window.on_window_event(move |event| match event {
