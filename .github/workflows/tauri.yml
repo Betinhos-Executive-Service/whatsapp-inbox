@@ -183,6 +183,10 @@ jobs:
           if ($comClique -le $semClique) { $erros += 'A roda não rolou depois do clique.' }
           if ($texto -ne '"abc"') { $erros += "O campo recebeu $texto em vez de abc." }
           if ($foco -ne '"campo"') { $erros += "O foco saiu do campo (foi para $foco)." }
+          # A página da conta (origem 127.0.0.1, remota para o Tauri) precisa poder chamar o app (v0.0.170: "not allowed by ACL").
+          $ponte = & $js "window.__TAURI_INTERNALS__.invoke('bridge', { channel: 'app:info', args: null }).then((r) => 'versão ' + r.version, (e) => 'ERRO ' + e)"
+          "Ponte da página para o app: $ponte"
+          if ($ponte -notlike '"versão *') { $erros += "A página não consegue chamar o app: $ponte." }
           if ($erros) { throw ($erros -join ' ') }
           'Roda e teclado conferidos.'
       - uses: actions/upload-artifact@v4

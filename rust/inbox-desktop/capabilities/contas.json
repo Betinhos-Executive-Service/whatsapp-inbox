@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "contas",
+  "description": "Páginas das contas, servidas pelo servidor embutido em 127.0.0.1: para o Tauri são origem remota, e o comando bridge precisa ser liberado aqui.",
+  "windows": ["main"],
+  "webviews": ["acct-*"],
+  "remote": { "urls": ["http://127.0.0.1:*/*"] },
+  "permissions": ["core:default", "allow-bridge"]
+}
