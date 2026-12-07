@@ -1,0 +1,32 @@
+# Transição Electron → Tauri
+
+- Nível: 2 (release, instalador e troca do app de todos os usuários)
+- Etapa: 5 de 7 Construir
+- Próximo passo: tarefa 1 · sozinho
+- Branch e PR: t3/transicao-tauri (empilhada sobre t3/reescrita-rust-performance, PR #159) · ainda não
+- Protótipo: sem protótipo
+- Go: 07/12/2026 08:25 por Renan (card)
+- PROD: ainda não
+- Atualizado: 07/12/2026 08:22
+
+## Decisões
+| Data | Decisão | Por quê | Quem decidiu |
+|---|---|---|---|
+| 07/12/2026 | Linux (AppImage) migra junto | o AppImage só troca de arquivo, mesma pasta de dados | Renan |
+| 07/12/2026 | Piloto na máquina do Renan antes do merge | voltar ao Electron depois de publicado deixaria dois apps | Renan |
+| 07/12/2026 | `desktop/` (Electron) fica no repo por ora | remoção em PR posterior, depois de estável | Renan |
+
+## Tarefas e provas
+| # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
+|---|---|---|---|---|---|---|
+| 1 | `tauri.conf.json` (versão, mainBinaryName, hooks NSIS, appimage) + `installer/tauri-hooks.nsh` | — | 2, 3, 4 | CI Windows | — | — |
+| 2 | `scripts/tauri.mjs` (`pnpm exe:tauri` / `release:tauri`): build UI, tauri build, renomear, latest*.yml, envio | 1 | 1 | `exe:tauri` no Linux local + CI | — | — |
+| 3 | `pr.yml`: instalador Tauri no PR + prova da migração (instala Electron v0.0.169, roda o Tauri por cima, confere) | 1, 2 | 2, 3, 4 | log e print do job | — | — |
+| 4 | `release.yml`: job `installer` usa Rust + `release:tauri` | 2 | 1 | revisão (só roda na main) | — | — |
+| 5 | Piloto | 1–4 | 5 | Renan | — | — |
+
+## Pendências e fora de escopo
+- Remover `desktop/` e o electron-builder (outro PR).
+
+## Retro
+-

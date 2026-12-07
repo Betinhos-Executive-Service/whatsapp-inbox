@@ -1,18 +1,43 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "WhatsApp Inbox",
+  "mainBinaryName": "WhatsApp Inbox",
+  "version": "../../package.json",
   "identifier": "br.com.betinhos.whatsapp-inbox",
-  "build": { "frontendDist": "web" },
+  "build": {
+    "frontendDist": "web"
+  },
   "app": {
     "withGlobalTauri": false,
     "windows": [],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.png", "icons/icon.ico"],
-    "resources": { "../../dist": "dist", "../../installer/splash.ps1": "splash/splash.ps1", "../../installer/splash.gif": "splash/splash.gif" },
-    "windows": { "nsis": { "installMode": "currentUser", "languages": ["PortugueseBR"] } }
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../../dist": "dist",
+      "../../installer/splash.ps1": "splash/splash.ps1",
+      "../../installer/splash.gif": "splash/splash.gif"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "PortugueseBR"
+        ],
+        "installerHooks": "../../installer/tauri-hooks.nsh"
+      }
+    }
   }
 }

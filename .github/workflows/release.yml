@@ -80,14 +80,20 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # O binário do Electron (electronDist) não vem no install do CI; baixa explicitamente.
-      - run: node node_modules/electron/install.js
+      # App desktop em Tauri (rust/inbox-desktop); o Electron de desktop/ não é mais publicado.
+      - name: Dependências do Tauri (WebKitGTK)
+        if: ${{ runner.os == 'Linux' }}
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
       - name: Gerar e enviar instalador
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TZ: America/Sao_Paulo
-        run: pnpm release
+        run: pnpm release:tauri
 
   publish:
     needs: [version, check, installer]
