@@ -72,9 +72,9 @@ pub(crate) fn is_private_address(ip: &str) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_private_v4(v4.octets());
             }
-            // Mesmas regras do TS, sobre o texto do endereço.
-            let v = v6.to_string();
-            v == "::1" || v == "::" || v.starts_with("fc") || v.starts_with("fd") || v.starts_with("fe80")
+            // ::1, ::, fc00::/7 (local única) e fe80::/10 (link local), pelos bits do primeiro grupo.
+            let first = v6.segments()[0];
+            v6.is_loopback() || v6.is_unspecified() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
         }
         Ok(IpAddr::V4(v4)) => is_private_v4(v4.octets()),
         Err(_) => false,

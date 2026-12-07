@@ -236,7 +236,7 @@ fn open_external(app: &AppHandle, url: &str) {
 
 /// Cada área só mostra o app local da sua conta; qualquer outro endereço abre no navegador padrão.
 fn nav_allowed(url: &url::Url, port: Option<u16>) -> bool {
-    let local = url.host_str() == Some("127.0.0.1") && url.port() == port;
+    let local = port.is_some() && url.host_str() == Some("127.0.0.1") && url.port() == port;
     let own = matches!(url.host_str(), Some("tauri.localhost") | Some("localhost")) || url.scheme() == "tauri" || url.scheme() == "about";
     local || (own && port.is_none())
 }
@@ -297,8 +297,8 @@ async fn start_instance(app: AppHandle, account: Account) {
             }
             // O servidor MCP do Claude Code fala só com a conta principal: grava onde ela está nesta execução.
             if c.registry.lock().unwrap().accounts.first().map(|a| a.id.as_str()) == Some(id.as_str()) {
-                let info = json!({"port": state.port, "token": state.token, "account": id, "pid": std::process::id()});
-                let _ = std::fs::write(c.user_data.join("mcp.json"), info.to_string());
+                let info = inbox_server::mcp::McpInfo { port: state.port, token: state.token.clone(), account: id.clone(), pid: std::process::id() };
+                let _ = inbox_server::mcp::write_file(&c.user_data.join("mcp.json"), &info);
                 apply_prefs(&app, &Value::Object(inbox_server::prefs::read(&state.store)));
             }
             let (app2, id2) = (app.clone(), id.clone());

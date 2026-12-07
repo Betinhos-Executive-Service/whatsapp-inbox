@@ -223,9 +223,10 @@ impl Updates {
         }
         drop(file);
         let got = base64::engine::general_purpose::STANDARD.encode(hash.finalize());
-        if rel.sha512.as_deref().is_some_and(|want| want != got) {
+        // Sem assinatura do Tauri, o sha512 do feed é a única checagem: feed sem ele não instala.
+        if rel.sha512.as_deref() != Some(got.as_str()) {
             let _ = std::fs::remove_file(&part);
-            bail!("O instalador baixado não confere com o sha512 da release.");
+            bail!("O instalador baixado não confere com o sha512 da release (ou a release não informa o sha512).");
         }
         std::fs::rename(&part, &target)?;
         Ok(target)

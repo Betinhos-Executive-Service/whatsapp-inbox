@@ -154,7 +154,8 @@ async fn download(r: MediaRef) -> anyhow::Result<Vec<u8>> {
 fn download_sync(r: &MediaRef) -> anyhow::Result<Vec<u8>> {
     let url = match (&r.url, &r.direct_path) {
         (Some(u), _) if u.starts_with(&format!("{HOST}/")) => u.clone(),
-        (_, Some(p)) => format!("{HOST}{p}"),
+        // O caminho vem da mensagem (quem enviou controla): sem "/" no início, "@host" ou ".host" trocariam o servidor.
+        (_, Some(p)) if p.starts_with('/') => format!("{HOST}{p}"),
         _ => anyhow::bail!("A mídia não tem endereço de download."),
     };
     // Um agente só: reaproveita as conexões com o CDN do WhatsApp entre downloads.

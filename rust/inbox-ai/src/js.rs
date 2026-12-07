@@ -169,7 +169,7 @@ pub fn parse_iso(s: &str) -> Option<i64> {
         let sec = cp.next().unwrap_or("0");
         let (whole, frac) = sec.split_once('.').unwrap_or((sec, ""));
         let se: i64 = whole.parse().ok()?;
-        let fr: i64 = if frac.is_empty() { 0 } else { format!("{:0<3}", &frac[..frac.len().min(3)]).parse().ok()? };
+        let fr: i64 = if frac.is_empty() { 0 } else { format!("{:0<3}", frac.get(..frac.len().min(3))?).parse().ok()? };
         ms += h * 3_600_000 + mi * 60_000 + se * 1000 + fr - offset;
     }
     Some(ms)

@@ -52,7 +52,7 @@ fn waid(head: &str) -> Option<String> {
 /// Tira o prefixo `itemN.` (sem diferenciar maiúsculas).
 fn strip_item(key: &str) -> &str {
     let b = key.as_bytes();
-    if b.len() > 5 && key[..4].eq_ignore_ascii_case("item") {
+    if b.len() > 5 && key.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("item")) {
         let digits = b[4..].iter().take_while(|c| c.is_ascii_digit()).count();
         if digits > 0 && b.get(4 + digits) == Some(&b'.') {
             return &key[5 + digits..];

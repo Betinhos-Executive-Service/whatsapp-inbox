@@ -140,7 +140,16 @@ pub fn write_file(file: &Path, info: &McpInfo) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(file, json!({ "port": info.port, "token": info.token, "account": info.account, "pid": info.pid }).to_string())
+    let body = json!({ "port": info.port, "token": info.token, "account": info.account, "pid": info.pid }).to_string();
+    // O arquivo guarda o token da execução: no Unix, só o dono lê.
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    std::io::Write::write_all(&mut opts.open(file)?, body.as_bytes())
 }
 
 pub fn remove_file(file: &Path) {
