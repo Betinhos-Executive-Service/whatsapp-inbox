@@ -2,12 +2,12 @@
 
 - Nível: 2 (pedido vago, várias telas)
 - Etapa: 7 de 7 Entregar
-- Próximo passo: Renan valida no instalador do PR e faz o merge depois do #157 · com ele
-- Branch e PR: feat/estilos-de-interface (empilhada em t3/tela-configuracoes-tema-ui, PR #157) · ainda não
+- Próximo passo: Renan valida no instalador do PR #158 e decide o merge · com ele
+- Branch e PR: feat/estilos-de-interface · PR #158 (base `main`; o #157 entrou em 07/12/2026), CI verde em c716b46
 - Protótipo: aprovado em 07/12/2026 (Minimalista e Vidro; `prototipos/`)
 - Go: 07/12/2026 03:24 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 07/12/2026 03:47
+- Atualizado: 07/12/2026 08:02
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -45,4 +45,8 @@ App atual em `prints/antes-app-claro.png` e `prints/antes-app-escuro.png` (1440x
 - Minimalista escuro: fora de escopo.
 
 ## Retro
--
+- Funcionou: protótipos lado a lado antes de construir (dois estilos saíram sem custo); CSS todo preso ao `[data-style]` com teste que trava, o que tornou a regressão do Clássico uma prova e não uma comparação de prints.
+- Errou: os prints claro e escuro do Vidro foram o mesmo arquivo copiado duas vezes e só o tamanho idêntico no `git diff --stat` denunciou. Trava: prints de temas diferentes saem de contextos diferentes no mesmo roteiro, com `data-theme` impresso ao lado (passo 7c da `verificar-interface`).
+- Errou: um agente clicou no botão Claude do servidor de teste, contra o limite da `verificar-interface`. No brief de agente que abre o app, repetir os limites da skill em vez de só apontar para ela.
+- Errou: PR empilhado não roda o CI (o workflow só dispara para a `main`); a suíte só rodou depois do merge do #157. Em pilha, avisar isso no alinhamento.
+- Print tirado logo após o clique pega a transição pela metade: esperar ~500 ms antes do print.
