@@ -1,9 +1,9 @@
 # Tradução automática de mensagens
 
 - Nível: 2 (servidor, IA, Configurações, conversa e campo de mensagem)
-- Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 2 (Configurações) · sozinho
-- Branch e PR: t3/traducao-automatica-mensagens · ainda não
+- Etapa: 6 de 7 Revisar e verificar
+- Próximo passo: CI do PR #167 e prints na sessão cloud · sozinho
+- Branch e PR: t3/traducao-automatica-mensagens · https://github.com/Betinhos-Executive-Service/whatsapp-inbox/pull/167
 - Protótipo: sem protótipo (segue o visual da transcrição de áudio)
 - Go: 07/12/2026 15:15 por Renan (clique no card)
 - PROD: ainda não
