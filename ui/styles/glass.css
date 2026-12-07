@@ -345,12 +345,14 @@ html:root[data-style='glass'][data-theme='dark'] .bt-segmented__item.is-active {
 :root[data-style='glass'] .notes__note, :root[data-style='glass'] .quick-editor__text { border-radius: var(--glass-r-sm); }
 
 /* ---- camadas flutuantes: menus, seletores, prévias, avisos */
-:root[data-style='glass'] :is(.bt-menu__panel, .bt-select-panel, .chat-peek, .emoji-picker, .toast, .update-toast, .ctx-menu--emoji) {
+:root[data-style='glass'] :is(.bt-menu__panel, .bt-select-panel, .chat-peek, .emoji-picker, .toast, .update-toast, .ctx-menu--emoji, .quick-menu, .ai-quick__panel, .reactors) {
   background: var(--glass-pop); border: 1px solid var(--glass-pill-line); border-radius: var(--glass-r-md);
   box-shadow: var(--glass-shadow-pop);
   -webkit-backdrop-filter: var(--glass-blur-pop); backdrop-filter: var(--glass-blur-pop);
 }
 :root[data-style='glass'] .toast { border-radius: 999px; }
+/* Títulos fixos rolam sobre o conteúdo: precisam de fundo opaco, o token de superfície aqui é translúcido. */
+:root[data-style='glass'] :is(.emoji-picker__heading, .chat-media__month-label) { background: var(--glass-pop); }
 :root[data-style='glass'] .bt-menu__item { border-radius: 10px; }
 :root[data-style='glass'] .bt-select-option { border-radius: 10px; }
 :root[data-style='glass'] .bt-select-panel__search { border-radius: 999px; background: var(--bt-input-background); }

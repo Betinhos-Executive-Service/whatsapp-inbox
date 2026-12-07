@@ -864,14 +864,14 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                 <div className="style-cards" role="radiogroup" aria-label="Estilo">
                   {UI_STYLES.map((s) => (
                     <label key={s.id} className="style-card">
-                      <input type="radio" name="ui-style" className="sr-only" aria-label={s.label} checked={prefs.uiStyle === s.id} onChange={() => setPref("uiStyle", s.id)} />
+                      <input type="radio" name="ui-style" className="sr-only" aria-label={s.label} aria-describedby={`ui-style-${s.id}`} checked={prefs.uiStyle === s.id} onChange={() => setPref("uiStyle", s.id)} />
                       <span className={`style-card__thumb style-card__thumb--${s.id}`} aria-hidden>
                         <i />
                         <i />
                         <i />
                       </span>
                       <span className="style-card__label">{s.label}</span>
-                      <span className="hint">{s.hint}</span>
+                      <span id={`ui-style-${s.id}`} className="hint">{s.hint}</span>
                     </label>
                   ))}
                 </div>

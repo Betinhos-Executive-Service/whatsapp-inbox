@@ -35,7 +35,7 @@ function loose(css: string, scope: string): string[] {
     const body = css.slice(open + 1, end - 1);
     if (/^@(media|supports|container)\b/.test(prelude)) bad.push(...loose(body, scope));
     else if (prelude.startsWith("@")) bad.push(prelude);
-    else bad.push(...topLevel(prelude).filter((sel) => !sel.includes(scope)));
+    else bad.push(...topLevel(prelude).filter((sel) => !(sel.startsWith(`:root${scope}`) || sel.startsWith(`html:root${scope}`))));
     i = end;
   }
   return bad;

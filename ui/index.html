@@ -10,7 +10,10 @@
       // Tema antes da primeira pintura: sem piscar claro ao abrir no modo escuro.
       try {
         // Estilo, cor, tamanho do texto, densidade, cantos e animações (ui/theme.ts).
-        var a = JSON.parse(localStorage.getItem("inbox:appearance") || "{}");
+        var a = {};
+        try {
+          a = JSON.parse(localStorage.getItem("inbox:appearance") || "{}") || {};
+        } catch (e) {}
         var d = document.documentElement.dataset;
         var t = localStorage.getItem("inbox:theme");
         // O estilo Minimalista é só claro.
