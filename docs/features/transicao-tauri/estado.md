@@ -28,7 +28,7 @@
 
 ## Pendências e fora de escopo
 - Remover `desktop/` e o electron-builder (outro PR); no mesmo PR, trocar o instalador Electron do `pr.yml` pelo Tauri.
-- Apagar `%LOCALAPPDATA%\whatsapp-inbox-updater` (cache do electron-updater) depois da migração.
+- Apagar `%LOCALAPPDATA%\whatsapp-inbox-updater` (cache do electron-updater) depois da migração: feito no betinhos-renan em 07/12/2026 (111 MB); nas outras máquinas, fica até o PR que remove o Electron.
 - Instalador aberto com janela (sem `/S`) mostra o assistente do Tauri; só o caminho silencioso foi desenhado.
 - Reabertura pelo `/R` pode não herdar `WA_DISABLED` (só afeta o CI).
 - `INBOX_DEVTOOLS_PORT` abre o DevTools do WebView2 no app publicado (usado só pelo teste de entrada do CI); avaliar um gate se virar preocupação.
