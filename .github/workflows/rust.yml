@@ -24,6 +24,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Dependências do Tauri (WebKitGTK)
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - name: Pasta da interface (o Tauri exige dist/ como recurso; o conteúdo não importa para o build)
+        shell: bash
+        run: mkdir -p ../dist && touch ../dist/index.html
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -44,6 +47,9 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
+      - name: Pasta da interface (o Tauri exige dist/ como recurso; o conteúdo não importa para o build)
+        shell: bash
+        run: mkdir -p ../dist && touch ../dist/index.html
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
