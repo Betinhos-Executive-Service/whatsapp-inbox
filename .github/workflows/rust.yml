@@ -13,6 +13,11 @@ concurrency:
   group: rust-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+env:
+  # Mesmo perfil leve do tauri.yml (sem LTO "fat", 16 codegen-units); o release.yml não usa.
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
 jobs:
   test:
     runs-on: ubuntu-latest
