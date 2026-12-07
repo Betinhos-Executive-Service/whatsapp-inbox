@@ -141,6 +141,10 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
+    env:
+      # Igual ao job "test" do rust.yml, que salva o cache "linux" na main. Aqui só se confere o
+      # AppImage e o feed (o app não abre), então o unwind não muda nenhuma prova.
+      CARGO_PROFILE_RELEASE_PANIC: unwind
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

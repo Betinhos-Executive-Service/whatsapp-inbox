@@ -30,6 +30,10 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # panic = "abort" do Cargo.toml obriga o cargo test a recompilar todas as dependências com
+      # unwind (o harness de testes exige); com unwind já no build, o passo Testes reaproveita tudo.
+      CARGO_PROFILE_RELEASE_PANIC: unwind
     defaults:
       run:
         working-directory: rust
@@ -45,8 +49,10 @@ jobs:
         with:
           workspaces: rust
           shared-key: linux
+      # tauri/custom-protocol: a feature que o "tauri build" liga; assim o cache "linux" salvo aqui
+      # serve ao AppImage do tauri.yml sem recompilar o tauri e o que depende dele.
       - name: Build release sem avisos
-        run: cargo build --release --workspace
+        run: cargo build --release --workspace --features tauri/custom-protocol
         env:
           RUSTFLAGS: -D warnings
       - name: Testes
@@ -70,4 +76,5 @@ jobs:
           workspaces: rust
           shared-key: windows
       - name: Build release (servidor e app desktop)
-        run: cargo build --release -p inbox-server -p inbox-desktop
+        # Mesma feature do "tauri build", para o cache "windows" servir ao instalador do tauri.yml.
+        run: cargo build --release -p inbox-server -p inbox-desktop --features tauri/custom-protocol
