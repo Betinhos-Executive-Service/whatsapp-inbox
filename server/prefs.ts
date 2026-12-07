@@ -16,6 +16,16 @@ export const prefsSchema = z.object({
   sendTyping: z.boolean(),
   /** Aparência: segue o Windows, claro ou escuro. */
   theme: z.enum(["system", "light", "dark"]),
+  /** Cor de destaque (botões de ação, seleção, abas ativas). */
+  accent: z.enum(["blue", "green", "purple", "orange", "graphite"]),
+  /** Tamanho do texto (zoom da interface). */
+  textSize: z.enum(["small", "normal", "large"]),
+  /** Densidade da lista de conversas. */
+  density: z.enum(["comfortable", "compact"]),
+  /** Cantos arredondados ou retos. */
+  corners: z.enum(["rounded", "square"]),
+  /** Reduzir animações e transições. */
+  reduceMotion: z.boolean(),
   /** Status Aberta/Aguardando/Resolvida: desligado esconde abas e botões de status. */
   useStatus: z.boolean(),
   /** Etiquetas: desligado esconde o filtro, o seletor e as etiquetas na lista. */
@@ -42,6 +52,11 @@ export const DEFAULT_PREFS: Prefs = {
   startMinimized: true,
   sendTyping: false,
   theme: "system",
+  accent: "blue",
+  textSize: "normal",
+  density: "comfortable",
+  corners: "rounded",
+  reduceMotion: false,
   useStatus: true,
   useLabels: true,
   useAiClassify: true,

@@ -81,7 +81,7 @@ import {
 } from "./conversation.tsx";
 import { AgentBar, ClaudeAgentButton } from "./claude-agent.tsx";
 import { ProfilePanel, type ProfileTarget } from "./profile.tsx";
-import { applyTheme, storedTheme } from "./theme.ts";
+import { applyAppearance, applyTheme, storedAppearance, storedTheme } from "./theme.ts";
 import { NotesPanel, reminderLabel } from "./notes.tsx";
 import { ResizeHandle } from "./resize.tsx";
 import { ImageEditor } from "./image-editor/ImageEditor.tsx";
@@ -116,6 +116,7 @@ declare const __BUILD_DATE__: string;
 
 // O index.html já pintou o tema salvo; aqui passa a acompanhar o Windows quando for "Sistema".
 applyTheme(storedTheme());
+applyAppearance(storedAppearance());
 
 /** Arquivos soltos sobre uma conversa da lista; `seq` distingue dois soltos seguidos na mesma. */
 type IncomingFiles = { jid: string; files: File[]; seq: number };
@@ -3447,6 +3448,11 @@ function App() {
   useEffect(() => {
     if (theme) applyTheme(theme);
   }, [theme]);
+
+  const { accent, textSize, density, corners, reduceMotion } = prefs ?? {};
+  useEffect(() => {
+    if (prefs) applyAppearance(prefs);
+  }, [accent, textSize, density, corners, reduceMotion]);
 
   /** Ajuste vindo da lista ou do atalho; arquivar avisa com "Desfazer", como no WhatsApp. */
   const patchChat = useCallback(

@@ -635,6 +635,30 @@ ul, ol { margin: 0; padding: 0; }
   animation: drawer-in var(--bt-drawer-duration-enter) var(--bt-ease-drawer);
 }
 .drawer__panel--wide { width: min(100vw, var(--bt-drawer-width-wide)); }
+/* Configurações: modal grande no centro da janela, com a conversa visível em volta. */
+.drawer__panel--settings {
+  inset: 0; margin: auto;
+  width: min(1180px, calc(100% - 48px)); height: min(900px, calc(100% - 48px));
+  border-radius: var(--bt-radius-xl); overflow: hidden;
+  box-shadow: var(--bt-shadow-popover);
+  animation: modal-in var(--bt-duration-normal) var(--bt-ease-out);
+}
+/* Só acima de 640px: abaixo, o .settings-layout da lista no topo (mais adiante) precisa valer. */
+@media (min-width: 641px) {
+  .drawer__panel--settings .settings-layout { grid-template-columns: 232px minmax(0, 1fr); }
+  .drawer__panel--settings .settings-layout > .drawer__body { padding: var(--bt-space-5) var(--bt-space-6); }
+}
+@media (max-width: 640px) {
+  .drawer__panel--settings { width: 100%; height: 100%; border-radius: 0; }
+}
+.appearance-row { display: flex; align-items: center; justify-content: space-between; gap: var(--bt-space-3); flex-wrap: wrap; }
+.appearance-row__label { font-weight: var(--bt-font-weight-bold); color: var(--bt-color-text-primary); }
+.accent-swatch { width: 12px; height: 12px; border-radius: 50%; flex: 0 0 auto; background-color: var(--swatch); box-shadow: 0 0 0 1px rgba(0, 0, 0, .12); }
+.accent-swatch--blue { --swatch: #2159d2; }
+.accent-swatch--green { --swatch: #147a4b; }
+.accent-swatch--purple { --swatch: #7a55b5; }
+.accent-swatch--orange { --swatch: #a64f10; }
+.accent-swatch--graphite { --swatch: #4a5568; }
 /* Seções em lista lateral: as 8 cabem numa coluna e nenhuma quebra de linha. */
 .settings-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 196px minmax(0, 1fr); grid-template-areas: 'nav body'; }
 .settings-layout > .drawer__body { grid-area: body; }
@@ -1418,7 +1442,7 @@ body.is-resizing iframe, body.is-resizing video { pointer-events: none; }
   --bt-shadow-toast: 0px 12px 35px 0px rgba(0, 0, 0, 0.5);
 }
 :root[data-theme='dark'] .segmented__item[aria-selected='true'],
-:root[data-theme='dark'] .segmented__item[aria-checked='true'] { background-color: #2159d2; color: var(--bt-color-white); }
+:root[data-theme='dark'] .segmented__item[aria-checked='true'] { background-color: var(--bt-accent-solid, #2159d2); color: var(--bt-color-white); }
 /* Texto escuro sobre os tons claros de ação e perigo do tema escuro. */
 :root[data-theme='dark'] .count,
 :root[data-theme='dark'] .audio__play,
@@ -1504,7 +1528,7 @@ kbd {
 .ctx-menu__blank { display: inline-block; width: 16px; }
 
 /* O SegmentedControl do DS não prevê ícone no item; com ícone, alinha ao texto e dá respiro. */
-.bt-segmented__item:has(> svg) { display: inline-flex; align-items: center; justify-content: center; gap: var(--bt-space-1-5); }
+.bt-segmented__item:has(> svg), .bt-segmented__item:has(> .accent-swatch) { display: inline-flex; align-items: center; justify-content: center; gap: var(--bt-space-1-5); }
 
 /* ---- Conteúdo rico na bolha: enquete, localização, contato, evento, convite, ligação. */
 .bubble--rich { min-width: min(280px, 100%); }
@@ -1695,7 +1719,7 @@ kbd {
 .message-check__input:checked + .message-check__box svg { opacity: 1; transform: scale(1); }
 .message-check__input:focus-visible + .message-check__box { box-shadow: var(--bt-focus-ring); border-color: var(--bt-focus-border); }
 .message-check__input:disabled + .message-check__box { opacity: var(--bt-opacity-disabled); }
-:root[data-theme='dark'] .message-check__input:checked + .message-check__box { background-color: #2159d2; border-color: #2159d2; }
+:root[data-theme='dark'] .message-check__input:checked + .message-check__box { background-color: var(--bt-accent-solid, #2159d2); border-color: var(--bt-accent-solid, #2159d2); }
 .selection-bar {
   display: flex; align-items: center; gap: var(--bt-space-2);
   padding: var(--bt-space-3) var(--bt-space-5) var(--bt-space-5);
@@ -1713,7 +1737,7 @@ kbd {
   font-size: var(--bt-font-size-13); font-weight: var(--bt-font-weight-extrabold); font-variant-numeric: tabular-nums;
   animation: count-pop var(--bt-duration-fast) var(--bt-ease-out);
 }
-:root[data-theme='dark'] .selection-bar__num { background-color: #2159d2; }
+:root[data-theme='dark'] .selection-bar__num { background-color: var(--bt-accent-solid, #2159d2); }
 @keyframes count-pop { from { transform: scale(.95); opacity: .6; } }
 @media (max-width: 480px) { .selection-bar { padding: var(--bt-space-2) var(--bt-space-3) var(--bt-space-3); } }
 
@@ -1844,3 +1868,43 @@ kbd {
 .chat-media__empty { padding: var(--bt-space-6) 0; text-align: center; }
 a.profile-doc { color: inherit; text-decoration: none; }
 @media (max-width: 640px) { .chat-media { padding: 0; } .chat-media__panel { height: 100dvh; border-radius: 0; padding: var(--bt-space-3); } }
+
+/* ---- aparência (Configurações › Aparência; data-* no <html> por ui/theme.ts e index.html) */
+/* Cor de destaque: o azul é o padrão dos tokens; as outras trocam a ação, a seleção, o foco e o
+   botão principal (no claro o principal é navy só com o azul). */
+:root[data-accent='green'] { --bt-accent-solid: #147a4b; --bt-color-action: #147a4b; --bt-color-action-soft: #eaf8f1; --bt-focus-border: #4fb585; --bt-focus-ring: 0px 0px 0px 3px rgba(22, 143, 87, .14); --bt-button-primary-background: #147a4b; --bt-button-primary-background-hover: #10633d; }
+:root[data-accent='purple'] { --bt-accent-solid: #7a55b5; --bt-color-action: #6b4b9b; --bt-color-action-soft: #f4efff; --bt-focus-border: #a084d0; --bt-focus-ring: 0px 0px 0px 3px rgba(122, 85, 181, .14); --bt-button-primary-background: #7a55b5; --bt-button-primary-background-hover: #6b4b9b; }
+:root[data-accent='orange'] { --bt-accent-solid: #a64f10; --bt-color-action: #a64f10; --bt-color-action-soft: #fff0e5; --bt-focus-border: #e0904f; --bt-focus-ring: 0px 0px 0px 3px rgba(194, 97, 26, .14); --bt-button-primary-background: #a64f10; --bt-button-primary-background-hover: #8a410d; }
+:root[data-accent='graphite'] { --bt-accent-solid: #4a5568; --bt-color-action: #3d4757; --bt-color-action-soft: #eef0f3; --bt-focus-border: #8592a6; --bt-focus-ring: 0px 0px 0px 3px rgba(74, 85, 104, .16); --bt-button-primary-background: #4a5568; --bt-button-primary-background-hover: #3d4757; }
+/* Seletores com a cor escolhida no item ativo (o padrão azul segue navy no claro). */
+:root[data-accent]:not([data-accent='blue']) .bt-segmented__item.is-active,
+:root[data-accent]:not([data-accent='blue']) .segmented__item[aria-selected='true'],
+:root[data-accent]:not([data-accent='blue']) .segmented__item[aria-checked='true'] { background-color: var(--bt-accent-solid); color: var(--bt-color-white); }
+:root[data-accent]:not([data-accent='blue']) .bt-button--primary { background-color: var(--bt-accent-solid); color: var(--bt-color-white); }
+@media (hover: hover) and (pointer: fine) {
+  :root[data-accent]:not([data-accent='blue']) .bt-button--primary:hover:not(:disabled) { background-color: var(--bt-button-primary-background-hover); }
+}
+.is-active > .accent-swatch { box-shadow: 0 0 0 2px var(--bt-color-white); }
+:root[data-theme='dark'][data-accent='green'] { --bt-color-action: #4cc38a; --bt-color-action-soft: #10291d; --bt-focus-border: #4cc38a; }
+:root[data-theme='dark'][data-accent='purple'] { --bt-color-action: #b49be0; --bt-color-action-soft: #2a2140; --bt-focus-border: #b49be0; }
+:root[data-theme='dark'][data-accent='orange'] { --bt-color-action: #f0a060; --bt-color-action-soft: #33220f; --bt-focus-border: #f0a060; }
+:root[data-theme='dark'][data-accent='graphite'] { --bt-accent-solid: #5b677a; --bt-color-action: #c3cddb; --bt-color-action-soft: #232b38; --bt-focus-border: #98a6ba; --bt-button-primary-background: #5b677a; --bt-button-primary-background-hover: #6b788c; }
+
+/* Tamanho do texto: troca a escala de fontes do DS (quase todo texto usa esses tokens). Zoom
+   no body foi descartado: escala junto as alturas em vh/dvh e o app passa da janela. */
+:root[data-text-size='small'] { --bt-font-size-26: 24px; --bt-font-size-11: 10px; --bt-font-size-12: 11px; --bt-font-size-13: 12px; --bt-font-size-14: 13px; --bt-font-size-17: 16px; --bt-font-size-20: 19px; }
+:root[data-text-size='large'] { --bt-font-size-11: 12px; --bt-font-size-12: 13.5px; --bt-font-size-13: 15px; --bt-font-size-14: 16px; --bt-font-size-17: 19px; --bt-font-size-20: 22px; --bt-font-size-26: 28px; }
+
+/* Lista compacta: mais conversas na tela. */
+:root[data-density='compact'] .chat-item { padding-top: var(--bt-space-1-5); padding-bottom: var(--bt-space-1-5); gap: var(--bt-space-2-5); }
+:root[data-density='compact'] .chat-item__body { gap: 0; }
+
+/* Cantos retos: só os raios de cartão, botão e campo; pílulas e avatares continuam redondos. */
+:root[data-corners='square'] { --bt-radius-xs: 2px; --bt-radius-sm: 2px; --bt-radius-md: 3px; --bt-radius-lg: 3px; --bt-radius-xl: 4px; }
+
+/* Reduzir animações: corta transições e entradas; os spinners continuam girando porque avisam
+   que algo está carregando. */
+:root[data-motion='reduced'] *:not(.spin, .bt-button__spinner, .bt-search__spinner, .bt-spinner > svg), :root[data-motion='reduced'] *::before, :root[data-motion='reduced'] *::after {
+  animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+  transition-duration: .01ms !important; scroll-behavior: auto !important;
+}
