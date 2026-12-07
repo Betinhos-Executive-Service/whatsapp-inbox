@@ -171,7 +171,7 @@ test("botão Traduzir: rota traduz a recebida antiga, grava no cache e registra 
   const real = globalThis.fetch;
   const asked: string[] = [];
   globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-    if (!String(url).includes("deepseek.com")) return real(url, init);
+    if (new URL(url instanceof Request ? url.url : String(url)).hostname !== "api.deepseek.com") return real(url, init);
     asked.push(JSON.parse(String(init?.body)).messages[1].content);
     const content = JSON.stringify({ from: "en", text: "Olá, preciso de um carro amanhã no aeroporto, por favor" });
     return new Response(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 50, completion_tokens: 20 } }), { status: 200 });
