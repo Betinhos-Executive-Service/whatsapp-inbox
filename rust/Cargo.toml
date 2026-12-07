@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["inbox-core", "inbox-server", "inbox-desktop", "inbox-ai"]
+members = ["inbox-core", "inbox-server", "inbox-desktop", "inbox-wa", "inbox-ai"]
 
 [workspace.package]
 edition = "2024"
