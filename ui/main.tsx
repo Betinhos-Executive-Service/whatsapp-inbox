@@ -1800,9 +1800,12 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   // Estável entre renders para o memo de <Messages>; lê a lista atual pela ref.
   const oldestAt = useRef<number | null>(null);
   oldestAt.current = messages?.[0]?.at ?? null;
+  // Trava síncrona: a rolagem chama loadMore várias vezes antes de o estado `loadingMore` renderizar.
+  const loadingOlder = useRef(false);
   const loadMore = useCallback(async () => {
     const before = oldestAt.current;
-    if (before === null) return;
+    if (before === null || loadingOlder.current) return;
+    loadingOlder.current = true;
     setLoadingMore(true);
     try {
       const older = await api.messages(chat.jid, before);
@@ -1816,6 +1819,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     } catch (e) {
       notify("error", (e as Error).message);
     } finally {
+      loadingOlder.current = false;
       setLoadingMore(false);
     }
   }, [chat.jid, notify]);
@@ -2779,6 +2783,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
           stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
           setAwayFromBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 300 || !atLatest.current);
           if (stickToBottom.current && atLatest.current) setNewBelow(0);
+          // Perto do topo, já busca as anteriores (o botão "Carregar mensagens anteriores" fica de reserva).
+          if (el.scrollTop < 600 && hasMore && messages !== null) void loadMore();
         }}
       >
         {messages === null ? (
