@@ -122,6 +122,16 @@ fn err<E: std::fmt::Display>(e: E) -> anyhow::Error {
     anyhow!("{e}")
 }
 
+/// Intervalo mínimo entre dois diagnósticos de recusa do mesmo grupo.
+const PROBE_INTERVAL: Duration = Duration::from_secs(600);
+/// Teto de consultas individuais num diagnóstico (participantes ou aparelhos).
+const PROBE_MAX: usize = 300;
+
+/// Lista do diagnóstico: os recusados um a um, ou o aviso de que um a um todos passaram.
+fn probe_list(refused: &[String]) -> String {
+    if refused.is_empty() { "todos passaram sozinhos".into() } else { refused.join("; ") }
+}
+
 fn jid_of(raw: &str) -> Result<Jid> {
     raw.parse::<Jid>().map_err(|e| anyhow!("JID inválido {raw}: {e}"))
 }
@@ -196,6 +206,8 @@ struct Inner {
     quick: Mutex<Option<QuickCollector>>,
     acks: Mutex<HashMap<String, Waiter>>,
     abandoned: Mutex<HashMap<String, Abandoned>>,
+    /// Grupos já diagnosticados depois de uma recusa do servidor: no máximo um diagnóstico a cada 10 min por grupo.
+    probed: Mutex<HashMap<String, Instant>>,
     wake: Notify,
 }
 
@@ -248,6 +260,7 @@ impl WhatsApp {
             quick: Mutex::new(None),
             acks: Mutex::default(),
             abandoned: Mutex::default(),
+            probed: Mutex::default(),
             wake: Notify::new(),
         };
         WhatsApp(Arc::new(inner))
@@ -1055,7 +1068,9 @@ impl Inner {
             Ok(s) => s,
             Err(e) => {
                 lock(&self.acks).remove(&id);
-                return Err(err(e));
+                let e = err(e);
+                self.diagnose_group_refusal(jid, &e.to_string()).await;
+                return Err(e);
             }
         };
         let remote = jid.to_owned();
@@ -1089,6 +1104,56 @@ impl Inner {
                 Err(e)
             }
         }
+    }
+
+    /// Envio para grupo recusado pelo servidor antes de sair (ex.: `code=400, text=bad-request`): o erro
+    /// não diz qual consulta falhou. Refaz uma a uma as consultas do envio (dados do grupo, aparelhos dos
+    /// participantes, chaves dos aparelhos) e grava no conexao.log qual foi recusada e para quem.
+    async fn diagnose_group_refusal(&self, jid: &str, error: &str) {
+        if !is_group(jid) || !error.contains("server error response") {
+            return;
+        }
+        {
+            let mut probed = lock(&self.probed);
+            probed.retain(|_, at| at.elapsed() < PROBE_INTERVAL);
+            if probed.insert(jid.to_owned(), Instant::now()).is_some() {
+                return;
+            }
+        }
+        let (Ok(client), Ok(group)) = (self.ready(), jid_of(jid)) else {
+            return;
+        };
+        let who = jid.split('@').next().unwrap_or(jid);
+        let diag = |line: String| self.core.diag(format!("diagnóstico do envio ao grupo {who}: {line}"));
+        let meta = match client.groups().fetch_metadata(&group).await {
+            Ok(m) => m,
+            Err(e) => return diag(format!("dados do grupo recusados ({e})")),
+        };
+        let people: Vec<Jid> = meta.participants.iter().map(|p| p.jid.clone()).collect();
+        diag(format!("dados do grupo ok ({} participantes, endereçamento {:?})", people.len(), meta.addressing_mode));
+        let devices = match client.signal().get_user_devices(&people).await {
+            Ok(d) => d,
+            Err(e) => {
+                let mut refused = Vec::new();
+                for p in people.iter().take(PROBE_MAX) {
+                    if let Err(e) = client.signal().get_user_devices(std::slice::from_ref(p)).await {
+                        refused.push(format!("{p} ({e})"));
+                    }
+                }
+                return diag(format!("aparelhos dos participantes recusados ({e}); um a um: {}", probe_list(&refused)));
+            }
+        };
+        diag(format!("aparelhos ok ({} aparelhos)", devices.len()));
+        if let Err(e) = client.signal().assert_sessions(&devices).await {
+            let mut refused = Vec::new();
+            for d in devices.iter().take(PROBE_MAX) {
+                if let Err(e) = client.signal().assert_sessions(std::slice::from_ref(d)).await {
+                    refused.push(format!("{d} ({e})"));
+                }
+            }
+            return diag(format!("chaves dos aparelhos recusadas ({e}); um a um: {}", probe_list(&refused)));
+        }
+        diag("dados do grupo, aparelhos e chaves passaram; a recusa veio de outra etapa do envio".into());
     }
 
     /// Metadados do grupo, guardados por 5 min.
