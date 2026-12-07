@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["inbox-core", "inbox-server", "inbox-desktop", "inbox-wa", "inbox-ai"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "UNLICENSED"
+
+[workspace.dependencies]
+inbox-core = { path = "inbox-core" }
+inbox-server = { path = "inbox-server" }
+anyhow = "1"
+async-trait = "0.1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+rusqlite = { version = "0.37", features = ["bundled", "functions"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "fs"] }
+axum = { version = "0.8", features = ["http1", "tokio", "json", "query"] }
+tower-http = { version = "0.6", features = ["compression-gzip"] }
+unicode-normalization = "0.1"
+icu_collator = "2"
+icu_locale_core = "2"
+rand = "0.9"
+mimalloc = "0.1"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+panic = "abort"
+strip = true
