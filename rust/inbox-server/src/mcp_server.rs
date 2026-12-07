@@ -115,6 +115,9 @@ impl Client {
         let qs = if q.is_empty() { String::new() } else { format!("?{}", q.join("&")) };
         Ok(self.request("GET", &format!("{}/messages{qs}", Self::chat_path(jid)), None)?.as_array().cloned().unwrap_or_default())
     }
+    pub fn message_info(&self, jid: &str, id: &str) -> Result<Value, String> {
+        self.request("GET", &format!("{}/info?id={}", Self::chat_path(jid), encode(id)), None)
+    }
     pub fn search(&self, text: &str) -> Result<Vec<Value>, String> {
         Ok(self.request("GET", &format!("/api/search?q={}", encode(text)), None)?.as_array().cloned().unwrap_or_default())
     }
@@ -839,17 +842,20 @@ fn run_tool(client: &Client, name: &str, a: &Map<String, Value>) -> Result<Tool,
         }
         // ---- leitura e organização
         "buscar_na_conversa" => {
-            let hits: Vec<Value> = client.search(&string_arg(a, "texto"))?.into_iter().filter(|h| s(h, "chatJid") == Some(jid.as_str())).collect();
+            const SHOWN: usize = 20;
+            let hits = client.request("GET", &format!("{}/search?q={}", Client::chat_path(&jid), encode(&string_arg(a, "texto"))), None)?;
+            let hits = hits.as_array().map(Vec::as_slice).unwrap_or_default();
             if hits.is_empty() {
                 return Ok(text("Nada encontrado nesta conversa."));
             }
-            let lines: Vec<String> = hits
-                .iter()
-                .map(|h| format!("[{}] {}: {}  #{}", when(num(h, "at") as i64), if truthy(h, "fromMe") { "eu" } else { "contato" }, s(h, "snippet").unwrap_or("").replace(['\u{2}', '\u{3}'], "**"), s(h, "id").unwrap_or("")))
-                .collect();
+            let chat = client.chat(&jid)?;
+            let mut lines = vec![format!("{} mensagem(ns) encontrada(s){}:", hits.len(), if hits.len() > SHOWN { format!("; as {SHOWN} mais recentes") } else { String::new() })];
+            for h in hits.iter().take(SHOWN) {
+                lines.push(format_message(&client.message_info(&jid, s(h, "id").unwrap_or(""))?["message"], chat.as_ref()));
+            }
             Ok(text(lines.join("\n")))
         }
-        "info_mensagem" => Ok(text(client.request("GET", &format!("{}/info?id={}", Client::chat_path(&jid), encode(&string_arg(a, "id"))), None)?.to_string())),
+        "info_mensagem" => Ok(text(client.message_info(&jid, &string_arg(a, "id"))?.to_string())),
         "carregar_historico" => {
             client.request("POST", &format!("{}/history", Client::chat_path(&jid)), Some(&json!({})))?;
             Ok(text("Pedido enviado ao celular. As mensagens anteriores chegam em alguns segundos; leia de novo com ler_mensagens."))
@@ -927,9 +933,20 @@ fn who(client: &Client, jid: &str) -> Result<String, String> {
 
 /// A mensagem alvo como aparece em ler_mensagens; 404 do app vira "Mensagem não encontrada".
 fn target(client: &Client, jid: &str, id: &str) -> Result<String, String> {
-    let info = client.request("GET", &format!("{}/info?id={}", Client::chat_path(jid), encode(id)), None)?;
+    let info = client.message_info(jid, id)?;
     let chat = client.chat(jid)?;
     Ok(format_message(&info["message"], chat.as_ref()))
+}
+
+/// Põe `citarId` no corpo e devolve a linha "Respondendo a: ..." da prévia (vazia sem citação).
+fn with_quote(client: &Client, jid: &str, a: &Map<String, Value>, body: &mut Value) -> Result<String, String> {
+    let Some(q) = a.get("citarId").and_then(Value::as_str) else { return Ok(String::new()) };
+    body["quotedId"] = json!(q);
+    Ok(format!("\nRespondendo a: {}", target(client, jid, q)?))
+}
+
+fn jids_text(v: &Value) -> String {
+    v.as_array().map(|p| p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()
 }
 
 fn quoted_block(t: &str) -> String {
@@ -945,11 +962,7 @@ fn prepare_tool(client: &Client, name: &str, jid: &str, a: &Map<String, Value>) 
         "enviar_mensagem" => {
             let texto = string_arg(a, "texto");
             let mut body = json!({ "text": texto });
-            let mut quote = String::new();
-            if let Some(q) = a.get("citarId").and_then(Value::as_str) {
-                body["quotedId"] = json!(q);
-                quote = format!("\nRespondendo a: {}", target(client, jid, q)?);
-            }
+            let quote = with_quote(client, jid, a, &mut body)?;
             if let Some(m) = a.get("mencionar") {
                 body["mentions"] = m.clone();
             }
@@ -981,11 +994,7 @@ fn prepare_tool(client: &Client, name: &str, jid: &str, a: &Map<String, Value>) 
             if !legenda.trim().is_empty() {
                 body["caption"] = json!(legenda);
             }
-            let mut quote = String::new();
-            if let Some(q) = a.get("citarId").and_then(Value::as_str) {
-                body["quotedId"] = json!(q);
-                quote = format!("\nRespondendo a: {}", target(client, jid, q)?);
-            }
+            let quote = with_quote(client, jid, a, &mut body)?;
             let caption = if legenda.trim().is_empty() { " (sem legenda)".to_string() } else { format!(", com a legenda:{}", quoted_block(&legenda)) };
             (
                 "POST",
@@ -1102,7 +1111,7 @@ fn prepare_tool(client: &Client, name: &str, jid: &str, a: &Map<String, Value>) 
                 "POST",
                 "/api/groups".into(),
                 Some(json!({ "subject": string_arg(a, "nome"), "participants": participants })),
-                format!("Criar o grupo \"{}\" com {n} participante(s): {}", string_arg(a, "nome"), participants.as_array().map(|p| p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default()),
+                format!("Criar o grupo \"{}\" com {n} participante(s): {}", string_arg(a, "nome"), jids_text(&participants)),
                 "Grupo criado.",
             )
         }
@@ -1130,7 +1139,7 @@ fn prepare_tool(client: &Client, name: &str, jid: &str, a: &Map<String, Value>) 
                 _ => ("demote", "Tirar de admin em"),
             };
             let participants = a.get("participantes").cloned().unwrap_or(json!([]));
-            let list = participants.as_array().map(|p| p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+            let list = jids_text(&participants);
             ("POST", format!("{chat}/participants"), Some(json!({ "action": action, "participants": participants })), format!("{label} {}: {list}", who(client, jid)?), "Participantes atualizados.")
         }
         "sair_do_grupo" => ("POST", format!("{chat}/leave"), Some(json!({})), format!("Sair de {}.", who(client, jid)?), "Você saiu do grupo."),
