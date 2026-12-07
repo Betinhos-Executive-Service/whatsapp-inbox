@@ -78,11 +78,16 @@ pub fn fts_match(query: &str) -> Option<String> {
 /// "Cotacao" e "Cotação" são a mesma etiqueta.
 pub fn same_label_name(a: &str, b: &str) -> bool {
     fn norm(s: &str) -> String {
-        s.nfd().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect::<String>().to_lowercase().trim().to_string()
+        js_trim(&s.nfd().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect::<String>().to_lowercase()).to_string()
     }
     norm(a) == norm(b)
 }
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// `String.prototype.trim` do JavaScript: espaços do Unicode e BOM, mas não o NEL (U+0085) que o Rust também corta.
+pub fn js_trim(s: &str) -> &str {
+    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
 }

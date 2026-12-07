@@ -3,8 +3,8 @@
 //! Uma conexão de escrita e um pool de leitura: o WAL deixa várias leituras correrem
 //! em paralelo com a escrita (no Node tudo passava por um único thread).
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::Arc;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, MutexGuard};
@@ -46,6 +46,17 @@ pub struct Store {
     json_cache: Mutex<HashMap<String, (u64, Arc<[u8]>)>>,
     /// Totais de IA por conversa, refeitos só quando `ai_usage` muda (assinatura: contagem, maior e soma dos rowid).
     ai_totals: Mutex<Option<((i64, i64, i64), Arc<HashMap<String, AiUsageTotals>>)>>,
+    /// Conversas mexidas por escritas desde a última `take_touched`: base para invalidar o cache só do necessário.
+    touched: Mutex<Touched>,
+    /// Espelha "Manter conversas arquivadas" do celular: mensagem nova não tira do arquivo.
+    keep_archived: AtomicBool,
+}
+
+/// Conversas alteradas por escritas. `all` = algo que vale para todas (nomes de contato, etiquetas, apagar tudo).
+#[derive(Default, Debug, Clone)]
+pub struct Touched {
+    pub all: bool,
+    pub jids: HashSet<String>,
 }
 
 struct ChatsCache {
@@ -60,6 +71,24 @@ struct ChatsCache {
 pub struct WriteGuard<'a> {
     conn: MutexGuard<'a, Connection>,
     generation: &'a AtomicU64,
+    touched: &'a Mutex<Touched>,
+}
+
+impl WriteGuard<'_> {
+    /// Marca a conversa como alterada por esta escrita.
+    pub fn touch(&self, jid: &str) {
+        let mut t = self.touched.lock().unwrap_or_else(|e| e.into_inner());
+        if !t.all {
+            t.jids.insert(jid.to_string());
+        }
+    }
+
+    /// Marca todas as conversas (a escrita pode ter mexido em qualquer uma).
+    pub fn touch_all(&self) {
+        let mut t = self.touched.lock().unwrap_or_else(|e| e.into_inner());
+        t.all = true;
+        t.jids.clear();
+    }
 }
 
 impl Deref for WriteGuard<'_> {
@@ -121,7 +150,7 @@ impl Store {
             tune(&c)?;
             readers.push(Mutex::new(c));
         }
-        Ok(Self { path: path.to_string(), writer: Mutex::new(writer), readers, next: AtomicUsize::new(0), generation: AtomicU64::new(0), chats_cache: Mutex::new(None), json_cache: Mutex::new(HashMap::new()), ai_totals: Mutex::new(None) })
+        Ok(Self { path: path.to_string(), writer: Mutex::new(writer), readers, next: AtomicUsize::new(0), generation: AtomicU64::new(0), chats_cache: Mutex::new(None), json_cache: Mutex::new(HashMap::new()), ai_totals: Mutex::new(None), touched: Mutex::new(Touched::default()), keep_archived: AtomicBool::new(true) })
     }
 
     pub fn path(&self) -> &str {
@@ -142,7 +171,7 @@ impl Store {
     pub fn write(&self) -> WriteGuard<'_> {
         let conn = self.writer.lock().unwrap_or_else(|e| e.into_inner());
         self.generation.fetch_add(1, AtomicOrdering::SeqCst);
-        WriteGuard { conn, generation: &self.generation }
+        WriteGuard { conn, generation: &self.generation, touched: &self.touched }
     }
 
     /// Resposta JSON de leitura reaproveitada até a próxima escrita (mensagens, busca).
@@ -185,6 +214,19 @@ impl Store {
         let json: Arc<[u8]> = serde_json::to_vec(&list)?.into();
         *self.chats_cache.lock().unwrap() = Some(ChatsCache { generation, limit, expires_at, json: json.clone() });
         Ok(json)
+    }
+
+    /// Conversas tocadas por escritas desde a última chamada (e zera o registro).
+    pub fn take_touched(&self) -> Touched {
+        std::mem::take(&mut *self.touched.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    pub fn keep_archived(&self) -> bool {
+        self.keep_archived.load(AtomicOrdering::Relaxed)
+    }
+
+    pub fn set_keep_archived(&self, keep: bool) {
+        self.keep_archived.store(keep, AtomicOrdering::Relaxed);
     }
 
     /// Transação na conexão de escrita.
@@ -447,7 +489,7 @@ fn setup_search(conn: &Connection) -> Result<()> {
 
 // ---- linhas → tipos da tela
 
-fn opt_i64<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<i64>> {
+pub(crate) fn opt_i64<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<i64>> {
     use rusqlite::types::ValueRef;
     Ok(match r.get_ref(name)? {
         ValueRef::Null => None,
@@ -458,7 +500,7 @@ fn opt_i64<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<i
     })
 }
 
-fn opt_f64<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<f64>> {
+pub(crate) fn opt_f64<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<f64>> {
     use rusqlite::types::ValueRef;
     Ok(match r.get_ref(name)? {
         ValueRef::Null => None,
@@ -469,7 +511,7 @@ fn opt_f64<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<f
     })
 }
 
-fn opt_str<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<String>> {
+pub(crate) fn opt_str<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<String>> {
     use rusqlite::types::ValueRef;
     Ok(match r.get_ref(name)? {
         ValueRef::Null => None,
@@ -480,11 +522,11 @@ fn opt_str<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<S
     })
 }
 
-fn is_one<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<bool> {
+pub(crate) fn is_one<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<bool> {
     Ok(matches!(r.get_ref(name)?, rusqlite::types::ValueRef::Integer(1)))
 }
 
-fn non_empty(s: Option<String>) -> Option<String> {
+pub(crate) fn non_empty(s: Option<String>) -> Option<String> {
     s.filter(|s| !s.is_empty())
 }
 
@@ -627,7 +669,7 @@ fn parse_pending_draft(raw: Option<&str>) -> Option<PendingDraftSummary> {
     })
 }
 
-fn truthy(v: &Value) -> bool {
+pub(crate) fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,
