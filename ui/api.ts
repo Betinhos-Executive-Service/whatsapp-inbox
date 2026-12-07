@@ -287,7 +287,8 @@ export type AppState = {
   /** Transcrição de áudio (Groq Whisper). */
   groq: { configured: boolean; fromEnv: boolean; autoTranscribe: boolean; autoSummarize: boolean };
   /** Tradução de mensagens: idioma padrão (ISO 639-1), opção geral e lista de idiomas aceitos com nomes em pt-BR. */
-  translate: { lang: string; auto: boolean; languages: Record<string, string> };
+  /** Ausente no servidor Rust (app Tauri) enquanto ele não traduz: a UI esconde a tradução. */
+  translate?: { lang: string; auto: boolean; languages: Record<string, string> };
   labels: Label[];
 };
 

@@ -2190,6 +2190,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   useEffect(() => {
     let alive = true;
     setChatLang(null);
+    // Servidor sem tradução (app Tauri): não há rota do idioma da conversa.
+    if (!translateCfg) return;
     api
       .chatLanguage(chat.jid)
       .then((r) => alive && setChatLang(r.lang))
