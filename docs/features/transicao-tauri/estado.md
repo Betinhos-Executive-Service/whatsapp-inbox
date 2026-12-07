@@ -3,11 +3,11 @@
 - Nível: 2 (release, instalador e troca do app de todos os usuários)
 - Etapa: 6 de 7 Revisar e verificar
 - Próximo passo: piloto na máquina do Renan (artefato `instalador-tauri-windows` do PR #160) · com Renan
-- Branch e PR: t3/transicao-tauri (empilhada sobre t3/reescrita-rust-performance, PR #159) · PR #160 (rascunho)
+- Branch e PR: t3/transicao-tauri-main (da main) · PR #160 foi mergeado em t3/reescrita-rust-performance depois que o #159 já estava na main; a transição volta à main por um PR novo (rascunho até o piloto)
 - Protótipo: sem protótipo
 - Go: 07/12/2026 08:25 por Renan (card)
 - PROD: ainda não
-- Atualizado: 07/12/2026 09:07
+- Atualizado: 07/12/2026 09:11
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
