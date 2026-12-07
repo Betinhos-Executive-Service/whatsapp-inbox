@@ -27,9 +27,7 @@ pub const MAX_ACCOUNTS: usize = 9;
 const MAX_NAME: usize = 40;
 const FILE: &str = "accounts.json";
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
+use crate::now_ms;
 
 /// Nome limpo e curto; vazio vira o padrão.
 pub fn clean_name(name: &str, fallback: &str) -> String {

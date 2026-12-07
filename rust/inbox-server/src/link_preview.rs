@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use regex::{Captures, Regex};
 use serde_json::{Value, json};
+use inbox_core::js::{js_trim, slice_utf16};
 use url::{Host, Url};
 
 const MAX_HTML: usize = 512 * 1024;
@@ -127,21 +128,7 @@ static RE_ATTR: LazyLock<HashMap<&'static str, Regex>> = LazyLock::new(|| {
 static RE_JPEG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)image/jpe?g").unwrap());
 static RE_END_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)</head>").unwrap());
 
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
-}
 
-/// Primeiros `n` code units UTF-16 (o `slice(0, n)` do JS), sem partir um caractere ao meio.
-fn slice_utf16(s: &str, n: usize) -> &str {
-    let mut units = 0;
-    for (i, c) in s.char_indices() {
-        units += c.len_utf16();
-        if units > n {
-            return &s[..i];
-        }
-    }
-    s
-}
 
 /// `String.fromCodePoint`: `None` (RangeError no JS) acima de U+10FFFF; substituto solto vira U+FFFD.
 fn code_point(n: Option<u32>) -> Option<char> {
@@ -246,8 +233,8 @@ enum Hop {
 
 /// Um pedido GET sem seguir redirecionamento; o destino do redirecionamento é revalidado por `safe_url`.
 fn get_once(url: &Url, accept: &str, remaining: Duration) -> Result<Hop, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().max_redirects(0).max_redirects_will_error(false).http_status_as_error(false).build().into();
-    let mut req = agent.get(url.as_str()).header("accept", accept);
+    static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| ureq::Agent::config_builder().max_redirects(0).max_redirects_will_error(false).http_status_as_error(false).build().into());
+    let mut req = AGENT.get(url.as_str()).header("accept", accept);
     if accept.starts_with("text/html") {
         req = req.header("user-agent", USER_AGENT).header("accept-language", "pt-BR,pt;q=0.9,en;q=0.8");
     }
@@ -341,9 +328,8 @@ pub(crate) fn fetch_thumbnail(raw: &str) -> Option<Vec<u8>> {
 }
 
 /// Prévia completa do primeiro link do texto (bloqueante; o chamador limita a espera a `SEND_WAIT`).
-pub(crate) fn send_preview(text: &str) -> Option<inbox_core::wa::LinkPreview> {
-    let (matched, url) = first_url(text)?;
-    let p = fetch_preview(&url).ok()??;
+fn send_preview(matched: String, url: &str) -> Option<inbox_core::wa::LinkPreview> {
+    let p = fetch_preview(url).ok()??;
     let s = |k: &str| p.get(k).and_then(Value::as_str).map(String::from);
     let jpeg_thumbnail = s("image").and_then(|img| fetch_thumbnail(&img));
     Some(inbox_core::wa::LinkPreview { canonical_url: s("url")?, matched_text: matched, title: s("title")?, description: s("description").filter(|d| !d.is_empty()), jpeg_thumbnail })
@@ -351,11 +337,8 @@ pub(crate) fn send_preview(text: &str) -> Option<inbox_core::wa::LinkPreview> {
 
 /// `send_preview` com no máximo 3,5 s de espera; falha ou demora envia sem prévia.
 pub(crate) async fn send_preview_async(text: &str) -> Option<inbox_core::wa::LinkPreview> {
-    if first_url(text).is_none() {
-        return None;
-    }
-    let text = text.to_owned();
-    tokio::time::timeout(SEND_WAIT, tokio::task::spawn_blocking(move || send_preview(&text))).await.ok()?.ok()?
+    let (matched, url) = first_url(text)?;
+    tokio::time::timeout(SEND_WAIT, tokio::task::spawn_blocking(move || send_preview(matched, &url))).await.ok()?.ok()?
 }
 
 #[cfg(test)]

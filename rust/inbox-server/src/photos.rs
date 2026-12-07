@@ -144,8 +144,8 @@ impl Photos {
 
 async fn download(url: String) -> anyhow::Result<Vec<u8>> {
     tokio::task::spawn_blocking(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).build().into();
-        let mut res = agent.get(&url).call()?;
+        static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).build().into());
+        let mut res = AGENT.get(&url).call()?;
         Ok(res.body_mut().with_config().limit(20 * 1024 * 1024).read_to_vec()?)
     })
     .await?

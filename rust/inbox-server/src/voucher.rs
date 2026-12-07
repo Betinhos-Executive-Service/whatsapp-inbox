@@ -50,9 +50,7 @@ pub(crate) struct Voucher {
 // ---- validação (mensagens do zod 4) ----
 
 /// `trim()` do JS.
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
-}
+use inbox_core::js::js_trim;
 
 fn type_name(v: Option<&Value>) -> &'static str {
     match v {

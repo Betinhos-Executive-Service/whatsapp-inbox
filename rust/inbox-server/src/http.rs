@@ -109,12 +109,21 @@ fn token_matches(given: &[u8], token: &[u8]) -> bool {
     given.iter().zip(token).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
+/// Evento compartilhado entre os clientes do SSE sem copiar o texto para cada um.
+struct SseChunk(Arc<str>);
+
+impl AsRef<[u8]> for SseChunk {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+}
+
 /// `/api/events`: primeiro o estado, depois cada evento (SSE).
 pub fn events(app: &Shared) -> Response {
     let first = format!("event: state\ndata: {}\n\n", serde_json::to_string(&app.public_state()).unwrap_or_default());
     let rx = BroadcastStream::new(app.events.subscribe());
     let stream = tokio_stream::once(Ok::<Bytes, Infallible>(Bytes::from(first)))
-        .chain(rx.filter_map(|m| m.ok().map(|s| Ok::<Bytes, Infallible>(Bytes::from(s.as_bytes().to_vec())))));
+        .chain(rx.filter_map(|m| m.ok().map(|s| Ok::<Bytes, Infallible>(Bytes::from_owner(SseChunk(s))))));
     let mut res = Response::new(Body::from_stream(stream));
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));

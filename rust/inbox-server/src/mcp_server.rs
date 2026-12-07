@@ -195,12 +195,7 @@ fn fail(e: impl std::fmt::Display) -> Tool {
     Tool { content: vec![json!({ "type": "text", "text": format!("Erro: {e}") })], error: true }
 }
 
-fn slice16(s: &str, n: usize) -> String {
-    if s.encode_utf16().count() <= n {
-        return s.to_string();
-    }
-    String::from_utf16_lossy(&s.encode_utf16().take(n).collect::<Vec<_>>())
-}
+use inbox_core::js::slice_utf16_lossy as slice16;
 
 /// Dias desde 1970 para (ano, mês, dia) civil (algoritmo de Howard Hinnant).
 fn civil(days: i64) -> (i64, i64, i64) {

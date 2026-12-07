@@ -85,21 +85,8 @@ fn prefix_of(media: &ExportMedia) -> &'static str {
 }
 
 /// `trim()` do JS: espaço em branco do JS (inclui U+FEFF, não inclui U+0085).
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
-}
 
-/// Primeiros `n` code units UTF-16 (o `slice(0, n)` do JS), sem partir um caractere ao meio.
-fn slice_utf16(s: &str, n: usize) -> &str {
-    let mut units = 0;
-    for (i, c) in s.char_indices() {
-        units += c.len_utf16();
-        if units > n {
-            return &s[..i];
-        }
-    }
-    s
-}
+use inbox_core::js::{js_trim, slice_utf16};
 
 static INVALID_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[<>:"/\\|?*\x00-\x1f]"#).unwrap());
 static TRAILING_DOTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[. ]+$").unwrap());
@@ -210,18 +197,7 @@ pub(crate) fn export_file_name(chat_name: &str, with_media: bool) -> String {
     format!("{}.{}", clean_name(&format!("Conversa do WhatsApp com {chat_name}")), if with_media { "zip" } else { "txt" })
 }
 
-/// `encodeURIComponent` do JS.
-pub(crate) fn encode_uri_component(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
+pub(crate) use inbox_core::js::encode_uri_component;
 
 /// Valor do cabeçalho `content-disposition` da rota de export (`filename` ASCII e `filename*` UTF-8).
 pub(crate) fn content_disposition(file_name: &str) -> String {

@@ -1,14 +1,6 @@
 //! Equivalentes de JavaScript usados nos prompts: fatiar por unidades UTF-16, `\s`, `trim` e datas de Brasília.
 
-/// `\s` do JavaScript: espaços do Unicode e BOM, sem o NEL (U+0085).
-pub fn is_js_space(c: char) -> bool {
-    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
-}
-
-/// `String.prototype.trim`.
-pub fn trim(s: &str) -> &str {
-    s.trim_matches(is_js_space)
-}
+pub use inbox_core::js::{encode_uri_component, is_js_space, js_trim as trim, now_ms};
 
 /// `s.replace(/\s+/g, " ")`.
 pub fn collapse_ws(s: &str) -> String {
@@ -30,22 +22,7 @@ pub fn collapse_ws(s: &str) -> String {
 
 /// `s.slice(0, n)`: n unidades UTF-16. Meio de um par substituto (emoji) é descartado, pois uma metade solta não existe em UTF-8.
 pub fn slice(s: &str, n: usize) -> String {
-    let mut units = 0usize;
-    let mut out = String::new();
-    for c in s.chars() {
-        let w = c.len_utf16();
-        if units + w > n {
-            break;
-        }
-        units += w;
-        out.push(c);
-    }
-    out
-}
-
-/// `s.slice(0, n)` já aparado: atalho de `trim` + `slice`.
-pub fn trim_slice(s: &str, n: usize) -> String {
-    slice(trim(s), n)
+    inbox_core::js::slice_utf16(s, n).to_string()
 }
 
 /// Brasília não tem horário de verão desde 2019: fixo em UTC-3.
@@ -105,10 +82,6 @@ pub fn hora(ms: i64) -> String {
     format!("{:02}:{:02}", c.hour, c.minute)
 }
 
-/// Instante atual (ms).
-pub fn now_ms() -> i64 {
-    inbox_core::js::now_ms()
-}
 
 /// Número como o `JSON.stringify` do JS o escreve (2 e não 2.0).
 pub fn num(n: f64) -> serde_json::Value {
@@ -203,15 +176,3 @@ pub fn parse_iso(s: &str) -> Option<i64> {
     Some(ms)
 }
 
-/// `encodeURIComponent`.
-pub fn encode_uri_component(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}

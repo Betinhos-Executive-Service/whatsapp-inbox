@@ -190,13 +190,6 @@ pub struct ClaudeCfg {
     pub api_key: Option<String>,
 }
 
-impl ClaudeCfg {
-    /// Modelo efetivamente usado, para o registro de uso.
-    pub fn used_model(&self) -> String {
-        if self.options.backend == Backend::Api { claude_api_id(&self.model).into() } else { format!("claude-{}", self.model) }
-    }
-}
-
 /// Ferramentas próprias do agente: `disallowed` vence permissões globais do Claude Code.
 #[derive(Clone, Debug)]
 pub struct AgentTools {
@@ -220,12 +213,6 @@ impl Claude {
     pub fn new(client: Client, cwd: impl Into<PathBuf>) -> Self {
         Self { client, cwd: cwd.into(), runner: Arc::new(ProcessRunner), bin: Arc::new(find_claude_bin), api_base: None, retry: Retry::anthropic(2) }
     }
-    pub fn with_runner(mut self, runner: Arc<dyn ClaudeRun>, bin: Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>) -> Self {
-        self.runner = runner;
-        self.bin = bin;
-        self
-    }
-
     /// Há `claude` instalado neste PC (o `!!findClaudeBin()` do estado de IA).
     pub fn has_bin(&self) -> bool {
         (self.bin)().is_some()

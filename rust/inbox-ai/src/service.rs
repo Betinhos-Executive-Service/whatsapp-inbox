@@ -805,9 +805,6 @@ impl Ai {
     pub fn usage(&self, days: Option<i64>, provider: Option<&str>) -> Result<inbox_core::inputs::AiUsageSummary> {
         Ok(self.store.ai_usage_summary(days.map(|d| now_ms() - d * 86_400_000), self.usd_brl(), provider)?)
     }
-    pub fn set_usd_brl(&self, rate: Option<f64>) -> Result<()> {
-        self.store.set_setting("usd_brl", rate.map(crate::js::fmt_num).as_deref())
-    }
     pub fn set_provider(&self, provider: &str) -> Result<()> {
         self.store.set_setting("ai_provider", Some(provider))?;
         self.broadcast_state();

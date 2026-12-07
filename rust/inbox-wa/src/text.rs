@@ -423,16 +423,7 @@ fn context_info<'a>(c: &'a wa::Message, t: &str) -> Option<&'a wa::ContextInfo> 
 }
 
 /// `slice(0, n)` do JavaScript (unidades UTF-16), sem partir um caractere.
-pub fn slice_utf16(s: &str, n: usize) -> &str {
-    let mut units = 0;
-    for (i, ch) in s.char_indices() {
-        units += ch.len_utf16();
-        if units > n {
-            return &s[..i];
-        }
-    }
-    s
-}
+pub use inbox_core::js::slice_utf16;
 
 pub fn extract_context(c: &wa::Message) -> MessageContext {
     let mut out = MessageContext::default();
@@ -522,21 +513,6 @@ pub fn call_text(c: &CallInfo) -> String {
             _ => what,
         },
     }
-}
-
-/// Extra de ligação montado no whatsapp.ts (aviso de perdida e `onCall`): ordem video, group, outcome, seconds, outgoing.
-pub fn call_extra_json(c: &CallInfo) -> String {
-    #[derive(Serialize)]
-    struct J<'a> {
-        #[serde(rename = "type")]
-        t: &'a str,
-        video: bool,
-        group: bool,
-        outcome: CallOutcome,
-        seconds: Option<i64>,
-        outgoing: bool,
-    }
-    serde_json::to_string(&J { t: "call", video: c.video, group: c.group, outcome: c.outcome, seconds: c.seconds, outgoing: c.outgoing }).unwrap_or_default()
 }
 
 // ---- dados ricos

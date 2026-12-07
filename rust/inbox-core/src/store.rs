@@ -189,8 +189,9 @@ impl Drop for WriteGuard<'_> {
             } else if !t.all {
                 t.jids.extend(p.jids);
             }
+            // Só escrita com efeito invalida a busca e a lista: configuração e escrita vazia (lembretes a cada 30 s) não.
+            self.generation.fetch_add(1, AtomicOrdering::SeqCst);
         }
-        self.generation.fetch_add(1, AtomicOrdering::SeqCst);
     }
 }
 
@@ -254,7 +255,6 @@ impl Store {
 
     pub fn write(&self) -> WriteGuard<'_> {
         let conn = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        self.generation.fetch_add(1, AtomicOrdering::SeqCst);
         let changes_before = conn.total_changes() as i64;
         WriteGuard { conn, generation: &self.generation, touched: &self.touched, versions: &self.versions, pending: RefCell::new(Touched::default()), marked: Cell::new(false), changes_before }
     }

@@ -102,12 +102,7 @@ fn num_or(s: Option<&str>, fallback: f64) -> f64 {
 }
 
 /// `slice(0, n)` em unidades UTF-16.
-fn slice16(s: &str, n: usize) -> String {
-    if s.encode_utf16().count() <= n {
-        return s.to_string();
-    }
-    String::from_utf16_lossy(&s.encode_utf16().take(n).collect::<Vec<_>>())
-}
+use inbox_core::js::slice_utf16_lossy as slice16;
 
 /// `decodeURIComponent`: sequência malformada vira o 500 "URI malformed" do Node.
 fn decode(s: &str) -> R<String> {

@@ -3,7 +3,7 @@
 use inbox_core::Store;
 use serde_json::{Map, Value, json};
 
-pub fn defaults() -> Map<String, Value> {
+static DEFAULTS: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::new(|| {
     let v = json!({
         "notifyEnabled": true,
         "notifySound": true,
@@ -22,6 +22,10 @@ pub fn defaults() -> Map<String, Value> {
         "useClaudeAgent": true,
     });
     v.as_object().cloned().unwrap()
+});
+
+pub fn defaults() -> Map<String, Value> {
+    DEFAULTS.clone()
 }
 
 fn valid_hhmm(v: &Value) -> bool {
@@ -44,7 +48,7 @@ pub fn valid(key: &str, v: &Value) -> bool {
     match key {
         "quietStart" | "quietEnd" => valid_hhmm(v),
         "theme" => matches!(v.as_str(), Some("system" | "light" | "dark")),
-        k if defaults().contains_key(k) => v.is_boolean(),
+        k if DEFAULTS.contains_key(k) => v.is_boolean(),
         _ => false,
     }
 }

@@ -157,8 +157,9 @@ fn download_sync(r: &MediaRef) -> anyhow::Result<Vec<u8>> {
         (_, Some(p)) => format!("{HOST}{p}"),
         _ => anyhow::bail!("A mídia não tem endereço de download."),
     };
-    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
-    let mut res = agent.get(&url).header("origin", "https://web.whatsapp.com").call()?;
+    // Um agente só: reaproveita as conexões com o CDN do WhatsApp entre downloads.
+    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| ureq::Agent::config_builder().http_status_as_error(false).build().into());
+    let mut res = AGENT.get(&url).header("origin", "https://web.whatsapp.com").call()?;
     let status = res.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(MediaStatus(status).into());

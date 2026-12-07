@@ -199,18 +199,6 @@ pub fn guard_draft(draft: &str, conversation: &str) -> String {
     out
 }
 
-/// O rascunho é (quase) igual a algo que eu já mandei nesta conversa?
-pub fn repeats_mine(draft: &str, mine: &[String]) -> bool {
-    let d = fold(draft);
-    if d.is_empty() {
-        return true;
-    }
-    mine.iter().any(|m| {
-        let t = fold(m);
-        t.encode_utf16().count() > 10 && (d == t || d.contains(&t) || t.contains(&d))
-    })
-}
-
 static RESUMO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)RESUMO\s*:\s*").unwrap());
 static PEDIDO_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)PEDIDO\s*:\s*").unwrap());
 static PEDIDO_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*PEDIDO\s*:").unwrap());

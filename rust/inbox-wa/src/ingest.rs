@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use anyhow::Result;
 use base64::Engine;
@@ -62,9 +62,7 @@ pub const PENDING: i64 = 1;
 pub const SERVER_ACK: i64 = 2;
 pub const READ: i64 = 4;
 
-pub fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
-}
+pub use inbox_core::js::now_ms;
 
 /// Fim do silêncio vindo do celular: 0 = não silenciada; negativo = sempre.
 pub fn muted_until_of(end: i64) -> Option<i64> {

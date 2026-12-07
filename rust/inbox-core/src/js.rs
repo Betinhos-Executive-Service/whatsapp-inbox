@@ -87,7 +87,46 @@ pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-/// `String.prototype.trim` do JavaScript: espaços do Unicode e BOM, mas não o NEL (U+0085) que o Rust também corta.
+/// `\s` do JavaScript: espaços do Unicode e BOM, sem o NEL (U+0085) que o Rust também considera espaço.
+pub fn is_js_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
+/// `String.prototype.trim` do JavaScript.
 pub fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+    s.trim_matches(is_js_space)
+}
+
+/// Primeiros `n` code units UTF-16 (o `slice(0, n)` do JS), sem partir um caractere ao meio.
+pub fn slice_utf16(s: &str, n: usize) -> &str {
+    let mut units = 0;
+    for (i, c) in s.char_indices() {
+        units += c.len_utf16();
+        if units > n {
+            return &s[..i];
+        }
+    }
+    s
+}
+
+/// `slice(0, n)` que, como o JS, deixa a metade de um par substituto cortado (vira U+FFFD).
+pub fn slice_utf16_lossy(s: &str, n: usize) -> String {
+    let units: Vec<u16> = s.encode_utf16().take(n + 1).collect();
+    if units.len() <= n {
+        return s.to_string();
+    }
+    String::from_utf16_lossy(&units[..n])
+}
+
+/// `encodeURIComponent` do JS.
+pub fn encode_uri_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
