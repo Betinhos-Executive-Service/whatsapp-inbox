@@ -27,6 +27,10 @@ test("aparência: padrão de quem já tinha preferências salvas, gravação e v
   assert.deepEqual([next.accent, next.textSize, next.density, next.corners, next.reduceMotion, next.notifySound], ["green", "large", "compact", "square", true, false]);
   assert.equal(prefsSchema.partial().safeParse({ accent: "teal" }).success, false);
   assert.equal(prefsSchema.partial().safeParse({ textSize: "huge" }).success, false);
+  assert.equal(old.uiStyle, "classic");
+  savePrefs(s, { uiStyle: "glass" });
+  assert.equal(readPrefs(s).uiStyle, "glass");
+  assert.equal(prefsSchema.partial().safeParse({ uiStyle: "neon" }).success, false);
 });
 
 test("horário de silêncio no fuso de São Paulo, inclusive atravessando a meia-noite", () => {

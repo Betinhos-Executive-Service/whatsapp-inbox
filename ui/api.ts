@@ -6,6 +6,7 @@ export type ClaudeModel = "sonnet" | "opus" | "fable" | "haiku";
 export type ClaudeEffort = "default" | "low" | "medium" | "high" | "xhigh" | "max";
 export type ClaudeOptions = { backend: "plan" | "api"; effort: ClaudeEffort; contextMessages: number; messageChars: number };
 export type Theme = "system" | "light" | "dark";
+export type UiStyle = "classic" | "minimal" | "glass";
 export type Accent = "blue" | "green" | "purple" | "orange" | "graphite";
 export type TextSize = "small" | "normal" | "large";
 export type Density = "comfortable" | "compact";
@@ -282,6 +283,7 @@ export type Prefs = {
   startWithWindows: boolean;
   startMinimized: boolean;
   theme: Theme;
+  uiStyle: UiStyle;
   accent: Accent;
   textSize: TextSize;
   density: Density;

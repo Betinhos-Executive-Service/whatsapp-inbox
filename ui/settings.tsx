@@ -1,6 +1,6 @@
 import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Radar, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type QuickReply, type Theme, type Accent, type TextSize, type Density, type Corners } from "./api.ts";
+import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type QuickReply, type Theme, type UiStyle, type Accent, type TextSize, type Density, type Corners } from "./api.ts";
 import { desktop, useAccount, type ReleaseInfo, type UpdateState } from "./desktop.ts";
 import { publishAi, useAiStatus } from "./ai-state.ts";
 import { ClaudeOptionsPanel, DeepSeekOptionsPanel, JevContextField } from "./ai-options.tsx";
@@ -37,6 +37,11 @@ const THEMES: { id: Theme; label: string; icon: ReactNode }[] = [
   { id: "system", label: "Sistema", icon: <Monitor size={16} aria-hidden /> },
   { id: "light", label: "Claro", icon: <Sun size={16} aria-hidden /> },
   { id: "dark", label: "Escuro", icon: <Moon size={16} aria-hidden /> },
+];
+const UI_STYLES: { id: UiStyle; label: string; hint: string }[] = [
+  { id: "classic", label: "Clássico", hint: "O visual de sempre." },
+  { id: "minimal", label: "Minimalista", hint: "Branco, linhas finas, sem balões." },
+  { id: "glass", label: "Vidro", hint: "Painéis translúcidos e flutuantes." },
 ];
 const ACCENTS: { id: Accent; label: string }[] = [
   { id: "blue", label: "Azul" },
@@ -631,6 +636,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   }, [open, prefs, state.prefs]);
 
   const setPref = <K extends keyof Prefs>(k: K, v: Prefs[K]) => setPrefs((p) => ({ ...p, [k]: v }));
+  const lightOnly = prefs.uiStyle === "minimal";
   const quietOn = !!(prefs.quietStart && prefs.quietEnd);
   const dirty =
     !sameLabels(labels, state.labels) || aiText !== savedAiText || !sameQuick(quick, savedQuick) || !samePrefs(prefs, state.prefs) || key.trim() !== "" || removeKey || dsKey.trim() !== "" || removeDsKey || groqKey.trim() !== "" || removeGroqKey || autoTranscribe !== state.groq.autoTranscribe || autoSummarize !== state.groq.autoSummarize || auto !== state.jev.autoClassify || classifier !== state.classifier.provider;
@@ -854,11 +860,30 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
           {tab === "aparencia" && (
             <>
               <section className="surface stack">
+                <h3 className="eyebrow">Estilo</h3>
+                <div className="style-cards" role="radiogroup" aria-label="Estilo">
+                  {UI_STYLES.map((s) => (
+                    <label key={s.id} className="style-card">
+                      <input type="radio" name="ui-style" className="sr-only" aria-label={s.label} checked={prefs.uiStyle === s.id} onChange={() => setPref("uiStyle", s.id)} />
+                      <span className={`style-card__thumb style-card__thumb--${s.id}`} aria-hidden>
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                      <span className="style-card__label">{s.label}</span>
+                      <span className="hint">{s.hint}</span>
+                    </label>
+                  ))}
+                </div>
+                <p className="hint">Muda o visual e o layout do app inteiro. As funções continuam as mesmas.</p>
+              </section>
+              <section className="surface stack">
                 <h3 className="eyebrow">Tema</h3>
                 <SegmentedControl
                   aria-label="Tema"
                   options={THEMES.map((t) => ({
                     value: t.id,
+                    disabled: lightOnly,
                     label: (
                       <>
                         {t.icon}
@@ -866,10 +891,10 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                       </>
                     ),
                   }))}
-                  value={prefs.theme}
+                  value={lightOnly ? "light" : prefs.theme}
                   onChange={(id) => setPref("theme", id)}
                 />
-                <p className="hint">{prefs.theme === "system" ? "Acompanha o modo claro ou escuro do sistema." : "Vale só para este computador."}</p>
+                <p className="hint">{lightOnly ? "O estilo Minimalista é sempre claro." : prefs.theme === "system" ? "Acompanha o modo claro ou escuro do sistema." : "Vale só para este computador."}</p>
               </section>
               <section className="surface stack">
                 <h3 className="eyebrow">Cor de destaque</h3>

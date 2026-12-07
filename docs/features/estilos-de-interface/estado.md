@@ -1,13 +1,13 @@
 # Estilos de interface
 
 - Nível: 2 (pedido vago, várias telas)
-- Etapa: 4 de 7 Go
-- Próximo passo: Go no card · com você
+- Etapa: 5 de 7 Construir
+- Próximo passo: tarefas 2 (Minimalista) e 3 (Vidro) em paralelo · sozinho
 - Branch e PR: feat/estilos-de-interface (empilhada em t3/tela-configuracoes-tema-ui, PR #157) · ainda não
 - Protótipo: aprovado em 07/12/2026 (Minimalista e Vidro; `prototipos/`)
-- Go: pendente
+- Go: 07/12/2026 03:24 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 07/12/2026 03:24
+- Atualizado: 07/12/2026 03:27
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -27,7 +27,7 @@ App atual em `prints/antes-app-claro.png` e `prints/antes-app-escuro.png` (1440x
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
-| 1 | Pref `uiStyle`, `data-style` e seletor em cartões na aba Aparência (`server/prefs.ts`, `ui/api.ts`, `ui/theme.ts`, `ui/index.html`, `ui/settings.tsx`, `ui/app.css`, `tests/prefs.test.ts`) · Sonnet | - | Aparência → cartão de estilo → `data-style` muda e persiste ao recarregar | `pnpm test` de prefs + print do seletor | 2 | |
+| 1 | Pref `uiStyle`, `data-style` e seletor em cartões na aba Aparência (`server/prefs.ts`, `ui/api.ts`, `ui/theme.ts`, `ui/index.html`, `ui/settings.tsx`, `ui/app.css`, `tests/prefs.test.ts`) · Sonnet | - | Aparência → cartão de estilo → `data-style` muda e persiste ao recarregar | `pnpm test` de prefs + print do seletor | 2 | ok: `tests/prefs.test.ts` 3/3, `tsc` limpo, `prints/depois-seletor-estilo.png`; troca classic → minimal (tema claro, seletor de tema desabilitado) → glass → Descartar volta ao classic |
 | 2 | Estilo Minimalista, só claro, com seletor de tema desabilitado (CSS escopado; `ui/settings.tsx`, `ui/theme.ts`) · Sonnet | 1 | Cenários 3 a 6 da spec no Minimalista | prints: app, conversa, Configurações, 640px | 2 | |
 | 3 | Estilo Vidro, claro e escuro, com queda para opaco (CSS escopado) · Sonnet | 1 | Cenários 1, 2, 4 a 6 e 8 no Vidro | prints: claro, escuro, Configurações, 640px | 2 | |
 | 4 | Regressão do Clássico e `verificar-interface` com o passo dos estilos · Sonnet | 2, 3 | Cenário 7: Clássico igual aos prints de antes | comparação com `prints/antes-*` + `pnpm typecheck` e `pnpm test` no CI | 2 | |

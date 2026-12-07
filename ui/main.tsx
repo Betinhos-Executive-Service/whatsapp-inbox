@@ -110,6 +110,8 @@ import { desktop, useAccount } from "./desktop.ts";
 import { BADGE_FONT, badgeImage } from "./badge.ts";
 import "./ds/styles.css";
 import "./app.css";
+import "./styles/minimal.css";
+import "./styles/glass.css";
 
 declare const __APP_VERSION__: string;
 declare const __BUILD_DATE__: string;
@@ -3449,10 +3451,10 @@ function App() {
     if (theme) applyTheme(theme);
   }, [theme]);
 
-  const { accent, textSize, density, corners, reduceMotion } = prefs ?? {};
+  const { uiStyle, accent, textSize, density, corners, reduceMotion } = prefs ?? {};
   useEffect(() => {
     if (prefs) applyAppearance(prefs);
-  }, [accent, textSize, density, corners, reduceMotion]);
+  }, [uiStyle, accent, textSize, density, corners, reduceMotion]);
 
   /** Ajuste vindo da lista ou do atalho; arquivar avisa com "Desfazer", como no WhatsApp. */
   const patchChat = useCallback(

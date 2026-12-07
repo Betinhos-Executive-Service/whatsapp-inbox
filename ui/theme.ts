@@ -5,9 +5,11 @@ import type { Prefs, Theme } from "./api.ts";
 const KEY = "inbox:theme";
 const media = matchMedia("(prefers-color-scheme: dark)");
 let current: Theme = "system";
+// O estilo Minimalista é só claro: ignora o tema sem apagar a escolha.
+let lightOnly = false;
 
 function paint() {
-  const dark = current === "dark" || (current === "system" && media.matches);
+  const dark = !lightOnly && (current === "dark" || (current === "system" && media.matches));
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 media.addEventListener("change", () => current === "system" && paint());
@@ -32,8 +34,8 @@ export function storedTheme(): Theme {
 }
 
 /** Opções de interface além do tema. Viram data-* no <html>; o CSS faz o resto. */
-export type Appearance = Pick<Prefs, "accent" | "textSize" | "density" | "corners" | "reduceMotion">;
-export const DEFAULT_APPEARANCE: Appearance = { accent: "blue", textSize: "normal", density: "comfortable", corners: "rounded", reduceMotion: false };
+export type Appearance = Pick<Prefs, "uiStyle" | "accent" | "textSize" | "density" | "corners" | "reduceMotion">;
+export const DEFAULT_APPEARANCE: Appearance = { uiStyle: "classic", accent: "blue", textSize: "normal", density: "comfortable", corners: "rounded", reduceMotion: false };
 
 // Mesma chave lida pelo script do index.html antes da primeira pintura.
 const APPEARANCE_KEY = "inbox:appearance";
@@ -41,6 +43,7 @@ const APPEARANCE_KEY = "inbox:appearance";
 export function applyAppearance(prefs: Appearance) {
   // Campos ausentes (servidor de outra versão) caem no padrão em vez de virar "undefined".
   const a: Appearance = {
+    uiStyle: prefs.uiStyle ?? DEFAULT_APPEARANCE.uiStyle,
     accent: prefs.accent ?? DEFAULT_APPEARANCE.accent,
     textSize: prefs.textSize ?? DEFAULT_APPEARANCE.textSize,
     density: prefs.density ?? DEFAULT_APPEARANCE.density,
@@ -48,6 +51,9 @@ export function applyAppearance(prefs: Appearance) {
     reduceMotion: prefs.reduceMotion ?? DEFAULT_APPEARANCE.reduceMotion,
   };
   const d = document.documentElement.dataset;
+  d.style = a.uiStyle;
+  lightOnly = a.uiStyle === "minimal";
+  paint();
   d.accent = a.accent;
   d.textSize = a.textSize;
   d.density = a.density;
