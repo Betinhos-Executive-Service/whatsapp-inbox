@@ -11,3 +11,5 @@ rusqlite.workspace = true
 unicode-normalization.workspace = true
 icu_collator.workspace = true
 icu_locale_core.workspace = true
+async-trait.workspace = true
+tokio = { workspace = true, features = ["sync"] }

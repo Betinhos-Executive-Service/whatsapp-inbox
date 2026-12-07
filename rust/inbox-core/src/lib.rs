@@ -5,5 +5,6 @@ pub mod store;
 mod store_misc;
 mod store_write;
 pub mod types;
+pub mod wa;
 
 pub use store::Store;

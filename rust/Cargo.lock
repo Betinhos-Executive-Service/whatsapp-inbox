@@ -2021,11 +2021,13 @@ name = "inbox-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "icu_collator",
  "icu_locale_core",
  "rusqlite",
  "serde",
  "serde_json",
+ "tokio",
  "unicode-normalization",
 ]
 
