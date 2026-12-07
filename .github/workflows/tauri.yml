@@ -126,7 +126,7 @@ jobs:
           $wv = { @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*WhatsApp Inbox*' }) }
           for ($i = 0; $i -lt 30 -and (& $wv).Count; $i++) { Start-Sleep -Seconds 1 }
           & $wv | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
+          $env:INBOX_DEVTOOLS_PORT = '9222'
           $app = Start-Process -PassThru $novo
           $porta = $false
           for ($i = 0; $i -lt 60 -and -not $porta; $i++) {

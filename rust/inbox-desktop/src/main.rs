@@ -241,10 +241,22 @@ fn nav_allowed(url: &url::Url, port: Option<u16>) -> bool {
     local || (own && port.is_none())
 }
 
+/// Só para o teste do CI: com INBOX_DEVTOOLS_PORT, abre o DevTools do WebView2 nessa porta.
+/// O wry passa os próprios argumentos ao navegador, e a variável WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+/// é ignorada; por isso os padrões do wry são repetidos aqui. Todas as páginas da janela precisam dos mesmos.
+fn with_devtools_port<R: tauri::Runtime>(b: WebviewBuilder<R>) -> WebviewBuilder<R> {
+    match std::env::var("INBOX_DEVTOOLS_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
+        Some(port) => b.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port={port}"
+        )),
+        None => b,
+    }
+}
+
 fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
     let Some(window) = app.get_window("main") else { return };
     let (a1, a2) = (app.clone(), app.clone());
-    let builder = WebviewBuilder::new(label(id), url)
+    let builder = with_devtools_port(WebviewBuilder::new(label(id), url))
         .initialization_script(BRIDGE)
         .background_color(Color(240, 240, 240, 255))
         .on_navigation(move |u| {
@@ -1141,7 +1153,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .icon(icon)?
         .build()?;
     // A página do trilho de contas; só aparece com duas ou mais contas.
-    let rail = WebviewBuilder::new("rail", WebviewUrl::App("rail.html".into())).background_color(Color(0x0b, 0x12, 0x20, 255));
+    let rail = with_devtools_port(WebviewBuilder::new("rail", WebviewUrl::App("rail.html".into()))).background_color(Color(0x0b, 0x12, 0x20, 255));
     window.add_child(rail, LogicalPosition::new(0.0, 0.0), LogicalSize::new(RAIL_WIDTH, 820.0))?;
     let app2 = app.clone();
     window.on_window_event(move |event| match event {
