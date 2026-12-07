@@ -5,7 +5,7 @@
 // para o Tauri pelo mesmo feed, e o atualizador do Tauri (rust/inbox-desktop/src/updates.rs) lê o mesmo.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import * as esbuild from "esbuild";
 import { bumpVersion, copyHtml, root, uiOptions } from "./ui-build.mjs";
@@ -34,7 +34,6 @@ execFileSync("pnpm", ["exec", "tauri", "build", "--ci", "--bundles", linux ? "ap
 
 const bundle = resolve(root, "rust", "target", "release", "bundle", linux ? "appimage" : "nsis");
 const built = linux ? `WhatsApp Inbox_${build.version}_amd64.AppImage` : `WhatsApp Inbox_${build.version}_x64-setup.exe`;
-if (!(await readdir(bundle)).includes(built)) throw new Error(`${built} não encontrado em ${bundle}.`);
 
 const out = resolve(root, "release");
 await mkdir(out, { recursive: true });
@@ -44,7 +43,7 @@ await copyFile(resolve(bundle, built), installer);
 
 const bytes = await readFile(installer);
 const sha512 = createHash("sha512").update(bytes).digest("base64");
-const size = (await stat(installer)).size;
+const size = bytes.length;
 const feed = resolve(out, linux ? "latest-linux.yml" : "latest.yml");
 await writeFile(
   feed,

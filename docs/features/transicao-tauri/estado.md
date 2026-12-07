@@ -2,12 +2,12 @@
 
 - Nível: 2 (release, instalador e troca do app de todos os usuários)
 - Etapa: 6 de 7 Revisar e verificar
-- Próximo passo: prova no CI (workflow tauri) · sozinho
+- Próximo passo: piloto na máquina do Renan (artefato `instalador-tauri-windows` do PR #160) · com Renan
 - Branch e PR: t3/transicao-tauri (empilhada sobre t3/reescrita-rust-performance, PR #159) · PR #160 (rascunho)
 - Protótipo: sem protótipo
 - Go: 07/12/2026 08:25 por Renan (card)
 - PROD: ainda não
-- Atualizado: 07/12/2026 08:22
+- Atualizado: 07/12/2026 09:07
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -19,10 +19,10 @@
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
-| 1 | `tauri.conf.json` (versão, mainBinaryName, hooks NSIS, appimage) + `installer/tauri-hooks.nsh` | — | 2, 3, 4 | CI Windows | — | — |
-| 2 | `scripts/tauri.mjs` (`pnpm exe:tauri` / `release:tauri`): build UI, tauri build, renomear, latest*.yml, envio | 1 | 1 | `exe:tauri` no Linux local + CI | — | — |
-| 3 | `pr.yml`: instalador Tauri no PR + prova da migração (instala Electron v0.0.169, roda o Tauri por cima, confere) | 1, 2 | 2, 3, 4 | log e print do job | — | — |
-| 4 | `release.yml`: job `installer` usa Rust + `release:tauri` | 2 | 1 | revisão (só roda na main) | — | — |
+| 1 | `tauri.conf.json` (versão, mainBinaryName, hooks NSIS, appimage) + `installer/tauri-hooks.nsh` | — | 2, 3, 4 | CI Windows (run 47813117740) | 3 | ✅ Electron removido, 1 desinstalador, atalhos e Run limpos, dados preservados |
+| 2 | `scripts/tauri.mjs` (`pnpm exe:tauri` / `release:tauri`): build UI, tauri build, renomear, latest*.yml, envio | 1 | 1 | CI Windows e Linux | 3 | ✅ instalador e AppImage gerados, sha512/size do feed conferem |
+| 3 | `tauri.yml`: instalador Tauri no PR + prova da migração (instala Electron v0.0.169, roda o Tauri por cima, confere) | 1, 2 | 2, 3, 4 | log e print do job | 3 | ✅ app Tauri aberto após migrar e após Tauri → Tauri (print) |
+| 4 | `release.yml`: job `installer` usa Rust + `release:tauri` | 2 | 1 | revisão (só roda na main) | 1 | ✅ revisão Opus; mesmo script provado no CI |
 | 5 | Piloto | 1–4 | 5 | Renan | — | — |
 
 ## Pendências e fora de escopo

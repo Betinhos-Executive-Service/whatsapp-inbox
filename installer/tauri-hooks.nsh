@@ -14,7 +14,7 @@
   Sleep 1500
   IfFileExists "${ELECTRON_DIR}\Uninstall WhatsApp Inbox.exe" 0 electron_done
     ; _?= roda o desinstalador no lugar e espera; sem ele, o NSIS copia para o TEMP e volta na hora.
-    ExecWait `"${ELECTRON_DIR}\Uninstall WhatsApp Inbox.exe" /S _?=${ELECTRON_DIR}` $0
+    ExecWait `"${ELECTRON_DIR}\Uninstall WhatsApp Inbox.exe" /S _?=${ELECTRON_DIR}`
     RMDir /r "${ELECTRON_DIR}"
     !insertmacro RemoveElectronAutostart
   electron_done:

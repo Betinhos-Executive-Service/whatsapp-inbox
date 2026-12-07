@@ -152,7 +152,6 @@ jobs:
         run: pnpm exe:tauri
       - name: Conferir AppImage e feed
         run: |
-          test -x release/WhatsApp-Inbox.AppImage || chmod +x release/WhatsApp-Inbox.AppImage
           cat release/latest-linux.yml
           esperado=$(grep '^sha512:' release/latest-linux.yml | cut -d' ' -f2)
           real=$(openssl dgst -sha512 -binary release/WhatsApp-Inbox.AppImage | base64 -w0)
