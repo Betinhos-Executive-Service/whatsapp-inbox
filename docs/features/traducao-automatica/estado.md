@@ -1,11 +1,11 @@
 # Tradução automática de mensagens
 
 - Nível: 2 (servidor, IA, Configurações, conversa e campo de mensagem)
-- Etapa: 4 de 7 Go
-- Próximo passo: Go no card · com você
+- Etapa: 5 de 7 Construir
+- Próximo passo: tarefa 1 (servidor) · sozinho
 - Branch e PR: t3/traducao-automatica-mensagens · ainda não
 - Protótipo: sem protótipo (segue o visual da transcrição de áudio)
-- Go: pendente
+- Go: 07/12/2026 15:15 por Renan (clique no card)
 - PROD: ainda não
 - Atualizado: 07/12/2026 15:14
 
