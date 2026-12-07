@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>WhatsApp Inbox</title>
+<body style="font:15px 'Segoe UI',sans-serif;color:#0f172a;background:#f0f0f0;display:grid;place-items:center;height:100vh;margin:0">
+  <div style="max-width:420px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px">
+    <strong>Não foi possível iniciar esta conta.</strong>
+    <p id="m" style="color:#64748b"></p>
+    <p style="color:#64748b">Feche e abra o app de novo. Se continuar, remova a conta pelo clique direito no trilho.</p>
+  </div>
+  <script>document.getElementById("m").textContent = new URLSearchParams(location.search).get("m") ?? "";</script>
+</body>

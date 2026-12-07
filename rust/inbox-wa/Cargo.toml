@@ -1,0 +1,16 @@
+[package]
+name = "inbox-wa"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+inbox-core.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+base64 = "0.22"
+qrcodegen = "1.8"
+rand = "0.10"
+whatsapp-rust = { version = "0.8", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native"] }

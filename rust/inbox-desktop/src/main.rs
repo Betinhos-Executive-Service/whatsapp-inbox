@@ -1,0 +1,1325 @@
+//! App desktop do WhatsApp Inbox em Tauri 2 (substitui o Electron de `desktop/`). O servidor roda
+//! no mesmo processo (`inbox-server` como biblioteca), uma instância por conta; a janela mostra o
+//! trilho de contas e a página da conta ativa. Sem janela de console no Windows.
+#![windows_subsystem = "windows"]
+
+mod accounts;
+mod clipboard;
+mod files;
+mod platform;
+mod splash;
+mod texts;
+mod toast;
+mod updates;
+mod walink;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use accounts::{Account, MAX_ACCOUNTS, Registry};
+use inbox_server::{Config, Running, app::Shared};
+use serde_json::{Value, json};
+use tauri::image::Image;
+use tauri::menu::{ContextMenu, Menu, MenuBuilder, MenuItemBuilder, CheckMenuItemBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::{NewWindowResponse, WebviewBuilder};
+use tauri::window::{Color, WindowBuilder};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_opener::OpenerExt;
+use texts::UnreadCounter;
+use toast::Action;
+use walink::WaLink;
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+const PRODUCT: &str = "WhatsApp Inbox";
+const RAIL_WIDTH: f64 = 72.0;
+const BRIDGE: &str = include_str!("bridge.js");
+const ICON: &[u8] = include_bytes!("../icons/icon.png");
+const VERSION: &str = env!("INBOX_VERSION");
+/// Limite de arquivos numa cópia só.
+const MAX_COPY_FILES: usize = 100;
+
+pub fn now_ms() -> u64 {
+    inbox_core::js::now_ms() as u64
+}
+
+struct Inst {
+    account: Account,
+    running: Option<Running>,
+    state: Option<Shared>,
+    origin: Option<String>,
+    status: Option<String>,
+    me: Option<String>,
+    syncing: bool,
+    error: Option<String>,
+    unread: u32,
+}
+
+struct Ctx {
+    user_data: PathBuf,
+    dist: PathBuf,
+    hidden: bool,
+    wa_disabled: bool,
+    registry: Mutex<Registry>,
+    insts: Mutex<HashMap<String, Inst>>,
+    counter: Mutex<UnreadCounter>,
+    /// Linux: id do toast vivo de cada conversa (chave conta:jid), para a mensagem seguinte substituí-lo.
+    toasts: Mutex<HashMap<String, u32>>,
+    /// Link esperando a página da conta buscar: ela pode estar carregando, e com o app aberto pelo
+    /// próprio link o WhatsApp ainda não conectou (sem conexão não dá para achar o número).
+    pending_link: Mutex<Option<(String, WaLink)>>,
+    quitting: AtomicBool,
+    tray_hint: AtomicBool,
+    badge_draw: AtomicU64,
+    updates: OnceLock<Arc<updates::Updates>>,
+}
+
+fn ctx(app: &AppHandle) -> Arc<Ctx> {
+    app.state::<Arc<Ctx>>().inner().clone()
+}
+
+fn label(id: &str) -> String {
+    format!("acct-{id}")
+}
+
+// ---- envio de eventos para as páginas
+
+fn emit(app: &AppHandle, id: &str, channel: &str, payload: &Value) {
+    if let Some(wv) = app.get_webview(&label(id)) {
+        let _ = wv.eval(format!("window.__desktopEmit&&window.__desktopEmit({},{})", json!(channel), payload));
+    }
+}
+
+fn emit_all(app: &AppHandle, channel: &str, payload: &Value) {
+    let ids: Vec<String> = ctx(app).insts.lock().unwrap().keys().cloned().collect();
+    for id in ids {
+        emit(app, &id, channel, payload);
+    }
+}
+
+// ---- janela, trilho e troca de conta
+
+fn multiple(c: &Ctx) -> bool {
+    c.registry.lock().unwrap().accounts.len() > 1
+}
+
+fn active_id(c: &Ctx) -> String {
+    c.registry.lock().unwrap().active.clone()
+}
+
+fn show_window(app: &AppHandle) {
+    let Some(w) = app.get_window("main") else { return };
+    // Voltar ao app conta como "entrar": o aviso de versão nova aparece de novo.
+    if !w.is_visible().unwrap_or(true) {
+        if let Some(u) = ctx(app).updates.get().cloned() {
+            std::thread::spawn(move || {
+                u.check(false);
+            });
+        }
+        emit_all(app, "update:remind", &Value::Null);
+    }
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+}
+
+/// Trilho só com duas ou mais contas: com uma, a janela é igual à de antes.
+fn layout(app: &AppHandle) {
+    let Some(w) = app.get_window("main") else { return };
+    let c = ctx(app);
+    let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) else { return };
+    let (width, height) = (size.width as f64 / scale, size.height as f64 / scale);
+    let rail = if multiple(&c) { RAIL_WIDTH } else { 0.0 };
+    if let Some(r) = app.get_webview("rail") {
+        if rail > 0.0 {
+            let _ = r.set_position(LogicalPosition::new(0.0, 0.0));
+            let _ = r.set_size(LogicalSize::new(rail, height));
+            let _ = r.show();
+        } else {
+            let _ = r.hide();
+        }
+    }
+    let active = active_id(&c);
+    let ids: Vec<String> = c.insts.lock().unwrap().keys().cloned().collect();
+    for id in ids {
+        let Some(v) = app.get_webview(&label(&id)) else { continue };
+        let _ = v.set_position(LogicalPosition::new(rail, 0.0));
+        let _ = v.set_size(LogicalSize::new((width - rail).max(0.0), height));
+        if id == active {
+            let _ = v.show();
+        } else {
+            let _ = v.hide();
+        }
+    }
+}
+
+fn status_of(i: &Inst) -> (&'static str, String) {
+    if i.error.is_some() {
+        return ("error", "Falha ao iniciar".into());
+    }
+    match i.status.as_deref() {
+        Some("conectado") => ("ok", i.me.as_ref().map_or("Conectado".into(), |m| format!("Conectado · +{}", m.split('@').next().unwrap_or("")))),
+        Some("qr") => ("qr", "Aguardando leitura do QR".into()),
+        Some("desconectado") => ("error", "Desconectado".into()),
+        Some("reconectando") => ("wait", "Reconectando".into()),
+        _ => ("wait", "Iniciando".into()),
+    }
+}
+
+fn push_rail(app: &AppHandle) {
+    let c = ctx(app);
+    let reg = c.registry.lock().unwrap().clone();
+    let list: Vec<Value> = {
+        let insts = c.insts.lock().unwrap();
+        reg.accounts
+            .iter()
+            .filter_map(|a| insts.get(&a.id).map(|i| (a, i)))
+            .map(|(a, i)| {
+                let (status, text) = status_of(i);
+                json!({"id": a.id, "name": a.name, "active": a.id == reg.active, "unread": i.unread, "status": status, "statusText": text})
+            })
+            .collect()
+    };
+    if let Some(r) = app.get_webview("rail") {
+        let _ = r.eval(format!("window.__railState&&window.__railState({})", Value::Array(list)));
+    }
+    build_tray_menu(app);
+}
+
+fn account_info(c: &Ctx, id: &str) -> Value {
+    let reg = c.registry.lock().unwrap();
+    let Some(a) = reg.accounts.iter().find(|a| a.id == id) else { return Value::Null };
+    json!({"id": a.id, "name": a.name, "count": reg.accounts.len(), "max": MAX_ACCOUNTS, "removable": accounts::is_removable_dir(&c.user_data, a)})
+}
+
+/// Contas mudaram (nome, quantidade): avisa a página de cada uma.
+fn push_accounts(app: &AppHandle) {
+    let c = ctx(app);
+    let ids: Vec<String> = c.insts.lock().unwrap().keys().cloned().collect();
+    for id in ids {
+        emit(app, &id, "app:account", &account_info(&c, &id));
+    }
+}
+
+fn persist(c: &Ctx, next: Registry) {
+    let _ = accounts::save(&c.user_data, &next);
+    *c.registry.lock().unwrap() = next;
+}
+
+fn activate(app: &AppHandle, id: &str) {
+    let c = ctx(app);
+    if !c.insts.lock().unwrap().contains_key(id) {
+        return;
+    }
+    let cur = c.registry.lock().unwrap().clone();
+    if cur.active != id {
+        persist(&c, accounts::set_active(&cur, id));
+    }
+    layout(app);
+    push_rail(app);
+    if let Some(v) = app.get_webview(&label(id)) {
+        let _ = v.set_focus();
+    }
+}
+
+fn open_external(app: &AppHandle, url: &str) {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let _ = app.opener().open_url(url, None::<&str>);
+    }
+}
+
+/// Cada área só mostra o app local da sua conta; qualquer outro endereço abre no navegador padrão.
+fn nav_allowed(url: &url::Url, port: Option<u16>) -> bool {
+    let local = port.is_some() && url.host_str() == Some("127.0.0.1") && url.port() == port;
+    let own = matches!(url.host_str(), Some("tauri.localhost") | Some("localhost")) || url.scheme() == "tauri" || url.scheme() == "about";
+    local || (own && port.is_none())
+}
+
+fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
+    let Some(window) = app.get_window("main") else { return };
+    let (a1, a2) = (app.clone(), app.clone());
+    let builder = WebviewBuilder::new(label(id), url)
+        .initialization_script(BRIDGE)
+        .background_color(Color(240, 240, 240, 255))
+        .on_navigation(move |u| {
+            let ok = nav_allowed(u, port);
+            if !ok {
+                open_external(&a1, u.as_str());
+            }
+            ok
+        })
+        .on_new_window(move |u, _| {
+            open_external(&a2, u.as_str());
+            NewWindowResponse::Deny
+        });
+    if let Err(e) = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(100.0, 100.0)) {
+        eprintln!("Falha ao criar a página da conta: {e}");
+    }
+    layout(app);
+}
+
+async fn start_instance(app: AppHandle, account: Account) {
+    let c = ctx(&app);
+    let id = account.id.clone();
+    c.insts.lock().unwrap().insert(
+        id.clone(),
+        Inst { account: account.clone(), running: None, state: None, origin: None, status: None, me: None, syncing: false, error: None, unread: 0 },
+    );
+    let mcp_file = c.user_data.join("mcp.json");
+    let cfg = Config {
+        port: 0,
+        data_dir: PathBuf::from(&account.data_dir),
+        dist_dir: c.dist.clone(),
+        wa_disabled: c.wa_disabled,
+        mcp_entry: inbox_server::mcp::McpEntry::for_current_exe(&mcp_file),
+        mcp_file,
+    };
+    match inbox_server::start(cfg).await {
+        Ok(running) => {
+            let origin = format!("http://127.0.0.1:{}", running.port);
+            let state = running.state.clone();
+            let mut rx = running.events();
+            let conn = state.connection_state();
+            {
+                let mut insts = c.insts.lock().unwrap();
+                if let Some(i) = insts.get_mut(&id) {
+                    i.status = Some(conn.status);
+                    i.origin = Some(origin.clone());
+                    i.state = Some(state.clone());
+                    i.running = Some(running);
+                }
+            }
+            // O servidor MCP do Claude Code fala só com a conta principal: grava onde ela está nesta execução.
+            if c.registry.lock().unwrap().accounts.first().map(|a| a.id.as_str()) == Some(id.as_str()) {
+                let info = inbox_server::mcp::McpInfo { port: state.port, token: state.token.clone(), account: id.clone(), pid: std::process::id() };
+                let _ = inbox_server::mcp::write_file(&c.user_data.join("mcp.json"), &info);
+                apply_prefs(&app, &Value::Object(inbox_server::prefs::read(&state.store)));
+            }
+            let (app2, id2) = (app.clone(), id.clone());
+            tauri::async_runtime::spawn(async move {
+                use tokio::sync::broadcast::error::RecvError;
+                loop {
+                    match rx.recv().await {
+                        Ok(raw) => handle_event(&app2, &id2, &raw),
+                        Err(RecvError::Lagged(_)) => continue,
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+            });
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                create_view(&a, &id, WebviewUrl::External(origin.parse().unwrap()), Some(state.port));
+            });
+        }
+        Err(e) => {
+            eprintln!("Conta {} não iniciou: {e:#}", account.name);
+            let msg = e.to_string();
+            if let Some(i) = c.insts.lock().unwrap().get_mut(&id) {
+                i.error = Some(msg.clone());
+            }
+            let q: String = url::form_urlencoded::Serializer::new(String::new()).append_pair("m", &msg).finish();
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || create_view(&a, &id, WebviewUrl::App(format!("erro.html?{q}").into()), None));
+        }
+    }
+    push_rail(&app);
+}
+
+// ---- eventos do servidor (o que o Electron recebia pelos callbacks de `startApp`)
+
+fn handle_event(app: &AppHandle, id: &str, raw: &str) {
+    let mut name = "";
+    let mut data = "";
+    for line in raw.lines() {
+        if let Some(v) = line.strip_prefix("event: ") {
+            name = v;
+        } else if let Some(v) = line.strip_prefix("data: ") {
+            data = v;
+        }
+    }
+    let Ok(v) = serde_json::from_str::<Value>(data) else { return };
+    let c = ctx(app);
+    match name {
+        "message" => notify(app, id, &v["chat"], &v["message"]),
+        "reminder" => remind(app, id, &v["chat"], &v["reminder"]),
+        "connection" => {
+            let was = {
+                let mut insts = c.insts.lock().unwrap();
+                let Some(i) = insts.get_mut(id) else { return };
+                let was = i.status.clone();
+                i.status = v["status"].as_str().map(String::from);
+                i.me = v["me"].as_str().map(String::from);
+                i.syncing = v["syncing"] == true;
+                was
+            };
+            // Só ao conectar: durante a fila offline o estado volta a cada segundo com a contagem.
+            if v["status"] == "conectado" && was.as_deref() != Some("conectado") {
+                warn_duplicate(app, id);
+            }
+            if link_ready(&c, id) {
+                emit(app, id, "app:link", &Value::Null);
+            }
+            push_rail(app);
+        }
+        // Conversa lida (por aqui ou em outro aparelho): some o toast e a contagem recomeça.
+        "chat" if v["unread"] == 0 => clear_chat(app, id, v["jid"].as_str().unwrap_or("")),
+        "state" if c.registry.lock().unwrap().accounts.first().map(|a| a.id.as_str()) == Some(id) => apply_prefs(app, &v["prefs"]),
+        _ => {}
+    }
+}
+
+/// Tema da janela e iniciar com o Windows seguem as preferências da conta principal.
+fn apply_prefs(app: &AppHandle, prefs: &Value) {
+    if let Some(w) = app.get_window("main") {
+        let _ = w.set_theme(match prefs["theme"].as_str() {
+            Some("dark") => Some(tauri::Theme::Dark),
+            Some("light") => Some(tauri::Theme::Light),
+            _ => None,
+        });
+    }
+    // Empacotado só: em desenvolvimento registraria o executável de desenvolvimento.
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let exe = std::env::var("APPIMAGE").map(PathBuf::from).or_else(|_| std::env::current_exe());
+    let Ok(exe) = exe else { return };
+    let args: &[&str] = if prefs["startMinimized"] == true { &["--hidden"] } else { &[] };
+    let built = auto_launch::AutoLaunchBuilder::new().set_app_name(PRODUCT).set_app_path(&exe.to_string_lossy()).set_args(args).build();
+    let result = built.and_then(|al| if prefs["startWithWindows"] == true { al.enable() } else if al.is_enabled().unwrap_or(false) { al.disable() } else { Ok(()) });
+    if let Err(e) = result {
+        eprintln!("Falha ao configurar o início com o sistema: {e}");
+    }
+}
+
+/// O mesmo número em duas contas faz o WhatsApp derrubar uma delas: avisa logo.
+fn warn_duplicate(app: &AppHandle, id: &str) {
+    let c = ctx(app);
+    let phone = |m: &str| m.split([':', '@']).next().unwrap_or("").to_string();
+    let found = {
+        let insts = c.insts.lock().unwrap();
+        let Some(me) = insts.get(id).and_then(|i| i.me.as_deref()).map(phone) else { return };
+        let this = insts[id].account.name.clone();
+        insts.values().find(|o| o.account.id != id && o.status.as_deref() == Some("conectado") && o.me.as_deref().map(phone).as_deref() == Some(me.as_str())).map(|o| (me.clone(), o.account.name.clone(), this))
+    };
+    if let Some((me, other, this)) = found {
+        app.dialog()
+            .message(format!("O número +{me} já está na conta \"{other}\".\n\nRemova a conta \"{this}\" ou conecte outro número nela; o mesmo número em duas contas fica caindo."))
+            .title(PRODUCT)
+            .kind(MessageDialogKind::Warning)
+            .show(|_| {});
+    }
+}
+
+// ---- adicionar, renomear e remover contas
+
+async fn add_new_account(app: AppHandle) {
+    let c = ctx(&app);
+    if c.registry.lock().unwrap().accounts.len() >= MAX_ACCOUNTS {
+        app.dialog().message(format!("O limite é de {MAX_ACCOUNTS} contas.")).title(PRODUCT).show(|_| {});
+        return;
+    }
+    show_window(&app);
+    let source = {
+        let insts = c.insts.lock().unwrap();
+        insts.get(&active_id(&c)).and_then(|i| i.state.clone().map(|s| (i.account.name.clone(), s)))
+    };
+    let mut copy = false;
+    if let Some((name, _)) = &source {
+        let a = app.clone();
+        let detail = format!("Adicionar outra conta do WhatsApp\n\nA conta nova é separada: conversas, número e configurações próprios.\n\nQuer começar com as configurações de \"{name}\" (chaves de IA, etiquetas, respostas rápidas e preferências)? As conversas nunca são copiadas.");
+        let answer = tauri::async_runtime::spawn_blocking(move || {
+            a.dialog()
+                .message(detail)
+                .title("Adicionar conta")
+                .kind(MessageDialogKind::Info)
+                .buttons(MessageDialogButtons::YesNoCancelCustom("Copiar configurações".into(), "Começar do zero".into(), "Cancelar".into()))
+                .blocking_show_with_result()
+        })
+        .await;
+        match answer {
+            Ok(tauri_plugin_dialog::MessageDialogResult::Custom(s)) if s == "Copiar configurações" => copy = true,
+            Ok(tauri_plugin_dialog::MessageDialogResult::Custom(s)) if s == "Começar do zero" => {}
+            Ok(tauri_plugin_dialog::MessageDialogResult::Yes) => copy = true,
+            Ok(tauri_plugin_dialog::MessageDialogResult::No) => {}
+            _ => return,
+        }
+    }
+    let cur = c.registry.lock().unwrap().clone();
+    let Ok((next, account)) = accounts::add(&c.user_data, &cur, "") else { return };
+    persist(&c, next);
+    let id = account.id.clone();
+    start_instance(app.clone(), account).await;
+    if copy {
+        if let (Some((_, src)), Some(dst)) = (&source, c.insts.lock().unwrap().get(&id).and_then(|i| i.state.clone())) {
+            copy_settings(src, &dst);
+        }
+    }
+    activate(&app, &id);
+    push_accounts(&app);
+}
+
+/// Configurações (não as conversas) da conta de origem para a nova: tabela `settings` inteira exceto o estado da conta.
+fn copy_settings(src: &Shared, dst: &Shared) {
+    for key in ["prefs", "jev_api_key", "deepseek_api_key", "groq_api_key", "anthropic_api_key", "auto_classify", "auto_transcribe", "auto_summarize", "classify_provider"] {
+        if let Ok(Some(v)) = src.store.get_setting(key) {
+            let _ = dst.store.set_setting(key, Some(v.as_str()));
+        }
+    }
+}
+
+fn rename_current(app: &AppHandle, id: &str, name: &str) {
+    let c = ctx(app);
+    let cur = c.registry.lock().unwrap().clone();
+    persist(&c, accounts::rename(&cur, id, name));
+    let fresh = c.registry.lock().unwrap().accounts.iter().find(|a| a.id == id).cloned();
+    if let (Some(a), Some(i)) = (fresh, c.insts.lock().unwrap().get_mut(id)) {
+        i.account = a;
+    }
+    push_rail(app);
+    push_accounts(app);
+}
+
+async fn remove_existing(app: AppHandle, id: String) {
+    let c = ctx(&app);
+    let (account, reg_len) = {
+        let insts = c.insts.lock().unwrap();
+        let Some(i) = insts.get(&id) else { return };
+        (i.account.clone(), c.registry.lock().unwrap().accounts.len())
+    };
+    if !accounts::is_removable_dir(&c.user_data, &account) || reg_len <= 1 {
+        app.dialog()
+            .message("A conta principal não pode ser removida.\n\nPara usar outro número nela, abra Configurações → Conta → Trocar de número.")
+            .title(PRODUCT)
+            .show(|_| {});
+        return;
+    }
+    let a = app.clone();
+    let name = account.name.clone();
+    let ok = tauri::async_runtime::spawn_blocking(move || {
+        a.dialog()
+            .message(format!("Remover a conta \"{name}\"?\n\nO WhatsApp desta conta é desconectado e as conversas, configurações e mídias dela são apagadas deste computador. As outras contas não mudam."))
+            .title("Remover conta")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("Remover conta".into(), "Cancelar".into()))
+            .blocking_show()
+    })
+    .await
+    .unwrap_or(false);
+    if !ok {
+        return;
+    }
+    let cur = c.registry.lock().unwrap().clone();
+    if let Ok(next) = accounts::remove(&cur, &id) {
+        persist(&c, next);
+    }
+    let removed = c.insts.lock().unwrap().remove(&id);
+    if let Some(wv) = app.get_webview(&label(&id)) {
+        let _ = wv.close();
+    }
+    let prefix = format!("{id}:");
+    let keys: Vec<String> = c.toasts.lock().unwrap().keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
+    for k in keys {
+        c.counter.lock().unwrap().clear(&k);
+        c.toasts.lock().unwrap().remove(&k);
+    }
+    if let Some(running) = removed.and_then(|i| i.running) {
+        running.shutdown().await;
+    }
+    let _ = std::fs::remove_dir_all(&account.data_dir);
+    let active = active_id(&c);
+    activate(&app, &active);
+    push_accounts(&app);
+    update_unread(&app);
+}
+
+fn account_menu(app: &AppHandle, id: &str) {
+    let c = ctx(app);
+    let Some(account) = c.insts.lock().unwrap().get(id).map(|i| i.account.clone()) else { return };
+    let removable = accounts::is_removable_dir(&c.user_data, &account);
+    let built = (|| -> tauri::Result<Menu<tauri::Wry>> {
+        MenuBuilder::new(app)
+            .item(&MenuItemBuilder::with_id(format!("acct-open:{id}"), format!("Abrir {}", account.name)).build(app)?)
+            .item(&MenuItemBuilder::with_id(format!("acct-rename:{id}"), "Renomear…").build(app)?)
+            .separator()
+            .item(&MenuItemBuilder::with_id(format!("acct-remove:{id}"), "Remover conta…").enabled(removable).build(app)?)
+            .build()
+    })();
+    if let (Ok(menu), Some(w)) = (built, app.get_window("main")) {
+        let _ = menu.popup(w);
+    }
+}
+
+// ---- notificações (por conta)
+
+fn icon_path(c: &Ctx) -> PathBuf {
+    let path = c.user_data.join("notification-icon.png");
+    if std::fs::read(&path).ok().as_deref() != Some(ICON) {
+        let _ = std::fs::create_dir_all(&c.user_data);
+        let _ = std::fs::write(&path, ICON);
+    }
+    path
+}
+
+/// Com mais de uma conta, o toast diz de qual conta veio.
+fn with_account(c: &Ctx, id: &str, title: String) -> String {
+    let name = c.insts.lock().unwrap().get(id).map(|i| i.account.name.clone()).unwrap_or_default();
+    if multiple(c) { format!("{name} · {title}") } else { title }
+}
+
+fn in_quiet_hours(prefs: &Value) -> bool {
+    let (Some(s), Some(e)) = (prefs["quietStart"].as_str(), prefs["quietEnd"].as_str()) else { return false };
+    if s == e {
+        return false;
+    }
+    // São Paulo sem horário de verão desde 2019: UTC-3 fixo.
+    let mins = ((now_ms() / 60_000) as i64 - 180).rem_euclid(1440);
+    let now = format!("{:02}:{:02}", mins / 60, mins % 60);
+    if s < e { now.as_str() >= s && now.as_str() < e } else { now.as_str() >= s || now.as_str() < e }
+}
+
+fn prefs_of(c: &Ctx, id: &str) -> Option<Value> {
+    let state = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone())?;
+    Some(Value::Object(inbox_server::prefs::read(&state.store)))
+}
+
+fn clear_chat(app: &AppHandle, id: &str, jid: &str) {
+    let c = ctx(app);
+    let key = format!("{id}:{jid}");
+    c.counter.lock().unwrap().clear(&key);
+    c.toasts.lock().unwrap().remove(&key);
+}
+
+fn open_chat(app: &AppHandle, id: &str, jid: &str) {
+    activate(app, id);
+    show_window(app);
+    emit(app, id, "app:open-chat", &json!(jid));
+    clear_chat(app, id, jid);
+}
+
+fn post_json(origin: &str, path: &str, body: &Value) -> anyhow::Result<()> {
+    let mut res = platform::http(Duration::from_secs(30))
+        .post(&format!("{origin}{path}"))
+        .header("content-type", "application/json")
+        .send(body.to_string())?;
+    if res.status().as_u16() >= 400 {
+        let text = res.body_mut().read_to_string().unwrap_or_default();
+        let msg = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["error"].as_str().map(String::from));
+        anyhow::bail!("{}", msg.unwrap_or_else(|| format!("HTTP {}", res.status().as_u16())));
+    }
+    Ok(())
+}
+
+fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: String) {
+    let c = ctx(app);
+    let (app2, id2, jid) = (app.clone(), id.to_string(), chat["jid"].as_str().unwrap_or("").to_string());
+    let t = toast::Toast {
+        title: with_account(&c, id, title),
+        body: detail.chars().take(180).collect(),
+        icon: Some(icon_path(&c)),
+        silent: false,
+        urgent: false,
+        mark_read: false,
+        replace: None,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        toast::show(t, move |_| open_chat(&app2, &id2, &jid));
+    });
+}
+
+fn notify(app: &AppHandle, id: &str, chat: &Value, message: &Value) {
+    let c = ctx(app);
+    // Só mensagem recebida ao vivo, de conversa que não está arquivada nem silenciada.
+    if message["fromMe"] == true || chat["archived"] == true || chat["muted"] == true {
+        return;
+    }
+    if c.insts.lock().unwrap().get(id).is_some_and(|i| i.syncing) {
+        return; // fila offline (app reaberto): entra como não lida, sem toast por mensagem que já passou
+    }
+    let Some(prefs) = prefs_of(&c, id) else { return };
+    if prefs["notifyEnabled"] != true {
+        return;
+    }
+    let win = app.get_window("main");
+    // Com a conta na frente a mensagem já aparece na tela.
+    if let Some(w) = &win {
+        if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && active_id(&c) == id {
+            return;
+        }
+    }
+    if in_quiet_hours(&prefs) {
+        return;
+    }
+    if let Some(w) = &win {
+        let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+    }
+    let jid = chat["jid"].as_str().unwrap_or("").to_string();
+    let key = format!("{id}:{jid}");
+    let count = c.counter.lock().unwrap().bump(&key);
+    let urgent = texts::is_urgent(chat);
+    let t = toast::Toast {
+        title: with_account(&c, id, texts::title(chat, count)),
+        body: texts::body(message["text"].as_str().unwrap_or(""), message["media"]["seconds"].as_f64(), prefs["notifyPreview"] == true),
+        icon: Some(icon_path(&c)),
+        silent: prefs["notifySound"] != true,
+        urgent,
+        mark_read: true,
+        replace: c.toasts.lock().unwrap().get(&key).copied(),
+    };
+    let (app2, id2, chat2) = (app.clone(), id.to_string(), chat.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = ctx(&app2);
+        // Conversa lida durante a espera: este toast ficou obsoleto.
+        if c.counter.lock().unwrap().get(&format!("{id2}:{}", chat2["jid"].as_str().unwrap_or(""))) != count {
+            return;
+        }
+        let (a3, i3, c3) = (app2.clone(), id2.clone(), chat2.clone());
+        let shown = toast::show(t, move |action| {
+            let jid = c3["jid"].as_str().unwrap_or("").to_string();
+            match action {
+                Action::Open => open_chat(&a3, &i3, &jid),
+                Action::MarkRead => {
+                    let origin = ctx(&a3).insts.lock().unwrap().get(&i3).and_then(|i| i.origin.clone());
+                    let body = json!({});
+                    let path = format!("/api/chats/{}/read", urlenc(&jid));
+                    if let Some(Err(e)) = origin.map(|o| post_json(&o, &path, &body)) {
+                        failure(&a3, &i3, &c3, format!("Não foi possível marcar {} como lida", c3["name"].as_str().unwrap_or("")), e.to_string());
+                    }
+                }
+            }
+        });
+        if let Some(n) = shown {
+            c.toasts.lock().unwrap().insert(format!("{id2}:{}", chat2["jid"].as_str().unwrap_or("")), n);
+        }
+    });
+}
+
+fn urlenc(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>().replace('+', "%20")
+}
+
+/// Lembrete é pedido explícito seu: avisa mesmo com o app na frente e no horário de silêncio.
+fn remind(app: &AppHandle, id: &str, chat: &Value, reminder: &Value) {
+    let c = ctx(app);
+    let silent = prefs_of(&c, id).is_some_and(|p| p["notifySound"] != true);
+    let text = reminder["text"].as_str().filter(|s| !s.is_empty()).unwrap_or("Hora de retomar esta conversa.");
+    let t = toast::Toast {
+        title: with_account(&c, id, format!("Lembrete: {}", chat["name"].as_str().unwrap_or(""))),
+        body: text.to_string(),
+        icon: Some(icon_path(&c)),
+        silent,
+        urgent: false,
+        mark_read: false,
+        replace: None,
+    };
+    let (app2, id2, jid) = (app.clone(), id.to_string(), chat["jid"].as_str().unwrap_or("").to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        toast::show(t, move |_| open_chat(&app2, &id2, &jid));
+    });
+}
+
+// ---- não lidas: soma de todas as contas no ícone da barra de tarefas e na bandeja
+
+fn update_unread(app: &AppHandle) {
+    let c = ctx(app);
+    let total: u32 = c.insts.lock().unwrap().values().map(|i| i.unread).sum();
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(if total > 0 { format!("{PRODUCT} — {total} não lidas") } else { PRODUCT.to_string() }));
+    }
+    push_rail(app);
+    let draw = c.badge_draw.fetch_add(1, Ordering::SeqCst) + 1;
+    if total == 0 {
+        #[cfg(windows)]
+        if let Some(w) = app.get_window("main") {
+            let _ = w.set_overlay_icon(None);
+        }
+        return;
+    }
+    // O selo é desenhado pelo trilho (mesmo desenho da página), com o total de todas as contas.
+    if let Some(r) = app.get_webview("rail") {
+        let _ = r.eval(format!("window.__railBadge&&window.__railBadge({total},{draw})"));
+    }
+}
+
+fn set_badge(app: &AppHandle, draw: u64, data_url: &str) {
+    let c = ctx(app);
+    if draw != c.badge_draw.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(b64) = data_url.strip_prefix("data:image/png;base64,") else { return };
+    use base64::Engine;
+    let Ok(png) = base64::engine::general_purpose::STANDARD.decode(b64) else { return };
+    #[cfg(windows)]
+    if let (Some(w), Ok(img)) = (app.get_window("main"), Image::from_bytes(&png)) {
+        let _ = w.set_overlay_icon(Some(img));
+    }
+    #[cfg(not(windows))]
+    let _ = png; // selo na barra de tarefas é recurso do Windows
+}
+
+// ---- links "abrir conversa" (whatsapp://send?phone=...&text=...)
+
+fn link_ready(c: &Ctx, id: &str) -> bool {
+    c.pending_link.lock().unwrap().as_ref().is_some_and(|(a, _)| a == id)
+        && c.insts.lock().unwrap().get(id).is_some_and(|i| i.status.as_deref() == Some("conectado"))
+}
+
+/// Abre o link na conta ativa: a página abre a conversa e põe o texto como rascunho, sem enviar.
+fn open_link(app: &AppHandle, link: WaLink) {
+    let c = ctx(app);
+    let id = {
+        let insts = c.insts.lock().unwrap();
+        let active = active_id(&c);
+        if insts.contains_key(&active) { Some(active) } else { insts.keys().next().cloned() }
+    };
+    let Some(id) = id else { return };
+    *c.pending_link.lock().unwrap() = Some((id.clone(), link));
+    activate(app, &id);
+    show_window(app);
+    if link_ready(&c, &id) {
+        emit(app, &id, "app:link", &Value::Null);
+    }
+}
+
+// ---- bandeja
+
+fn build_tray_menu(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id("main") else { return };
+    let c = ctx(app);
+    let reg = c.registry.lock().unwrap().clone();
+    let unread: HashMap<String, u32> = c.insts.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.unread)).collect();
+    let result = (|| -> tauri::Result<Menu<tauri::Wry>> {
+        let mut m = MenuBuilder::new(app).item(&MenuItemBuilder::with_id("open", format!("Abrir {PRODUCT}")).build(app)?).separator();
+        if reg.accounts.len() > 1 {
+            for a in &reg.accounts {
+                let n = unread.get(&a.id).copied().unwrap_or(0);
+                let text = if n > 0 { format!("{} ({n})", a.name) } else { a.name.clone() };
+                m = m.item(&CheckMenuItemBuilder::with_id(format!("tray-acct:{}", a.id), text).checked(a.id == reg.active).build(app)?);
+            }
+            m = m.separator();
+        }
+        m.item(&MenuItemBuilder::with_id("settings", "Configurações").build(app)?)
+            .item(&MenuItemBuilder::with_id("add", "Adicionar conta do WhatsApp…").enabled(reg.accounts.len() < MAX_ACCOUNTS).build(app)?)
+            .separator()
+            .item(&MenuItemBuilder::with_id("quit", "Sair").build(app)?)
+            .build()
+    })();
+    if let Ok(menu) = result {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+fn on_menu(app: &AppHandle, id: &str) {
+    let app2 = app.clone();
+    match id {
+        "open" => show_window(app),
+        "settings" => {
+            show_window(app);
+            let c = ctx(app);
+            emit(app, &active_id(&c), "app:open-settings", &Value::Null);
+        }
+        "add" => {
+            tauri::async_runtime::spawn(add_new_account(app2));
+        }
+        "quit" => {
+            tauri::async_runtime::spawn(quit(app2));
+        }
+        other => {
+            if let Some(a) = other.strip_prefix("tray-acct:") {
+                activate(app, a);
+                show_window(app);
+            } else if let Some(a) = other.strip_prefix("acct-open:") {
+                activate(app, a);
+            } else if let Some(a) = other.strip_prefix("acct-rename:") {
+                activate(app, a);
+                emit(app, a, "app:open-settings", &json!("conta"));
+            } else if let Some(a) = other.strip_prefix("acct-remove:") {
+                tauri::async_runtime::spawn(remove_existing(app2, a.to_string()));
+            }
+        }
+    }
+}
+
+// ---- encerramento e atualização
+
+async fn close_all(app: &AppHandle) {
+    let c = ctx(app);
+    let _ = std::fs::remove_file(c.user_data.join("mcp.json"));
+    let running: Vec<Running> = c.insts.lock().unwrap().values_mut().filter_map(|i| i.running.take()).collect();
+    for r in running {
+        r.shutdown().await;
+    }
+}
+
+async fn quit(app: AppHandle) {
+    ctx(&app).quitting.store(true, Ordering::SeqCst);
+    close_all(&app).await;
+    app.exit(0);
+}
+
+/// Instalador baixado e conferido: encerra as contas, passa a vez ao popup do instalador e instala.
+fn apply_update(app: &AppHandle, path: PathBuf, version: String) {
+    let c = ctx(app);
+    let updates = c.updates.get().cloned();
+    let log = |level: &str, msg: &str| {
+        if let Some(u) = &updates {
+            u.log(level, msg);
+        }
+    };
+    c.quitting.store(true, Ordering::SeqCst);
+    // Popup animado desde já: o encerramento das contas pode levar vários segundos.
+    splash::show_updating(app);
+    // Nunca deixa a instalação esperando o encerramento para sempre.
+    let _ = tauri::async_runtime::block_on(tokio::time::timeout(Duration::from_secs(25), close_all(app)));
+    let silent = splash::hand_off_to_installer(app, &|m| log("warn", m));
+    log("info", &format!("Instalando v{version} ({}).", if silent { "silencioso, com popup" } else { "com a janela do instalador" }));
+    match run_installer(&path) {
+        Ok(()) => app.exit(0),
+        Err(e) => {
+            log("error", &format!("instalação falhou: {e:#}"));
+            c.quitting.store(false, Ordering::SeqCst);
+            if let Some(u) = &updates {
+                // Contas já fechadas: reabrir o app é o caminho seguro.
+                emit_all(app, "update:state", &json!({"status": "error", "version": version, "message": e.to_string()}));
+                let _ = u;
+            }
+            app.restart();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn run_installer(path: &std::path::Path) -> anyhow::Result<()> {
+    // Instalador NSIS em silêncio; "/R --updated --force-run" reabre o app ao terminar (Tauri e electron-builder).
+    let mut cmd = std::process::Command::new(path);
+    cmd.args(["/S", "/R", "--updated", "--force-run"]);
+    platform::hidden(&mut cmd).spawn()?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn run_installer(path: &std::path::Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let target = PathBuf::from(std::env::var("APPIMAGE").map_err(|_| anyhow::anyhow!("A atualização automática no Linux só funciona no AppImage."))?);
+    // Copia ao lado e renomeia: a troca é atômica, e o AppImage em uso não fica pela metade.
+    let next = target.with_extension("novo");
+    std::fs::copy(path, &next)?;
+    std::fs::set_permissions(&next, std::fs::Permissions::from_mode(0o755))?;
+    std::fs::rename(&next, &target)?;
+    std::process::Command::new(&target).spawn()?;
+    Ok(())
+}
+
+/// Windows: nome do app nas notificações e esquemas de link (o instalador também registra).
+/// Sem isso o Windows pode exibir o nome do executável como remetente. `reg.exe` sempre oculto.
+fn register_platform(c: &Ctx) {
+    if !cfg!(windows) || cfg!(debug_assertions) {
+        return;
+    }
+    let reg = |args: &[&str]| {
+        let mut cmd = std::process::Command::new("reg");
+        cmd.args(args).arg("/f").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        let _ = platform::hidden(&mut cmd).status();
+    };
+    let key = format!("HKCU\\Software\\Classes\\AppUserModelId\\{}", toast::APP_ID);
+    reg(&["add", &key, "/v", "DisplayName", "/t", "REG_SZ", "/d", PRODUCT]);
+    // IconUri precisa ser uma imagem pequena: com o .exe o shell lia o arquivo inteiro a cada toast.
+    reg(&["add", &key, "/v", "IconUri", "/t", "REG_SZ", "/d", &icon_path(c).to_string_lossy()]);
+    if let Ok(exe) = std::env::current_exe() {
+        for scheme in walink::LINK_SCHEMES {
+            let base = format!("HKCU\\Software\\Classes\\{scheme}");
+            reg(&["add", &base, "/ve", "/t", "REG_SZ", "/d", &format!("URL:{scheme}")]);
+            reg(&["add", &base, "/v", "URL Protocol", "/t", "REG_SZ", "/d", ""]);
+            reg(&["add", &format!("{base}\\shell\\open\\command"), "/ve", "/t", "REG_SZ", "/d", &format!("\"{}\" \"%1\"", exe.display())]);
+        }
+    }
+}
+
+// ---- comandos da ponte: só a página de uma conta (ou o trilho) fala com o app
+
+fn arg_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+#[tauri::command]
+async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) -> Result<Value, String> {
+    let c = ctx(&app);
+    let wl = webview.label().to_string();
+    if wl == "rail" {
+        match channel.as_str() {
+            "rail:ready" => push_rail(&app),
+            "rail:select" => {
+                if let Some(id) = args.as_str() {
+                    activate(&app, id);
+                }
+            }
+            "rail:menu" => {
+                if let Some(id) = args.as_str().map(String::from) {
+                    let a = app.clone();
+                    let _ = app.run_on_main_thread(move || account_menu(&a, &id));
+                }
+            }
+            "rail:add" => {
+                tauri::async_runtime::spawn(add_new_account(app.clone()));
+            }
+            "rail:badge" => set_badge(&app, args["draw"].as_u64().unwrap_or(0), args["png"].as_str().unwrap_or("")),
+            "shortcut" => switch_by_index(&app, args.as_u64().unwrap_or(0) as usize),
+            _ => return Err("Canal desconhecido.".into()),
+        }
+        return Ok(Value::Null);
+    }
+    // Página de conta: o rótulo do webview identifica de qual conta veio.
+    let Some(id) = wl.strip_prefix("acct-").map(String::from) else { return Err("Origem não autorizada.".into()) };
+    let (origin, temp) = {
+        let insts = c.insts.lock().unwrap();
+        let Some(i) = insts.get(&id) else { return Err("Origem não autorizada.".into()) };
+        (i.origin.clone(), std::env::temp_dir().join(PRODUCT).join(&id))
+    };
+    let updates = c.updates.get().cloned();
+    let blocking = |f: Box<dyn FnOnce() -> Result<Value, String> + Send>| async move { tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())? };
+    match channel.as_str() {
+        "update:get" => Ok(updates.map_or(json!({"status": "idle"}), |u| u.get())),
+        "update:check" => {
+            let Some(u) = updates else { return Ok(Value::Null) };
+            blocking(Box::new(move || Ok(u.check(true)))).await
+        }
+        "update:install" => Ok(updates.map_or(Value::Null, |u| u.install_latest())),
+        "update:install-version" => Ok(updates.map_or(Value::Null, |u| u.install_version(args.as_str().unwrap_or("")))),
+        "update:list" => {
+            let Some(u) = updates else { return Ok(json!([])) };
+            blocking(Box::new(move || u.list().map_err(|e| e.to_string()))).await
+        }
+        "app:info" => Ok(json!({"version": VERSION, "packaged": !cfg!(debug_assertions)})),
+        "app:unread" => {
+            let total = args["total"].as_u64().filter(|n| *n <= u32::MAX as u64).unwrap_or(0) as u32;
+            if let Some(i) = c.insts.lock().unwrap().get_mut(&id) {
+                i.unread = total;
+            }
+            update_unread(&app);
+            Ok(Value::Null)
+        }
+        "app:focus" => {
+            show_window(&app);
+            if let Some(v) = app.get_webview(&label(&id)) {
+                let _ = v.set_focus();
+            }
+            Ok(Value::Null)
+        }
+        "shortcut" => {
+            switch_by_index(&app, args.as_u64().unwrap_or(0) as usize);
+            Ok(Value::Null)
+        }
+        // Mídia como arquivo: copiar para colar em outro app, ou abrir no app padrão sem ir para Downloads.
+        "media:copy-files" => {
+            let origin = origin.ok_or("Origem não autorizada.")?;
+            let items = args["items"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() || items.len() > MAX_COPY_FILES {
+                return Err(format!("Copie de 1 a {MAX_COPY_FILES} arquivos por vez."));
+            }
+            let text = args["text"].as_str().unwrap_or("").to_string();
+            blocking(Box::new(move || {
+                clipboard::warm();
+                let mut paths = Vec::new();
+                for it in &items {
+                    let (Some(jid), Some(mid)) = (arg_str(it, "chatJid"), arg_str(it, "id")) else { return Err("Mensagem inválida.".to_string()) };
+                    paths.push(files::media_to_temp(&origin, jid, mid, &temp).map_err(|e| e.to_string())?);
+                }
+                let bundle = files::bundle_paths(&paths).map_err(|e| e.to_string())?;
+                clipboard::copy_files(&bundle, &text).map_err(|e| e.to_string())?;
+                Ok(Value::Null)
+            }))
+            .await
+        }
+        // Menu ou visualizador aberto numa mídia: o arquivo e o ajudante de cópia ficam prontos antes do clique.
+        "media:warm" => {
+            if let (Some(origin), Some(jid), Some(mid)) = (origin, arg_str(&args, "chatJid").map(String::from), arg_str(&args, "id").map(String::from)) {
+                tauri::async_runtime::spawn_blocking(move || {
+                    clipboard::warm();
+                    let _ = files::media_to_temp(&origin, &jid, &mid, &temp);
+                });
+            }
+            Ok(Value::Null)
+        }
+        // PNG e JPEG vão pela área de transferência nativa; WebP (figurinha) a página converte.
+        "media:copy-image" => {
+            let origin = origin.ok_or("Origem não autorizada.")?;
+            let (jid, mid) = (arg_str(&args, "chatJid").ok_or("Mensagem inválida.")?.to_string(), arg_str(&args, "id").ok_or("Mensagem inválida.")?.to_string());
+            blocking(Box::new(move || {
+                let path = files::media_to_temp(&origin, &jid, &mid, &temp).map_err(|e| e.to_string())?;
+                clipboard::copy_image(&path).map(Value::Bool).map_err(|e| e.to_string())
+            }))
+            .await
+        }
+        "media:open" => {
+            let origin = origin.ok_or("Origem não autorizada.")?;
+            let (jid, mid) = (arg_str(&args, "chatJid").ok_or("Mensagem inválida.")?.to_string(), arg_str(&args, "id").ok_or("Mensagem inválida.")?.to_string());
+            let path = blocking(Box::new(move || files::media_to_temp(&origin, &jid, &mid, &temp).map(|p| json!(p.to_string_lossy())).map_err(|e| e.to_string()))).await?;
+            app.opener().open_path(path.as_str().unwrap_or(""), None::<&str>).map_err(|e| format!("Nenhum app abriu este arquivo. {e}"))?;
+            Ok(Value::Null)
+        }
+        "chat:export" => {
+            let origin = origin.ok_or("Origem não autorizada.")?;
+            let jid = arg_str(&args, "chatJid").ok_or("Conversa inválida.")?.to_string();
+            let zip = args["withMedia"] == true;
+            let default = arg_str(&args, "defaultName").map(String::from).unwrap_or_else(|| format!("conversa.{}", if zip { "zip" } else { "txt" }));
+            let name = files::safe_file_name(&default);
+            let a = app.clone();
+            let picked = tauri::async_runtime::spawn_blocking(move || {
+                let mut d = a.dialog().file().set_title("Exportar conversa").set_file_name(&name).add_filter(if zip { "Arquivo zip" } else { "Texto" }, if zip { &["zip"] } else { &["txt"] });
+                if let Ok(dir) = a.path().download_dir() {
+                    d = d.set_directory(dir);
+                }
+                d.blocking_save_file()
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            let Some(dest) = picked.and_then(|p| p.into_path().ok()) else { return Ok(Value::Null) };
+            blocking(Box::new(move || {
+                let url = format!("{origin}/api/chats/{}/export?media={}", urlenc(&jid), u8::from(zip));
+                let mut res = platform::http(Duration::from_secs(600)).get(&url).call().map_err(|e| e.to_string())?;
+                if res.status().as_u16() != 200 {
+                    let body = res.body_mut().read_to_string().unwrap_or_default();
+                    let msg = serde_json::from_str::<Value>(&body).ok().and_then(|v| v["error"].as_str().map(String::from));
+                    return Err(msg.unwrap_or_else(|| format!("Não foi possível exportar (HTTP {}).", res.status().as_u16())));
+                }
+                let mut file = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+                std::io::copy(&mut res.body_mut().as_reader(), &mut file).map_err(|e| e.to_string())?;
+                Ok(json!(dest.to_string_lossy()))
+            }))
+            .await
+        }
+        "app:take-link" => {
+            let mut pending = c.pending_link.lock().unwrap();
+            if pending.as_ref().is_some_and(|(a, _)| *a == id) && link_ready_locked(&c, &id) {
+                return Ok(pending.take().map(|(_, l)| json!(l)).unwrap_or(Value::Null));
+            }
+            Ok(Value::Null)
+        }
+        "account:info" => Ok(account_info(&c, &id)),
+        "account:rename" => {
+            if let Some(name) = args.as_str() {
+                rename_current(&app, &id, name);
+            }
+            Ok(account_info(&c, &id))
+        }
+        "account:add" => {
+            tauri::async_runtime::spawn(add_new_account(app.clone()));
+            Ok(Value::Null)
+        }
+        _ => Err("Canal desconhecido.".into()),
+    }
+}
+
+/// Como `link_ready`, sem olhar o link pendente (quem chama já tem o lock dele).
+fn link_ready_locked(c: &Ctx, id: &str) -> bool {
+    c.insts.lock().unwrap().get(id).is_some_and(|i| i.status.as_deref() == Some("conectado"))
+}
+
+fn switch_by_index(app: &AppHandle, n: usize) {
+    let c = ctx(app);
+    let id = c.registry.lock().unwrap().accounts.get(n.wrapping_sub(1)).map(|a| a.id.clone());
+    if let (Some(id), true) = (id, multiple(&c)) {
+        activate(app, &id);
+    }
+}
+
+// ---- janela e inicialização
+
+fn create_window(app: &AppHandle) -> tauri::Result<()> {
+    let icon = Image::from_bytes(ICON)?;
+    let window = WindowBuilder::new(app, "main")
+        .title(PRODUCT)
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(360.0, 480.0)
+        .visible(false)
+        .icon(icon)?
+        .build()?;
+    // A página do trilho de contas; só aparece com duas ou mais contas.
+    let rail = WebviewBuilder::new("rail", WebviewUrl::App("rail.html".into())).background_color(Color(0x0b, 0x12, 0x20, 255));
+    window.add_child(rail, LogicalPosition::new(0.0, 0.0), LogicalSize::new(RAIL_WIDTH, 820.0))?;
+    let app2 = app.clone();
+    window.on_window_event(move |event| match event {
+        // Fechar a janela só esconde: o WhatsApp continua recebendo e o Jev classificando.
+        WindowEvent::CloseRequested { api, .. } => {
+            let c = ctx(&app2);
+            if c.quitting.load(Ordering::SeqCst) {
+                return;
+            }
+            api.prevent_close();
+            if let Some(w) = app2.get_window("main") {
+                let _ = w.hide();
+            }
+            if !c.tray_hint.swap(true, Ordering::SeqCst) {
+                let t = toast::Toast {
+                    title: PRODUCT.into(),
+                    body: "Continua aberto aqui na bandeja, recebendo mensagens. Para sair, use Sair no menu do ícone.".into(),
+                    icon: Some(icon_path(&c)),
+                    silent: true,
+                    urgent: false,
+                    mark_read: false,
+                    replace: None,
+                };
+                tauri::async_runtime::spawn_blocking(move || {
+                    toast::show(t, |_| {});
+                });
+            }
+        }
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            layout(&app2);
+            // Linux (X11): maximizar ou encaixar nem sempre emite o tamanho final de imediato; refaz depois que o WM aplica.
+            if cfg!(target_os = "linux") {
+                let a = app2.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    layout(&a);
+                });
+            }
+        }
+        WindowEvent::Focused(true) => {
+            if let Some(w) = app2.get_window("main") {
+                let _ = w.request_user_attention(None);
+            }
+            let c = ctx(&app2);
+            if let Some(v) = app2.get_webview(&label(&active_id(&c))) {
+                let _ = v.set_focus();
+            }
+        }
+        _ => {}
+    });
+    Ok(())
+}
+
+fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+    TrayIconBuilder::with_id("main")
+        .icon(Image::from_bytes(ICON)?)
+        .tooltip(PRODUCT)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    build_tray_menu(app);
+    Ok(())
+}
+
+/// Pasta da interface compilada: DIST_DIR, depois o recurso do instalador, depois `dist/` perto do executável ou do diretório atual.
+fn find_dist(app: &AppHandle) -> PathBuf {
+    if let Ok(p) = std::env::var("DIST_DIR") {
+        return PathBuf::from(p);
+    }
+    let mut candidates: Vec<PathBuf> = vec![];
+    if let Ok(r) = app.path().resource_dir() {
+        candidates.push(r.join("dist"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        candidates.extend(exe.ancestors().skip(1).take(6).map(|d| d.join("dist")));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.extend(cwd.ancestors().take(4).map(|d| d.join("dist")));
+    }
+    candidates.into_iter().find(|p| p.join("index.html").exists()).unwrap_or_else(|| PathBuf::from("dist"))
+}
+
+fn setup(app: &AppHandle) -> anyhow::Result<()> {
+    // Pasta de dados igual à do Electron (userData = <config>/WhatsApp Inbox): quem atualiza mantém contas e conversas.
+    let user_data = std::env::var("INBOX_USER_DATA").map(PathBuf::from).or_else(|_| app.path().config_dir().map(|d| d.join(PRODUCT)))?;
+    std::fs::create_dir_all(&user_data)?;
+    let registry = accounts::load(&user_data).map_err(|e| anyhow::anyhow!("Não foi possível ler as contas. {e}"))?;
+    let hidden = std::env::args().any(|a| a == "--hidden");
+    let c = Arc::new(Ctx {
+        user_data: user_data.clone(),
+        dist: find_dist(app),
+        hidden,
+        wa_disabled: std::env::var("WA_DISABLED").as_deref() == Ok("1"),
+        registry: Mutex::new(registry.clone()),
+        insts: Mutex::new(HashMap::new()),
+        counter: Mutex::new(UnreadCounter::default()),
+        toasts: Mutex::new(HashMap::new()),
+        pending_link: Mutex::new(None),
+        quitting: AtomicBool::new(false),
+        tray_hint: AtomicBool::new(false),
+        badge_draw: AtomicU64::new(0),
+        updates: OnceLock::new(),
+    });
+    app.manage(c.clone());
+    let app2 = app.clone();
+    app.on_menu_event(move |_, event| on_menu(&app2, event.id().as_ref()));
+    register_platform(&c);
+    create_window(app)?;
+    create_tray(app)?;
+    let app = app.clone();
+    // Contas sobem em tarefas do runtime: nada bloqueia o laço de eventos da janela.
+    tauri::async_runtime::spawn(async move {
+        let handles: Vec<_> = registry.accounts.iter().cloned().map(|a| tauri::async_runtime::spawn(start_instance(app.clone(), a))).collect();
+        for h in handles {
+            let _ = h.await;
+        }
+        let c = ctx(&app);
+        if !c.insts.lock().unwrap().values().any(|i| i.running.is_some()) {
+            let first = c.insts.lock().unwrap().values().next().and_then(|i| i.error.clone()).unwrap_or_default();
+            app.dialog().message(format!("Não foi possível iniciar o app.\n\n{first}")).title(PRODUCT).kind(MessageDialogKind::Error).blocking_show();
+            app.exit(1);
+            return;
+        }
+        let active = active_id(&c);
+        activate(&app, &active);
+        if !c.hidden {
+            show_window(&app);
+        }
+        // Primeira abertura depois de atualizar: "Atualizado para vX" e fim do popup do instalador.
+        splash::after_start(&app, &c.user_data, VERSION, c.hidden);
+        // App aberto por um link (não estava rodando): abre a conversa já na primeira janela.
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(link) = walink::from_argv(&args) {
+            open_link(&app, link);
+        }
+        let (a1, a2) = (app.clone(), app.clone());
+        let u = updates::Updates::new(
+            VERSION.into(),
+            !cfg!(debug_assertions),
+            &c.user_data.join("logs"),
+            Box::new(move |state| emit_all(&a1, "update:state", state)),
+            Box::new(move |path, version| apply_update(&a2, path, version)),
+        );
+        let _ = c.updates.set(u.clone());
+        u.spawn_loop();
+    });
+    Ok(())
+}
+
+fn main() {
+    // O Claude Code abre este executável com `mcp`: servidor MCP (stdio), sem janela nem servidor HTTP.
+    if std::env::args().nth(1).as_deref() == Some(inbox_server::mcp::MCP_ARG) {
+        std::process::exit(if inbox_server::mcp_server::run_stdio().is_ok() { 0 } else { 1 });
+    }
+    let builder = tauri::Builder::default()
+        // Instância única: abrir de novo (ou por um link) traz a janela existente para a frente.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(link) = walink::from_argv(&argv) {
+                if !ctx(app).insts.lock().unwrap().is_empty() {
+                    return open_link(app, link);
+                }
+            }
+            show_window(app);
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![bridge])
+        .setup(|app| setup(app.handle()).map_err(Into::into));
+    let app = builder.build(tauri::generate_context!()).expect("falha ao iniciar o app");
+    app.run(|app, event| {
+        // Sem janela visível o app continua na bandeja; só "Sair" (ou a atualização) encerra.
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            if code.is_none() && !app.try_state::<Arc<Ctx>>().is_some_and(|c| c.quitting.load(Ordering::SeqCst)) {
+                api.prevent_exit();
+            }
+        }
+    });
+}

@@ -1,0 +1,58 @@
+# Testes e build do workspace Rust (rust/**) em todo PR que mexe nele.
+# Linux: testes do workspace inteiro; Windows: build release do servidor e do app Tauri.
+name: rust
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ["rust/**", ".github/workflows/rust.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências do Tauri (WebKitGTK)
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - name: Pasta da interface (o Tauri exige dist/ como recurso; o conteúdo não importa para o build)
+        shell: bash
+        run: mkdir -p ../dist && touch ../dist/index.html
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build release sem avisos
+        run: cargo build --release --workspace
+        env:
+          RUSTFLAGS: -D warnings
+      - name: Testes
+        run: cargo test --release --workspace
+        env:
+          RUSTFLAGS: -D warnings
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pasta da interface (o Tauri exige dist/ como recurso; o conteúdo não importa para o build)
+        shell: bash
+        run: mkdir -p ../dist && touch ../dist/index.html
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build release (servidor e app desktop)
+        run: cargo build --release -p inbox-server -p inbox-desktop
