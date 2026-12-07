@@ -74,7 +74,35 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          shared-key: windows
+          shared-key: windows-tauri
+          # Só lê: quem salva "windows-tauri" é o "tauri build" (job abaixo na main, tauri.yml no
+          # PR). O tauri build passa variáveis de ambiente que o crate tauri acompanha; um cache
+          # salvo pelo cargo build puro faria o tauri.yml recompilar o tauri e os plugins.
+          save-if: false
       - name: Build release (servidor e app desktop)
-        # Mesma feature do "tauri build", para o cache "windows" servir ao instalador do tauri.yml.
+        # Mesma feature que o "tauri build" liga (tauri/custom-protocol), para aproveitar o cache.
         run: cargo build --release -p inbox-server -p inbox-desktop --features tauri/custom-protocol
+
+  # Só na main, depois do merge: o mesmo "pnpm exe:tauri" do tauri.yml, para salvar o cache
+  # "windows-tauri" no escopo da main com o ambiente exato do tauri build. Um PR novo lê esse
+  # cache e só recompila o código do workspace. Gera o instalador e não publica nada.
+  windows-tauri-cache:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: windows-tauri
+      - name: Gerar instalador Tauri (sem publicar), só para o cache
+        env:
+          TZ: America/Sao_Paulo
+        run: pnpm exe:tauri

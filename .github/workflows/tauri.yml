@@ -42,8 +42,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          # Mesma chave do rust.yml, que a salva na main (o PR novo começa com as dependências prontas).
-          shared-key: windows
+          # Salva no PR e é salva na main pelo job windows-tauri-cache do rust.yml (o PR novo
+          # começa com as dependências prontas).
+          shared-key: windows-tauri
       - name: Gerar instalador Tauri (sem publicar)
         env:
           TZ: America/Sao_Paulo
