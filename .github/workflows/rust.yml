@@ -21,9 +21,11 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Mesmo perfil leve do tauri.yml (sem LTO "fat", 16 codegen-units); o release.yml não usa.
+  # Mesmo perfil leve do tauri.yml (sem LTO "fat", 16 codegen-units, opt-level 1); o release.yml
+  # não usa. As variáveis entram na chave do rust-cache: têm de ser iguais nos dois arquivos.
   CARGO_PROFILE_RELEASE_LTO: "false"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
 
 jobs:
   test:

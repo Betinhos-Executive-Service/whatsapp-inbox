@@ -19,11 +19,13 @@ concurrency:
 env:
   WA_DISABLED: "1"
   ELECTRON_VERSION: "0.0.169"
-  # Perfil release mais leve só no CI de PR: sem LTO "fat" e com 16 codegen-units a compilação
-  # cai pela metade; opt-level, panic e strip continuam os do Cargo.toml. O instalador publicado
+  # Perfil release mais leve só no CI de PR: sem LTO "fat", 16 codegen-units e opt-level 1.
+  # Continua sem debug-assertions e com panic = "abort" e strip, como o Cargo.toml: o app se
+  # comporta igual nas provas, só compila em menos da metade do tempo. O instalador publicado
   # sai do release.yml, que não define estas variáveis e usa o [profile.release] inteiro.
   CARGO_PROFILE_RELEASE_LTO: "false"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
 
 jobs:
   windows:
