@@ -120,11 +120,24 @@ jobs:
         shell: pwsh
         run: |
           $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
-          Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $novo } | ForEach-Object { Stop-Process -Id $_.Id -Force }
-          Start-Sleep -Seconds 3
+          # O WebView2 reaproveita o navegador ainda vivo do app anterior e ignoraria a porta do DevTools:
+          # encerra o app e espera os processos do WebView2 dele saírem.
+          Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.Id -Force }
+          $wv = { @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*WhatsApp Inbox*' }) }
+          for ($i = 0; $i -lt 30 -and (& $wv).Count; $i++) { Start-Sleep -Seconds 1 }
+          & $wv | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
           $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
           $app = Start-Process -PassThru $novo
-          Start-Sleep -Seconds 20
+          $porta = $false
+          for ($i = 0; $i -lt 60 -and -not $porta; $i++) {
+            Start-Sleep -Seconds 1
+            try { Invoke-RestMethod http://127.0.0.1:9222/json/version | Out-Null; $porta = $true } catch {}
+          }
+          if (-not $porta) {
+            Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -notlike '*--type=*' } | ForEach-Object { "WebView2: $($_.CommandLine)" }
+            throw 'O DevTools do WebView2 não abriu na porta 9222.'
+          }
+          Start-Sleep -Seconds 5
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           Add-Type @'
           using System; using System.Runtime.InteropServices;
