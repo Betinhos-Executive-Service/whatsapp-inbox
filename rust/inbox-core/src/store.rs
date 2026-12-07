@@ -14,7 +14,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use serde_json::{Map, Value};
 
 use crate::js::{fts_match, js_string, locale_cmp, locale_cmp_base, now_ms};
-use crate::schema::{CHAT_SELECT, COLUMNS, MESSAGE_COLUMNS, SCHEMA, SEARCH_SCHEMA};
+use crate::schema::{CHAT_BASE_SELECT, CHAT_SELECT, COLUMNS, MESSAGE_COLUMNS, SCHEMA, SEARCH_SCHEMA};
 use crate::types::*;
 
 pub const DELETED_TEXT: &str = "Mensagem apagada";
@@ -29,6 +29,12 @@ pub const DEFAULT_LABELS: &[(&str, &str)] = &[
     ("Outros", "Assunto claramente fora das demais etiquetas."),
 ];
 
+/// INBOX_NO_CACHE=1 desliga o cache de respostas (benchmark do caminho frio).
+fn no_cache() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("INBOX_NO_CACHE").as_deref() == Ok("1"))
+}
+
 pub struct Store {
     path: String,
     writer: Mutex<Connection>,
@@ -38,6 +44,8 @@ pub struct Store {
     generation: AtomicU64,
     chats_cache: Mutex<Option<ChatsCache>>,
     json_cache: Mutex<HashMap<String, (u64, Arc<[u8]>)>>,
+    /// Totais de IA por conversa, refeitos só quando `ai_usage` muda (assinatura: contagem, maior e soma dos rowid).
+    ai_totals: Mutex<Option<((i64, i64, i64), Arc<HashMap<String, AiUsageTotals>>)>>,
 }
 
 struct ChatsCache {
@@ -113,7 +121,7 @@ impl Store {
             tune(&c)?;
             readers.push(Mutex::new(c));
         }
-        Ok(Self { path: path.to_string(), writer: Mutex::new(writer), readers, next: AtomicUsize::new(0), generation: AtomicU64::new(0), chats_cache: Mutex::new(None), json_cache: Mutex::new(HashMap::new()) })
+        Ok(Self { path: path.to_string(), writer: Mutex::new(writer), readers, next: AtomicUsize::new(0), generation: AtomicU64::new(0), chats_cache: Mutex::new(None), json_cache: Mutex::new(HashMap::new()), ai_totals: Mutex::new(None) })
     }
 
     pub fn path(&self) -> &str {
@@ -139,6 +147,9 @@ impl Store {
 
     /// Resposta JSON de leitura reaproveitada até a próxima escrita (mensagens, busca).
     pub fn cached_json<T: serde::Serialize>(&self, key: String, f: impl FnOnce(&Self) -> Result<T>) -> Result<Arc<[u8]>> {
+        if no_cache() {
+            return Ok(serde_json::to_vec(&f(self)?)?.into());
+        }
         let generation = self.generation.load(AtomicOrdering::SeqCst);
         if let Some((g, json)) = self.json_cache.lock().unwrap().get(&key) {
             if *g == generation {
@@ -161,6 +172,9 @@ impl Store {
     pub fn list_chats_json(&self, limit: i64) -> Result<Arc<[u8]>> {
         let generation = self.generation.load(AtomicOrdering::SeqCst);
         let now = now_ms();
+        if no_cache() {
+            return Ok(serde_json::to_vec(&self.list_chats(limit)?)?.into());
+        }
         if let Some(c) = self.chats_cache.lock().unwrap().as_ref() {
             if c.generation == generation && c.limit == limit && now < c.expires_at {
                 return Ok(c.json.clone());
@@ -186,9 +200,35 @@ impl Store {
 
     pub fn list_chats(&self, limit: i64) -> Result<Vec<Chat>> {
         let conn = self.read();
-        let mut stmt = conn.prepare_cached(&format!("{CHAT_SELECT} where c.last_at > 0 order by c.last_at desc limit ?"))?;
-        let rows = stmt.query_map([limit], to_chat)?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let mut stmt = conn.prepare_cached(&format!("{CHAT_BASE_SELECT} where c.last_at > 0 order by c.last_at desc limit ?"))?;
+        let mut chats: Vec<Chat> = stmt.query_map([limit], to_chat)?.collect::<Result<_, _>>()?;
+        let ai = self.ai_totals(&conn)?;
+        fill_chat_extras(&conn, &ai, &mut chats)?;
+        Ok(chats)
+    }
+
+    fn ai_totals(&self, conn: &Connection) -> Result<Arc<HashMap<String, AiUsageTotals>>> {
+        let sig: (i64, i64, i64) = conn
+            .prepare_cached("select count(*), coalesce(max(rowid), 0), coalesce(sum(rowid), 0) from ai_usage")?
+            .query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        if let Some((s, map)) = self.ai_totals.lock().unwrap().as_ref() {
+            if *s == sig {
+                return Ok(map.clone());
+            }
+        }
+        // Soma na ordem do índice (conversa, rowid), a mesma da subconsulta: o total em ponto flutuante não muda.
+        let mut stmt = conn.prepare_cached(
+            "select chat_jid, count(*), coalesce(sum(input_tokens + output_tokens), 0), coalesce(sum(cost_usd), 0)
+               from ai_usage indexed by ai_usage_chat where chat_jid is not null group by chat_jid",
+        )?;
+        let map: HashMap<String, AiUsageTotals> = stmt
+            .query_map([], |r| {
+                Ok((r.get(0)?, AiUsageTotals { calls: opt_i64(r, 1)?.unwrap_or(0), tokens: opt_i64(r, 2)?.unwrap_or(0), cost_usd: opt_f64(r, 3)?.unwrap_or(0.0) }))
+            })?
+            .collect::<Result<_, _>>()?;
+        let map = Arc::new(map);
+        *self.ai_totals.lock().unwrap() = Some((sig, map.clone()));
+        Ok(map)
     }
 
     pub fn has_chat(&self, jid: &str) -> Result<bool> {
@@ -266,10 +306,14 @@ impl Store {
         let Some(m) = fts_match(query) else { return Ok(vec![]) };
         let conn = self.read();
         let mut stmt = conn.prepare_cached(
-            "select f.chat_jid, f.id, m.at, m.from_me, snippet(messages_fts, 0, char(2), char(3), '…', 12) as snippet
-             from messages_fts f join messages m on m.rowid = f.rowid
-             where messages_fts match ? and m.deleted_at is null
-             order by m.at desc, m.rowid desc limit ?",
+            // Ordena e corta antes; o trecho (caro) sai só para os que ficam. Mesmo resultado, ~2x mais rápido.
+            "select t.chat_jid, t.id, t.at, t.from_me, snippet(messages_fts, 0, char(2), char(3), '…', 12)
+             from (select m.rowid r, m.chat_jid, m.id, m.at, m.from_me
+                   from messages_fts f join messages m on m.rowid = f.rowid
+                   where messages_fts match ?1 and m.deleted_at is null
+                   order by m.at desc, m.rowid desc limit ?2) t
+             join messages_fts on messages_fts.rowid = t.r and messages_fts match ?1
+             order by t.at desc, t.r desc",
         )?;
         let rows = stmt.query_map(params![m, limit], |r| {
             Ok(SearchHit {
@@ -403,7 +447,7 @@ fn setup_search(conn: &Connection) -> Result<()> {
 
 // ---- linhas → tipos da tela
 
-fn opt_i64(r: &Row, name: &str) -> rusqlite::Result<Option<i64>> {
+fn opt_i64<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<i64>> {
     use rusqlite::types::ValueRef;
     Ok(match r.get_ref(name)? {
         ValueRef::Null => None,
@@ -414,7 +458,7 @@ fn opt_i64(r: &Row, name: &str) -> rusqlite::Result<Option<i64>> {
     })
 }
 
-fn opt_f64(r: &Row, name: &str) -> rusqlite::Result<Option<f64>> {
+fn opt_f64<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<f64>> {
     use rusqlite::types::ValueRef;
     Ok(match r.get_ref(name)? {
         ValueRef::Null => None,
@@ -425,7 +469,7 @@ fn opt_f64(r: &Row, name: &str) -> rusqlite::Result<Option<f64>> {
     })
 }
 
-fn opt_str(r: &Row, name: &str) -> rusqlite::Result<Option<String>> {
+fn opt_str<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<Option<String>> {
     use rusqlite::types::ValueRef;
     Ok(match r.get_ref(name)? {
         ValueRef::Null => None,
@@ -436,7 +480,7 @@ fn opt_str(r: &Row, name: &str) -> rusqlite::Result<Option<String>> {
     })
 }
 
-fn is_one(r: &Row, name: &str) -> rusqlite::Result<bool> {
+fn is_one<I: rusqlite::RowIndex>(r: &Row, name: I) -> rusqlite::Result<bool> {
     Ok(matches!(r.get_ref(name)?, rusqlite::types::ValueRef::Integer(1)))
 }
 
@@ -444,72 +488,125 @@ fn non_empty(s: Option<String>) -> Option<String> {
     s.filter(|s| !s.is_empty())
 }
 
+/// Lê pela posição (ordem de `CHAT_SELECT`): buscar a coluna pelo nome custava ~2 ms na lista.
 pub fn to_chat(r: &Row) -> rusqlite::Result<Chat> {
-    let jid: String = r.get("jid")?;
+    let jid: String = r.get(0)?;
     let phone = phone_of(&jid);
     let is_group = jid.ends_with("@g.us");
-    let saved_name = opt_str(r, "saved_name")?;
-    let push_name = opt_str(r, "push_name")?;
+    let saved_name = opt_str(r, 1)?;
+    let push_name = opt_str(r, 2)?;
     let name = non_empty(saved_name.clone()).or_else(|| non_empty(push_name)).unwrap_or_else(|| match &phone {
         Some(p) => format!("+{p}"),
         None if is_group => "Grupo sem nome".into(),
         None => "Contato sem número".into(),
     });
-    let ai = match opt_str(r, "ai_label")? {
+    let ai = match opt_str(r, 10)? {
         None => None,
         Some(label) => {
-            let priority = opt_str(r, "ai_priority")?.filter(|p| p == "alta" || p == "media" || p == "baixa");
+            let priority = opt_str(r, 17)?.filter(|p| p == "alta" || p == "media" || p == "baixa");
             Some(ChatAi {
                 label,
-                confidence: opt_f64(r, "ai_confidence")?.unwrap_or(0.0),
-                needs_reply: opt_f64(r, "ai_needs_reply")?.unwrap_or(0.0),
-                urgent: opt_f64(r, "ai_urgent")?.unwrap_or(0.0),
+                confidence: opt_f64(r, 11)?.unwrap_or(0.0),
+                needs_reply: opt_f64(r, 12)?.unwrap_or(0.0),
+                urgent: opt_f64(r, 13)?.unwrap_or(0.0),
                 priority,
-                reason: non_empty(opt_str(r, "ai_reason")?),
-                at: opt_i64(r, "ai_at")?.unwrap_or(0),
+                reason: non_empty(opt_str(r, 18)?),
+                at: opt_i64(r, 14)?.unwrap_or(0),
             })
         }
     };
-    let mut extra_labels: Vec<String> = match opt_str(r, "extra_labels")? {
+    let mut extra_labels: Vec<String> = match opt_str(r, 31)? {
         Some(s) if !s.is_empty() => s.split('\u{1f}').map(str::to_string).collect(),
         _ => vec![],
     };
     extra_labels.sort_by(|a, b| locale_cmp(a, b));
-    let ephemeral = opt_i64(r, "ephemeral")?.filter(|e| *e > 0);
-    let auto_transcribe = opt_str(r, "auto_transcribe")?.filter(|s| s == "on" || s == "off");
+    let ephemeral = opt_i64(r, 25)?.filter(|e| *e > 0);
+    let auto_transcribe = opt_str(r, 23)?.filter(|s| s == "on" || s == "off");
     Ok(Chat {
         saved: !is_group && saved_name.is_some_and(|s| !s.is_empty()),
         jid,
         name,
         phone,
         is_group,
-        last_at: opt_i64(r, "last_at")?.unwrap_or(0),
-        last_text: opt_str(r, "last_text")?,
-        last_from_me: is_one(r, "last_from_me")?,
-        unread: opt_i64(r, "unread")?.unwrap_or(0),
-        status: opt_str(r, "status")?.unwrap_or_default(),
-        label: opt_str(r, "label")?,
-        label_source: opt_str(r, "label_source")?,
+        last_at: opt_i64(r, 3)?.unwrap_or(0),
+        last_text: opt_str(r, 4)?,
+        last_from_me: is_one(r, 5)?,
+        unread: opt_i64(r, 6)?.unwrap_or(0),
+        status: opt_str(r, 7)?.unwrap_or_default(),
+        label: opt_str(r, 8)?,
+        label_source: opt_str(r, 9)?,
         ai,
-        ai_error: opt_str(r, "ai_error")?,
-        note: non_empty(opt_str(r, "note")?),
-        reminder_at: opt_i64(r, "reminder_at")?,
+        ai_error: opt_str(r, 15)?,
+        note: non_empty(opt_str(r, 16)?),
+        reminder_at: opt_i64(r, 26)?,
         ai_usage: AiUsageTotals {
-            calls: opt_i64(r, "ai_calls")?.unwrap_or(0),
-            tokens: opt_i64(r, "ai_tokens")?.unwrap_or(0),
-            cost_usd: opt_f64(r, "ai_cost")?.unwrap_or(0.0),
+            calls: opt_i64(r, 28)?.unwrap_or(0),
+            tokens: opt_i64(r, 29)?.unwrap_or(0),
+            cost_usd: opt_f64(r, 30)?.unwrap_or(0.0),
         },
         extra_labels,
-        pinned_at: opt_i64(r, "pinned_at")?,
-        archived: is_one(r, "archived")?,
-        muted_until: opt_i64(r, "muted_until")?,
-        snoozed_until: opt_i64(r, "snoozed_until")?,
+        pinned_at: opt_i64(r, 19)?,
+        archived: is_one(r, 20)?,
+        muted_until: opt_i64(r, 21)?,
+        snoozed_until: opt_i64(r, 22)?,
         auto_transcribe,
-        marked_unread: is_one(r, "marked_unread")?,
+        marked_unread: is_one(r, 24)?,
         ephemeral,
-        pins: parse_pins(opt_str(r, "pins")?.as_deref()),
-        pending_draft: parse_pending_draft(opt_str(r, "pending_draft")?.as_deref()),
+        pins: parse_pins(opt_str(r, 27)?.as_deref()),
+        pending_draft: parse_pending_draft(opt_str(r, 32)?.as_deref()),
     })
+}
+
+/// Os campos que `CHAT_SELECT` tira de subconsultas, com os mesmos valores, numa consulta por tabela.
+fn fill_chat_extras(conn: &Connection, ai: &HashMap<String, AiUsageTotals>, chats: &mut [Chat]) -> Result<()> {
+    let at: HashMap<String, usize> = chats.iter().enumerate().map(|(i, c)| (c.jid.clone(), i)).collect();
+    let mut each = |sql: &str, f: &mut dyn FnMut(&mut Chat, &Row) -> rusqlite::Result<()>| -> Result<()> {
+        let mut stmt = conn.prepare_cached(sql)?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            if let Some(&i) = at.get(r.get_ref(0)?.as_str()?) {
+                f(&mut chats[i], r)?;
+            }
+        }
+        Ok(())
+    };
+    each("select chat_jid, min(due_at) from reminders where done_at is null group by chat_jid", &mut |c, r| {
+        c.reminder_at = opt_i64(r, 1)?;
+        Ok(())
+    })?;
+    each(
+        "select p.chat_jid, json_group_array(json_object('id', p.message_id, 'until', p.until, 'at', p.at, 'text', m.text, 'fromMe', m.from_me))
+           from pins p left join messages m on m.chat_jid = p.chat_jid and m.id = p.message_id
+           where p.until > unixepoch() * 1000 group by p.chat_jid",
+        &mut |c, r| {
+            c.pins = parse_pins(opt_str(r, 1)?.as_deref());
+            Ok(())
+        },
+    )?;
+    each("select chat_jid, label from chat_labels", &mut |c, r| {
+        c.extra_labels.push(opt_str(r, 1)?.unwrap_or_default());
+        Ok(())
+    })?;
+    each(
+        "select chat_jid, json_object('text', text, 'hasMedia', media_body is not null, 'source', source, 'createdAt', created_at) from drafts",
+        &mut |c, r| {
+            c.pending_draft = parse_pending_draft(opt_str(r, 1)?.as_deref());
+            Ok(())
+        },
+    )?;
+    for c in chats.iter_mut() {
+        if let Some(t) = ai.get(&c.jid) {
+            c.ai_usage = t.clone();
+        }
+    }
+    for c in chats.iter_mut().filter(|c| !c.extra_labels.is_empty()) {
+        // group_concat de uma etiqueta vazia dava "" e virava lista vazia.
+        if c.extra_labels.len() == 1 && c.extra_labels[0].is_empty() {
+            c.extra_labels.clear();
+        }
+        c.extra_labels.sort_by(|a, b| locale_cmp(a, b));
+    }
+    Ok(())
 }
 
 fn parse_pending_draft(raw: Option<&str>) -> Option<PendingDraftSummary> {
@@ -584,24 +681,25 @@ pub struct MsgRow {
     pub forwarded: i64,
 }
 
+/// Lê pela posição (ordem de `MESSAGE_COLUMNS`).
 fn msg_row(r: &Row) -> rusqlite::Result<MsgRow> {
     Ok(MsgRow {
-        chat_jid: opt_str(r, "chat_jid")?.unwrap_or_default(),
-        id: opt_str(r, "id")?.unwrap_or_default(),
-        participant: opt_str(r, "participant")?,
-        from_me: is_one(r, "from_me")?,
-        at: opt_i64(r, "at")?.unwrap_or(0),
-        text: opt_str(r, "text")?.unwrap_or_else(|| "null".into()),
-        kind: opt_str(r, "kind")?.unwrap_or_else(|| "null".into()),
-        media: opt_str(r, "media")?,
-        quoted: opt_str(r, "quoted")?,
-        deleted: !matches!(r.get_ref("deleted_at")?, rusqlite::types::ValueRef::Null),
-        ack: opt_i64(r, "ack")?,
-        edited_at: opt_i64(r, "edited_at")?,
-        contacts: opt_str(r, "contacts")?,
-        extra: opt_str(r, "extra")?,
-        starred: is_one(r, "starred")?,
-        forwarded: match r.get_ref("forwarded")? {
+        chat_jid: opt_str(r, 0)?.unwrap_or_default(),
+        id: opt_str(r, 1)?.unwrap_or_default(),
+        participant: opt_str(r, 2)?,
+        from_me: is_one(r, 3)?,
+        at: opt_i64(r, 4)?.unwrap_or(0),
+        text: opt_str(r, 5)?.unwrap_or_else(|| "null".into()),
+        kind: opt_str(r, 6)?.unwrap_or_else(|| "null".into()),
+        media: opt_str(r, 7)?,
+        quoted: opt_str(r, 8)?,
+        deleted: !matches!(r.get_ref(9)?, rusqlite::types::ValueRef::Null),
+        ack: opt_i64(r, 10)?,
+        edited_at: opt_i64(r, 11)?,
+        contacts: opt_str(r, 12)?,
+        extra: opt_str(r, 13)?,
+        starred: is_one(r, 14)?,
+        forwarded: match r.get_ref(15)? {
             rusqlite::types::ValueRef::Integer(2) => 2,
             rusqlite::types::ValueRef::Integer(1) => 1,
             _ => 0,

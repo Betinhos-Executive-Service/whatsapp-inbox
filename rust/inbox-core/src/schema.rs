@@ -33,7 +33,6 @@ create table if not exists messages (
   kind text not null,
   primary key (chat_jid, id)
 );
-create index if not exists messages_chat_at on messages(chat_jid, at desc);
 create index if not exists messages_id on messages(id);
 create table if not exists labels (
   name text primary key,
@@ -95,6 +94,11 @@ create table if not exists ai_usage (
 );
 create index if not exists ai_usage_at on ai_usage(at desc);
 create index if not exists ai_usage_chat on ai_usage(chat_jid);
+-- Cobre os totais de IA da lista de conversas sem ler a tabela.
+-- (chat_jid, at) crescente lido de trás para frente dá "at desc, rowid desc" sem ordenar.
+create index if not exists messages_chat_at_asc on messages(chat_jid, at);
+drop index if exists messages_chat_at;
+create index if not exists ai_usage_chat_totals on ai_usage(chat_jid, input_tokens, output_tokens, cost_usd);
 create table if not exists vigilancia_alertas (
   os_id text primary key,
   nivel text not null,
@@ -211,4 +215,13 @@ pub const CHAT_SELECT: &str = "select c.jid, c.saved_name, c.push_name, c.last_a
   from chats c";
 
 /// Colunas da mensagem para a tela (sem `raw`, que só serve ao retry).
+/// Só as colunas de `chats`, na mesma ordem de `CHAT_SELECT`; os extras (lembrete, fixadas, IA,
+/// etiquetas, rascunho) vêm em consultas agrupadas (`Store::list_chats`), uma vez por tabela em
+/// vez de 7 subconsultas por conversa.
+pub const CHAT_BASE_SELECT: &str = "select c.jid, c.saved_name, c.push_name, c.last_at, c.last_text, c.last_from_me, c.unread, c.status, c.label, c.label_source,
+  c.ai_label, c.ai_confidence, c.ai_needs_reply, c.ai_urgent, c.ai_at, c.ai_error, c.note, c.ai_priority, c.ai_reason,
+  c.pinned_at, c.archived, c.muted_until, c.snoozed_until, c.auto_transcribe, c.marked_unread, c.ephemeral,
+  null, null, 0, 0, 0, null, null
+  from chats c";
+
 pub const MESSAGE_COLUMNS: &str = "chat_jid, id, participant, from_me, at, text, kind, media, quoted, deleted_at, ack, edited_at, contacts, extra, starred, forwarded";
