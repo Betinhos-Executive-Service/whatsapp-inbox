@@ -45,26 +45,41 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release download "v$env:ELECTRON_VERSION" -R "${{ github.repository }}" -p "WhatsApp-Inbox-Setup-$env:ELECTRON_VERSION.exe" -D "$env:RUNNER_TEMP"
-          Start-Process -Wait "$env:RUNNER_TEMP\WhatsApp-Inbox-Setup-$env:ELECTRON_VERSION.exe" -ArgumentList '/S'
+          $p = Start-Process -PassThru "$env:RUNNER_TEMP\WhatsApp-Inbox-Setup-$env:ELECTRON_VERSION.exe" -ArgumentList '/S'
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw "Instalador do Electron terminou com código $($p.ExitCode)." }
           $old = "$env:LOCALAPPDATA\Programs\whatsapp-inbox\WhatsApp Inbox.exe"
           if (-not (Test-Path $old)) { throw "Electron não instalou em $old." }
           New-Item -ItemType Directory -Force "$env:APPDATA\WhatsApp Inbox" | Out-Null
           Set-Content "$env:APPDATA\WhatsApp Inbox\marcador.txt" 'dados do Electron'
-          New-ItemProperty -Force -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'br.com.betinhos.whatsapp-inbox' -Value "`"$old`" --hidden" | Out-Null
-          "Electron v$env:ELECTRON_VERSION instalado."
+          # Nome diferente do AppUserModelId: o hook acha o valor pelo caminho, não pelo nome.
+          New-ItemProperty -Force -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'electron.app.WhatsApp Inbox' -Value "`"$old`" --hidden" | Out-Null
+          # Electron aberto, como na máquina de quem atualiza: o hook tem que encerrá-lo.
+          Start-Process $old -ArgumentList '--hidden'
+          Start-Sleep -Seconds 10
+          if (-not (Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue)) { throw 'O Electron não abriu.' }
+          "Electron v$env:ELECTRON_VERSION instalado e aberto."
       - name: Migrar como o electron-updater (--updated /S --force-run)
         shell: pwsh
         run: |
           $setup = Get-ChildItem release\WhatsApp-Inbox-Setup-*.exe | Select-Object -First 1
-          $p = Start-Process -PassThru -Wait $setup.FullName -ArgumentList '--updated', '/S', '--force-run'
+          $p = Start-Process -PassThru $setup.FullName -ArgumentList '--updated', '/S', '--force-run'
+          $p.WaitForExit()
           "Instalador terminou com código $($p.ExitCode)."
           Start-Sleep -Seconds 15
           $erros = @()
+          if ($p.ExitCode -ne 0) { $erros += "Instalador Tauri terminou com código $($p.ExitCode)." }
+          $feed = Get-Content release\latest.yml -Raw
+          $sha = [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::Create().ComputeHash([IO.File]::ReadAllBytes($setup.FullName)))
+          if ($feed -notmatch "(?m)^sha512: $([regex]::Escape($sha))\r?$") { $erros += 'sha512 do latest.yml não confere com o instalador.' }
+          if ($feed -notmatch "(?m)^\s+size: $($setup.Length)\r?$") { $erros += 'size do latest.yml não confere com o instalador.' }
           if (Test-Path "$env:LOCALAPPDATA\Programs\whatsapp-inbox") { $erros += 'A pasta do Electron continua lá.' }
           $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
           if (-not (Test-Path $novo)) { $erros += "App Tauri não está em $novo." }
           if ((Get-Content "$env:APPDATA\WhatsApp Inbox\marcador.txt" -ErrorAction SilentlyContinue) -ne 'dados do Electron') { $erros += 'Os dados em %APPDATA%\WhatsApp Inbox sumiram.' }
-          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'br.com.betinhos.whatsapp-inbox' -ErrorAction SilentlyContinue) { $erros += 'O início com o Windows do Electron ficou.' }
+          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'electron.app.WhatsApp Inbox' -ErrorAction SilentlyContinue) { $erros += 'O início com o Windows do Electron ficou.' }
+          $velhos = @(Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\Programs\whatsapp-inbox\*' })
+          if ($velhos) { $erros += "O Electron continua aberto ($($velhos.Count) processos)." }
           $chaves = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -like 'WhatsApp Inbox*' }
           "Desinstaladores registrados: $(($chaves | ForEach-Object { $_.DisplayName + ' -> ' + $_.UninstallString }) -join ' | ')"
           if (@($chaves).Count -ne 1) { $erros += "Esperava 1 desinstalador do WhatsApp Inbox, há $(@($chaves).Count)." }
@@ -92,7 +107,9 @@ jobs:
         shell: pwsh
         run: |
           $setup = Get-ChildItem release\WhatsApp-Inbox-Setup-*.exe | Select-Object -First 1
-          Start-Process -Wait $setup.FullName -ArgumentList '/S', '/R', '--updated', '--force-run'
+          $p = Start-Process -PassThru $setup.FullName -ArgumentList '/S', '/R', '--updated', '--force-run'
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw "Instalador Tauri terminou com código $($p.ExitCode)." }
           Start-Sleep -Seconds 15
           $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
           $proc = @(Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $novo })
@@ -124,12 +141,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Dependências do Tauri (WebKitGTK)
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf libfuse2t64
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
       - name: Gerar AppImage Tauri (sem publicar)
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: pnpm exe:tauri
       - name: Conferir AppImage e feed
         run: |

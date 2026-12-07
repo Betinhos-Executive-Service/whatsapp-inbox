@@ -11,7 +11,6 @@ import * as esbuild from "esbuild";
 import { bumpVersion, copyHtml, root, uiOptions } from "./ui-build.mjs";
 import { uploadAssets } from "./upload-assets.mjs";
 
-const TAURI_CLI = "@tauri-apps/cli@2.13.0";
 const release = process.argv.includes("--publish");
 const linux = process.platform === "linux";
 
@@ -26,7 +25,7 @@ const ui = await esbuild.build(uiOptions(build));
 await copyHtml(ui.metafile);
 
 const desktop = resolve(root, "rust", "inbox-desktop");
-execFileSync("npx", ["--yes", TAURI_CLI, "build", "--ci", "--bundles", linux ? "appimage" : "nsis"], {
+execFileSync("pnpm", ["exec", "tauri", "build", "--ci", "--bundles", linux ? "appimage" : "nsis"], {
   cwd: desktop,
   stdio: "inherit",
   shell: process.platform === "win32",
@@ -34,9 +33,8 @@ execFileSync("npx", ["--yes", TAURI_CLI, "build", "--ci", "--bundles", linux ? "
 });
 
 const bundle = resolve(root, "rust", "target", "release", "bundle", linux ? "appimage" : "nsis");
-const ext = linux ? ".AppImage" : ".exe";
-const built = (await readdir(bundle)).find((f) => f.endsWith(ext) && f.includes(build.version));
-if (!built) throw new Error(`Instalador ${ext} da v${build.version} não encontrado em ${bundle}.`);
+const built = linux ? `WhatsApp Inbox_${build.version}_amd64.AppImage` : `WhatsApp Inbox_${build.version}_x64-setup.exe`;
+if (!(await readdir(bundle)).includes(built)) throw new Error(`${built} não encontrado em ${bundle}.`);
 
 const out = resolve(root, "release");
 await mkdir(out, { recursive: true });

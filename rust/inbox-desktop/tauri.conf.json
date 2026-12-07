@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "WhatsApp Inbox",
-  "mainBinaryName": "WhatsApp Inbox",
   "version": "../../package.json",
   "identifier": "br.com.betinhos.whatsapp-inbox",
   "build": {

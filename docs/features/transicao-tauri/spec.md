@@ -17,7 +17,7 @@ O release publica o app Tauri (Rust) no lugar do Electron. Quem tem o Electron i
   5. envia tudo pela mesma rotina de envio com conferência.
   - Sem `.blockmap`: o electron-updater baixa o arquivo inteiro.
 - Versão do instalador: a do `package.json` (`tauri.conf.json` → `"version": "../../package.json"`).
-- Executável: `WhatsApp Inbox.exe` (`mainBinaryName`), o mesmo nome do Electron. A checagem de app aberto encerra os dois.
+- Executável: `WhatsApp Inbox.exe` (`mainBinaryName`), o mesmo nome do Electron. Quem encerra o Electron aberto é o hook de pré-instalação (por nome do exe, antes da checagem do Tauri, que confere pelo caminho).
 - Hook NSIS do Tauri (`installerHooks`), antes de instalar:
   - encerra `WhatsApp Inbox.exe` (inclusive os processos MCP);
   - se existir `%LOCALAPPDATA%\Programs\whatsapp-inbox`, roda o desinstalador do Electron em silêncio e espera terminar. Assim saem a pasta, os atalhos e a chave de desinstalação, e `%APPDATA%\WhatsApp Inbox` fica;

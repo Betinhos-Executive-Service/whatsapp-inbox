@@ -1,9 +1,9 @@
 # Transição Electron → Tauri
 
 - Nível: 2 (release, instalador e troca do app de todos os usuários)
-- Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 1 · sozinho
-- Branch e PR: t3/transicao-tauri (empilhada sobre t3/reescrita-rust-performance, PR #159) · ainda não
+- Etapa: 6 de 7 Revisar e verificar
+- Próximo passo: prova no CI (workflow tauri) · sozinho
+- Branch e PR: t3/transicao-tauri (empilhada sobre t3/reescrita-rust-performance, PR #159) · PR #160 (rascunho)
 - Protótipo: sem protótipo
 - Go: 07/12/2026 08:25 por Renan (card)
 - PROD: ainda não
@@ -26,7 +26,10 @@
 | 5 | Piloto | 1–4 | 5 | Renan | — | — |
 
 ## Pendências e fora de escopo
-- Remover `desktop/` e o electron-builder (outro PR).
+- Remover `desktop/` e o electron-builder (outro PR); no mesmo PR, trocar o instalador Electron do `pr.yml` pelo Tauri.
+- Apagar `%LOCALAPPDATA%\whatsapp-inbox-updater` (cache do electron-updater) depois da migração.
+- Instalador aberto com janela (sem `/S`) mostra o assistente do Tauri; só o caminho silencioso foi desenhado.
+- Reabertura pelo `/R` pode não herdar `WA_DISABLED` (só afeta o CI).
 
 ## Retro
 -
