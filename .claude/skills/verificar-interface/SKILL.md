@@ -1,12 +1,12 @@
 ---
 name: verificar-interface
-description: "Verifica a interface do WhatsApp Inbox no navegador, sem WhatsApp: lista de conversas, busca, status, conversa aberta, Notas e lembretes, Configurações e mensagens de falha de conexão. Use após mudar ui/** ou quando pedirem para testar a tela."
+description: "Verifica a interface do WhatsApp Inbox no navegador, sem WhatsApp: lista de conversas, busca, status, conversa aberta, Notas e lembretes, Configurações (com Aparência: tema, cor, texto, densidade, cantos, animações) e mensagens de falha de conexão. Use após mudar ui/** ou quando pedirem para testar a tela."
 ---
 # Verificar interface
 
 ## Cobre
 - Código: `ui/**` (React + CSS do Design System em `ui/ds/`).
-- Telas: lista de conversas (busca, abas de status, filtros), conversa aberta (status, etiqueta, composer desativado), painel Notas e lembretes, gaveta Configurações (8 abas), lista de atalhos.
+- Telas: lista de conversas (busca, abas de status, filtros), conversa aberta (status, etiqueta, composer desativado), painel Notas e lembretes, modal Configurações (9 seções, com Aparência), lista de atalhos.
 
 ## Preparar ambiente
 1. Dados fictícios (pasta `data/` é ignorada pelo Git):
@@ -25,7 +25,8 @@ description: "Verifica a interface do WhatsApp Inbox no navegador, sem WhatsApp:
 4. Busca sem nada: digitar `xyzqw` → estado vazio "Nenhuma conversa para “xyzqw”", botão "Limpar busca" e "Nenhuma mensagem com esse texto."
 5. Abrir a Mariana → 3 mensagens, composer com "Conecte o WhatsApp para responder.". Clicar "Resolvida" no cabeçalho → PATCH `/api/chats/<jid>` 200 e contadores mudam (Abertas −1, Resolvidas +1).
 6. Notas (botão "Notas e lembretes") → digitar na nota → status "Salvando…" e depois "Salva". Clicar "Em 1 hora" com texto no lembrete → toast "Lembrete criado para Hoje HH:MM." e o lembrete na lista.
-7. Configurações (engrenagem) → as 8 seções aparecem em lista lateral à esquerda (em até 640 px sobem para cima do conteúdo e quebram de linha, sem rolagem lateral). Marcar uma opção e clicar fora → "Descartar alterações?" com "Continuar editando" e "Descartar". Esc fecha sem alteração.
+7. Configurações (engrenagem) → modal grande no centro (1440×900: de 24 a 876 px de altura, conversa visível em volta; em até 640 px ocupa a tela toda), as 9 seções em lista lateral à esquerda (em até 640 px sobem para cima do conteúdo e quebram de linha, sem rolagem lateral). Marcar uma opção e clicar fora → "Descartar alterações?" com "Continuar editando" e "Descartar". Esc fecha sem alteração.
+7b. Aparência: cada escolha muda a tela na hora (atributos `data-accent`, `data-text-size`, `data-density`, `data-corners`, `data-motion` no `<html>`). Verde + Grande + Compacta + Retos + Reduzir animações → Salvar → os atributos ficam, `GET /api/state` traz os valores em `prefs` e continuam depois de recarregar (o `index.html` lê `inbox:appearance` antes da primeira pintura). Reabrir, escolher Laranja, Esc → Descartar → volta ao verde. Nos três tamanhos de texto e em 1440, 1024 e 375 px: `document.documentElement.scrollHeight === innerHeight` (sem rolagem da página) e o rodapé do modal dentro da janela. Ao terminar, volte tudo ao padrão (Azul, Padrão, Confortável, Arredondados, animações ligadas).
 8. Mensagem apagada: abrir o Carlos → bolha "Esta mensagem foi apagada" com o botão "Ver mensagem"; clicar → aparece "Na verdade somos 4 pessoas e 5 malas." atenuado e o botão vira "Ocultar". A prévia na lista continua "Mensagem apagada"; duplo clique na bolha não abre resposta.
 9. IA no cabeçalho e no campo de resposta: o cabeçalho da conversa tem só "Agendar" (Claude), "Notas" e a lupa; não há seletor de modelo ali. Sem IA configurada (caso do seed), não existe a seta ao lado da varinha e o painel Notas mostra só "Ative a IA em Configurações › IA para usar.", sem o botão "Resumir conversa". Para ver a seta, intercepte `GET /api/ai` e devolva `deepseek.configured: true`: clicar na seta abre o painel "Escolher IA" para cima, inteiro dentro da tela (também em 375 px), e Esc fecha.
 10. Console: `read_console_messages` com `onlyErrors` → só os 404 de `/api/photo/...` (contato sem foto, conhecido) são aceitos.

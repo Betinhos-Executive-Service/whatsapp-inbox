@@ -12,6 +12,14 @@
         var t = localStorage.getItem("inbox:theme");
         var dark = t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.dataset.theme = dark ? "dark" : "light";
+        // Cor, tamanho do texto, densidade, cantos e animações (ui/theme.ts).
+        var a = JSON.parse(localStorage.getItem("inbox:appearance") || "{}");
+        var d = document.documentElement.dataset;
+        if (a.accent) d.accent = a.accent;
+        if (a.textSize) d.textSize = a.textSize;
+        if (a.density) d.density = a.density;
+        if (a.corners) d.corners = a.corners;
+        if (a.reduceMotion) d.motion = "reduced";
       } catch (e) {}
     </script>
   </head>

@@ -1,10 +1,10 @@
-import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Radar, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
+import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Radar, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type QuickReply, type Theme } from "./api.ts";
+import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type QuickReply, type Theme, type Accent, type TextSize, type Density, type Corners } from "./api.ts";
 import { desktop, useAccount, type ReleaseInfo, type UpdateState } from "./desktop.ts";
 import { publishAi, useAiStatus } from "./ai-state.ts";
 import { ClaudeOptionsPanel, DeepSeekOptionsPanel, JevContextField } from "./ai-options.tsx";
-import { applyTheme } from "./theme.ts";
+import { applyAppearance, applyTheme } from "./theme.ts";
 import { Button, buttonClassName, Checkbox, Field, Input, Radio, SegmentedControl, Textarea } from "./ds/index.ts";
 import { AiUsagePanel } from "./ai-usage.tsx";
 import { VigilanciaPanel } from "./vigilancia.tsx";
@@ -20,9 +20,10 @@ type Props = {
   notify: (kind: "error" | "success", text: string) => void;
 };
 
-export type Tab = "geral" | "notificacoes" | "ia" | "gastos" | "vigilancia" | "etiquetas" | "respostas" | "conta";
+export type Tab = "geral" | "aparencia" | "notificacoes" | "ia" | "gastos" | "vigilancia" | "etiquetas" | "respostas" | "conta";
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "geral", label: "Geral", icon: <Settings2 size={16} aria-hidden /> },
+  { id: "aparencia", label: "Aparência", icon: <Palette size={16} aria-hidden /> },
   { id: "notificacoes", label: "Notificações", icon: <Bell size={16} aria-hidden /> },
   { id: "ia", label: "IA", icon: <KeyRound size={16} aria-hidden /> },
   { id: "gastos", label: "Gastos com IA", icon: <ChartColumn size={16} aria-hidden /> },
@@ -36,6 +37,26 @@ const THEMES: { id: Theme; label: string; icon: ReactNode }[] = [
   { id: "system", label: "Sistema", icon: <Monitor size={16} aria-hidden /> },
   { id: "light", label: "Claro", icon: <Sun size={16} aria-hidden /> },
   { id: "dark", label: "Escuro", icon: <Moon size={16} aria-hidden /> },
+];
+const ACCENTS: { id: Accent; label: string }[] = [
+  { id: "blue", label: "Azul" },
+  { id: "green", label: "Verde" },
+  { id: "purple", label: "Roxo" },
+  { id: "orange", label: "Laranja" },
+  { id: "graphite", label: "Grafite" },
+];
+const TEXT_SIZES: { id: TextSize; label: string }[] = [
+  { id: "small", label: "Pequeno" },
+  { id: "normal", label: "Padrão" },
+  { id: "large", label: "Grande" },
+];
+const DENSITIES: { id: Density; label: string }[] = [
+  { id: "comfortable", label: "Confortável" },
+  { id: "compact", label: "Compacta" },
+];
+const CORNERS: { id: Corners; label: string }[] = [
+  { id: "rounded", label: "Arredondados" },
+  { id: "square", label: "Retos" },
 ];
 
 const sameLabels = (a: Label[], b: Label[]) =>
@@ -605,6 +626,9 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   useEffect(() => {
     applyTheme(open ? prefs.theme : state.prefs.theme);
   }, [open, prefs.theme, state.prefs.theme]);
+  useEffect(() => {
+    applyAppearance(open ? prefs : state.prefs);
+  }, [open, prefs, state.prefs]);
 
   const setPref = <K extends keyof Prefs>(k: K, v: Prefs[K]) => setPrefs((p) => ({ ...p, [k]: v }));
   const quietOn = !!(prefs.quietStart && prefs.quietEnd);
@@ -720,7 +744,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   return (
     <div className="drawer">
       <div className="drawer__overlay" onClick={requestClose} aria-hidden />
-      <div className="drawer__panel drawer__panel--wide" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={panel}>
+      <div className="drawer__panel drawer__panel--settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={panel}>
         <header className="drawer__header">
           <h2 id="settings-title" className="heading-detail">
             Configurações
@@ -755,24 +779,6 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
 
           {tab === "geral" && (
             <>
-              <section className="surface stack">
-                <h3 className="eyebrow">Aparência</h3>
-                <SegmentedControl
-                  aria-label="Tema"
-                  options={THEMES.map((t) => ({
-                    value: t.id,
-                    label: (
-                      <>
-                        {t.icon}
-                        {t.label}
-                      </>
-                    ),
-                  }))}
-                  value={prefs.theme}
-                  onChange={(id) => setPref("theme", id)}
-                />
-                <p className="hint">{prefs.theme === "system" ? "Acompanha o modo claro ou escuro do sistema." : "Vale só para este computador."}</p>
-              </section>
               <section className="surface stack">
                 <h3 className="eyebrow">Inicialização</h3>
                 <Toggle
@@ -841,6 +847,72 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
               <section className="surface stack">
                 <h3 className="eyebrow">Atualização</h3>
                 <UpdatePanel />
+              </section>
+            </>
+          )}
+
+          {tab === "aparencia" && (
+            <>
+              <section className="surface stack">
+                <h3 className="eyebrow">Tema</h3>
+                <SegmentedControl
+                  aria-label="Tema"
+                  options={THEMES.map((t) => ({
+                    value: t.id,
+                    label: (
+                      <>
+                        {t.icon}
+                        {t.label}
+                      </>
+                    ),
+                  }))}
+                  value={prefs.theme}
+                  onChange={(id) => setPref("theme", id)}
+                />
+                <p className="hint">{prefs.theme === "system" ? "Acompanha o modo claro ou escuro do sistema." : "Vale só para este computador."}</p>
+              </section>
+              <section className="surface stack">
+                <h3 className="eyebrow">Cor de destaque</h3>
+                <SegmentedControl
+                  aria-label="Cor de destaque"
+                  options={ACCENTS.map((a) => ({
+                    value: a.id,
+                    label: (
+                      <>
+                        <span className={`accent-swatch accent-swatch--${a.id}`} aria-hidden />
+                        {a.label}
+                      </>
+                    ),
+                  }))}
+                  value={prefs.accent}
+                  onChange={(id) => setPref("accent", id)}
+                />
+                <p className="hint">Botões de ação, conversa selecionada, abas e caixas marcadas.</p>
+              </section>
+              <section className="surface stack">
+                <h3 className="eyebrow">Texto e lista</h3>
+                <div className="appearance-row">
+                  <span className="appearance-row__label">Tamanho do texto</span>
+                  <SegmentedControl aria-label="Tamanho do texto" options={TEXT_SIZES.map((t) => ({ value: t.id, label: t.label }))} value={prefs.textSize} onChange={(id) => setPref("textSize", id)} />
+                </div>
+                <div className="appearance-row">
+                  <span className="appearance-row__label">Densidade da lista</span>
+                  <SegmentedControl aria-label="Densidade da lista" options={DENSITIES.map((d) => ({ value: d.id, label: d.label }))} value={prefs.density} onChange={(id) => setPref("density", id)} />
+                </div>
+                <p className="hint">Compacta mostra mais conversas na tela, com menos espaço entre elas.</p>
+              </section>
+              <section className="surface stack">
+                <h3 className="eyebrow">Formas e movimento</h3>
+                <div className="appearance-row">
+                  <span className="appearance-row__label">Cantos</span>
+                  <SegmentedControl aria-label="Cantos" options={CORNERS.map((c) => ({ value: c.id, label: c.label }))} value={prefs.corners} onChange={(id) => setPref("corners", id)} />
+                </div>
+                <Toggle
+                  checked={prefs.reduceMotion}
+                  onChange={(v) => setPref("reduceMotion", v)}
+                  label="Reduzir animações"
+                  hint="Painéis, menus e listas aparecem sem deslizar nem esmaecer."
+                />
               </section>
             </>
           )}
