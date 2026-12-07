@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use inbox_core::Store;
@@ -159,11 +160,26 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
     let (wa, ai) = (state.wa.clone(), state.ai.clone());
     let router = http::router(state.clone());
     let done = tokio::spawn(async move {
-        let _ = axum::serve(listener, router)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await;
+        // O SSE (/api/events) nunca termina sozinho: sem prazo, o desligamento gracioso esperaria a
+        // página fechar a conexão para sempre e o "Sair" travaria. Depois do aviso, 3 s e corta.
+        let (asked, deadline) = oneshot::channel::<()>();
+        let serve = axum::serve(listener, router).with_graceful_shutdown(async move {
+            let _ = stopped.await;
+            let _ = asked.send(());
+        });
+        // O prazo precisa correr dentro do select: o handler de um braço só roda depois de os outros
+        // futuros (o `serve`) serem descartados, então um sleep ali viraria só espera extra.
+        let prazo = async move {
+            if deadline.await.is_ok() {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            _ = std::future::IntoFuture::into_future(serve) => {}
+            _ = prazo => {}
+        }
         for t in &tasks {
             t.abort();
         }
@@ -188,4 +204,26 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     mcp::remove_file(&file);
     running.shutdown().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// "Sair" do desktop: com a página ligada ao SSE, a parada termina em poucos segundos.
+    #[tokio::test]
+    async fn shutdown_with_open_sse() {
+        let dir = std::env::temp_dir().join(format!("inbox-shutdown-{}", std::process::id()));
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json") };
+        let running = start(cfg).await.unwrap();
+        let mut sse = tokio::net::TcpStream::connect(("127.0.0.1", running.port)).await.unwrap();
+        sse.write_all(format!("GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", running.port).as_bytes()).await.unwrap();
+        let mut head = [0u8; 64];
+        let n = sse.read(&mut head).await.unwrap();
+        assert!(String::from_utf8_lossy(&head[..n]).starts_with("HTTP/1.1 200"));
+        let stopped = tokio::time::timeout(Duration::from_secs(8), running.shutdown()).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(stopped.is_ok(), "a parada ficou presa no SSE aberto");
+    }
 }

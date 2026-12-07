@@ -241,10 +241,22 @@ fn nav_allowed(url: &url::Url, port: Option<u16>) -> bool {
     local || (own && port.is_none())
 }
 
+/// Só para o teste do CI: com INBOX_DEVTOOLS_PORT, abre o DevTools do WebView2 nessa porta.
+/// O wry passa os próprios argumentos ao navegador, e a variável WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+/// é ignorada; por isso os padrões do wry são repetidos aqui. Todas as páginas da janela precisam dos mesmos.
+fn with_devtools_port<R: tauri::Runtime>(b: WebviewBuilder<R>) -> WebviewBuilder<R> {
+    match std::env::var("INBOX_DEVTOOLS_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
+        Some(port) => b.additional_browser_args(&format!(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port={port}"
+        )),
+        None => b,
+    }
+}
+
 fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
     let Some(window) = app.get_window("main") else { return };
     let (a1, a2) = (app.clone(), app.clone());
-    let builder = WebviewBuilder::new(label(id), url)
+    let builder = with_devtools_port(WebviewBuilder::new(label(id), url))
         .initialization_script(BRIDGE)
         .background_color(Color(240, 240, 240, 255))
         .on_navigation(move |u| {
@@ -851,14 +863,17 @@ async fn close_all(app: &AppHandle) {
     let c = ctx(app);
     let _ = std::fs::remove_file(c.user_data.join("mcp.json"));
     let running: Vec<Running> = c.insts.lock().unwrap().values_mut().filter_map(|i| i.running.take()).collect();
-    for r in running {
-        r.shutdown().await;
+    // Em paralelo: o prazo de `quit` vale para o conjunto, e uma conta lenta não deixa as outras sem `wa.stop()`.
+    let tasks: Vec<_> = running.into_iter().map(|r| tauri::async_runtime::spawn(r.shutdown())).collect();
+    for t in tasks {
+        let _ = t.await;
     }
 }
 
 async fn quit(app: AppHandle) {
     ctx(&app).quitting.store(true, Ordering::SeqCst);
-    close_all(&app).await;
+    // Sair nunca fica preso a uma conta que não termina de desligar.
+    let _ = tokio::time::timeout(Duration::from_secs(10), close_all(&app)).await;
     app.exit(0);
 }
 
@@ -1139,8 +1154,9 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .icon(icon)?
         .build()?;
-    // A página do trilho de contas; só aparece com duas ou mais contas.
-    let rail = WebviewBuilder::new("rail", WebviewUrl::App("rail.html".into())).background_color(Color(0x0b, 0x12, 0x20, 255));
+    // A página do trilho de contas; só aparece com duas ou mais contas. Criada sem foco: senão o
+    // WebView2 dela, escondido logo depois, fica com o foco do teclado do Windows.
+    let rail = with_devtools_port(WebviewBuilder::new("rail", WebviewUrl::App("rail.html".into()))).focused(false).background_color(Color(0x0b, 0x12, 0x20, 255));
     window.add_child(rail, LogicalPosition::new(0.0, 0.0), LogicalSize::new(RAIL_WIDTH, 820.0))?;
     let app2 = app.clone();
     window.on_window_event(move |event| match event {
@@ -1180,13 +1196,12 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
                 });
             }
         }
+        // Sem set_focus aqui: o Tauri já devolve o foco à última página, e este evento também chega
+        // quando a própria página ganha foco. Focar de novo nesse momento mandava o foco do Windows para
+        // a janela auxiliar do WebView2 (Chrome_WidgetWin_0): a roda e o teclado paravam (v0.0.170).
         WindowEvent::Focused(true) => {
             if let Some(w) = app2.get_window("main") {
                 let _ = w.request_user_attention(None);
-            }
-            let c = ctx(&app2);
-            if let Some(v) = app2.get_webview(&label(&active_id(&c))) {
-                let _ = v.set_focus();
             }
         }
         _ => {}
