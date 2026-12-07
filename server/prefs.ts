@@ -16,6 +16,8 @@ export const prefsSchema = z.object({
   sendTyping: z.boolean(),
   /** Aparência: segue o Windows, claro ou escuro. */
   theme: z.enum(["system", "light", "dark"]),
+  /** Estilo da interface: muda visual e layout do app inteiro. */
+  uiStyle: z.enum(["classic", "minimal", "glass"]),
   /** Cor de destaque (botões de ação, seleção, abas ativas). */
   accent: z.enum(["blue", "green", "purple", "orange", "graphite"]),
   /** Tamanho do texto (zoom da interface). */
@@ -52,6 +54,7 @@ export const DEFAULT_PREFS: Prefs = {
   startMinimized: true,
   sendTyping: false,
   theme: "system",
+  uiStyle: "classic",
   accent: "blue",
   textSize: "normal",
   density: "comfortable",

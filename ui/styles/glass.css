@@ -1,0 +1,446 @@
+/* Estilo Vidro (claro e escuro). Tudo escopado em :root[data-style='glass'].
+ * Vidro fosco no espírito da Apple: fundo em gradiente, painéis translúcidos flutuantes com
+ * desfoque, pílulas, balões bem arredondados. A cor de destaque vem de --bt-accent-solid
+ * (Verde, Roxo, Laranja e Grafite continuam valendo). Desfoque só nos painéis grandes, nas
+ * pílulas do cabeçalho e do campo de resposta e nas camadas flutuantes; nunca por item ou balão.
+ * Quedas: sem backdrop-filter ou com "Reduzir animações", os painéis ficam opacos. */
+
+/* ---- variáveis do estilo (claro) */
+:root[data-style='glass'] {
+  --glass-accent: var(--bt-accent-solid, #2159d2);
+  --glass-accent-top: color-mix(in srgb, var(--glass-accent) 90%, #fff);
+  --glass-bg:
+    radial-gradient(60% 70% at 10% 6%, #ffd9c4 0, transparent 60%),
+    radial-gradient(55% 60% at 94% 10%, #b6d4ff 0, transparent 62%),
+    radial-gradient(70% 70% at 70% 100%, #d6c2ff 0, transparent 60%),
+    #cfdcf6;
+  --glass-panel: rgba(255, 255, 255, .52);
+  --glass-line: rgba(255, 255, 255, .7);
+  --glass-pill: rgba(255, 255, 255, .62);
+  --glass-pill-strong: rgba(255, 255, 255, .7);
+  --glass-pill-line: rgba(255, 255, 255, .85);
+  --glass-pop: rgba(255, 255, 255, .9);
+  --glass-hover: rgba(255, 255, 255, .55);
+  --glass-track: rgba(110, 118, 150, .16);
+  --glass-bubble-in: rgba(255, 255, 255, .8);
+  --glass-shadow: 0 10px 30px rgba(40, 60, 120, .14);
+  --glass-shadow-soft: 0 4px 14px rgba(40, 60, 120, .1);
+  --glass-shadow-pop: 0 18px 48px rgba(30, 44, 100, .22), 0 2px 8px rgba(30, 44, 100, .08);
+  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, .8);
+  --glass-overlay: rgba(52, 62, 110, .32);
+  --glass-blur: blur(28px) saturate(1.7);
+  --glass-blur-pop: blur(34px) saturate(1.8);
+  --glass-r: 22px;
+  --glass-r-md: 18px;
+  --glass-r-sm: 14px;
+  --glass-r-bubble: 19px;
+  --glass-r-tail: 6px;
+
+  /* tokens do DS redefinidos: tudo que usa fundo, borda e raio herda o vidro */
+  --bt-color-slate-500: #525e76;
+  --bt-color-slate-400: #5c677f;
+  --bt-color-surface: rgba(255, 255, 255, .66);
+  --bt-color-surface-neutral: rgba(255, 255, 255, .5);
+  --bt-color-surface-soft: rgba(255, 255, 255, .42);
+  --bt-color-border: rgba(48, 62, 120, .14);
+  --bt-input-background: rgba(255, 255, 255, .62);
+  --bt-input-border: rgba(255, 255, 255, .85);
+  --bt-input-radius: var(--glass-r-sm);
+  --bt-surface-radius: var(--glass-r-md);
+  --bt-shadow-surface: var(--glass-shadow-soft);
+  --bt-shadow-panel: var(--glass-shadow-soft);
+  --bt-shadow-popover: var(--glass-shadow-pop);
+  --bt-shadow-toast: var(--glass-shadow-pop);
+  --bt-radius-md: 12px;
+  --bt-radius-lg: 14px;
+  --bt-radius-xl: 22px;
+  scrollbar-color: rgba(90, 100, 140, .38) transparent;
+}
+
+/* ---- variáveis (escuro) */
+:root[data-style='glass'][data-theme='dark'] {
+  --glass-bg:
+    radial-gradient(60% 70% at 10% 6%, #3b2a7c 0, transparent 60%),
+    radial-gradient(55% 60% at 94% 10%, #1a4596 0, transparent 62%),
+    radial-gradient(70% 70% at 70% 100%, #4b2b8c 0, transparent 60%),
+    #0a1132;
+  --glass-accent-top: color-mix(in srgb, var(--glass-accent) 88%, #fff);
+  --glass-panel: rgba(24, 30, 66, .6);
+  --glass-line: rgba(255, 255, 255, .15);
+  --glass-pill: rgba(255, 255, 255, .09);
+  --glass-pill-strong: rgba(255, 255, 255, .12);
+  --glass-pill-line: rgba(255, 255, 255, .18);
+  --glass-pop: rgba(26, 32, 68, .93);
+  --glass-hover: rgba(255, 255, 255, .09);
+  --glass-track: rgba(255, 255, 255, .1);
+  --glass-bubble-in: rgba(255, 255, 255, .12);
+  --glass-shadow: 0 12px 36px rgba(0, 0, 14, .45);
+  --glass-shadow-soft: 0 4px 16px rgba(0, 0, 14, .3);
+  --glass-shadow-pop: 0 20px 56px rgba(0, 0, 14, .6), 0 2px 8px rgba(0, 0, 14, .3);
+  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, .12);
+  --glass-overlay: rgba(4, 8, 28, .5);
+
+  --bt-color-slate-500: #a3b0c6;
+  --bt-color-slate-400: #8d9bb3;
+  --bt-color-surface: rgba(255, 255, 255, .1);
+  --bt-color-surface-neutral: rgba(255, 255, 255, .07);
+  --bt-color-surface-soft: rgba(255, 255, 255, .06);
+  --bt-color-border: rgba(255, 255, 255, .13);
+  --bt-input-background: rgba(255, 255, 255, .08);
+  --bt-input-border: rgba(255, 255, 255, .18);
+  --bt-shadow-surface: var(--glass-shadow-soft);
+  --bt-shadow-panel: var(--glass-shadow-soft);
+  --bt-shadow-popover: var(--glass-shadow-pop);
+  --bt-shadow-toast: var(--glass-shadow-pop);
+  scrollbar-color: rgba(190, 200, 235, .3) transparent;
+}
+
+/* Cantos retos: raios de painel e balão encolhem; pílulas continuam redondas. */
+:root[data-style='glass'][data-corners='square'] {
+  --glass-r: 6px; --glass-r-md: 5px; --glass-r-sm: 4px; --glass-r-bubble: 6px; --glass-r-tail: 3px;
+  --bt-radius-md: 3px; --bt-radius-lg: 3px; --bt-radius-xl: 6px;
+}
+
+/* ---- fundo e moldura */
+:root[data-style='glass'] body { background: var(--glass-bg); background-attachment: fixed; }
+:root[data-style='glass'] .app {
+  padding: 14px; gap: 14px; background: transparent;
+}
+
+/* Painéis flutuantes: o vidro fica num pseudo-elemento (o desfoque no próprio painel prenderia
+   os filhos position:fixed dele). */
+:root[data-style='glass'] .list-pane,
+:root[data-style='glass'] .chat-pane {
+  isolation: isolate; background: transparent; border: 0; border-radius: var(--glass-r);
+}
+:root[data-style='glass'] .list-pane::before,
+:root[data-style='glass'] .chat-pane::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  border-radius: inherit; background: var(--glass-panel);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-line); box-shadow: var(--glass-shadow), var(--glass-inset);
+}
+/* Os menus da lista moram dentro dela: ela fica acima da conversa (e vice-versa quando o menu é da conversa). */
+:root[data-style='glass'] .list-pane { z-index: 2; }
+:root[data-style='glass'] .chat-pane { z-index: 1; }
+:root[data-style='glass'] .chat-pane:has(.bt-menu__panel, .bt-select-panel, .emoji-picker, .ctx-menu, .chat-peek) { z-index: 3; }
+:root[data-style='glass'] .chat-pane--empty { color: var(--bt-color-text-secondary); }
+
+/* ---- lista de conversas */
+:root[data-style='glass'] .list-pane__header { gap: 10px; padding: 16px 16px 8px; border-bottom: 0; }
+:root[data-style='glass'] .list-pane__title > *,
+:root[data-style='glass'] .list-pane__title .heading-page {
+  font-family: var(--bt-font-family-sans); font-size: 24px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15;
+  color: var(--bt-color-text-primary);
+}
+:root[data-style='glass'] .list-pane__scroll { padding: 4px 0 30px; }
+:root[data-style='glass'] .list-note { padding-inline: 20px; }
+:root[data-style='glass'] .connection-help .hint { color: var(--bt-color-text-secondary); }
+
+/* Campo de busca e filtros: pílulas translúcidas */
+:root[data-style='glass'] .bt-control {
+  background: var(--bt-input-background); border-color: var(--bt-input-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+:root[data-style='glass'] .bt-control:focus-within { border-color: var(--bt-focus-border); box-shadow: var(--bt-focus-ring); }
+:root[data-style='glass'] .bt-control--search,
+:root[data-style='glass'] .bt-control--compact { border-radius: 999px; }
+:root[data-style='glass'] .bt-control--textarea { border-radius: var(--glass-r-sm); }
+:root[data-style='glass'] .search { border-radius: 999px; }
+
+/* Controle segmentado estilo iOS */
+:root[data-style='glass'] .segmented,
+:root[data-style='glass'] .bt-segmented {
+  gap: 2px; padding: 3px; border: 0; border-radius: 13px; background: var(--glass-track);
+}
+:root[data-style='glass'] .segmented__item,
+:root[data-style='glass'] .bt-segmented__item {
+  border-radius: 10px; min-height: 30px; color: var(--bt-color-text-secondary); font-weight: 700;
+}
+html:root[data-style='glass'][data-style] .segmented__item[aria-selected='true'],
+html:root[data-style='glass'][data-style] .segmented__item[aria-checked='true'],
+html:root[data-style='glass'][data-style] .bt-segmented__item.is-active {
+  background: #fff; color: #11182c; box-shadow: 0 1px 4px rgba(20, 30, 70, .16), 0 0 0 .5px rgba(20, 30, 70, .05);
+}
+html:root[data-style='glass'][data-theme='dark'] .segmented__item[aria-selected='true'],
+html:root[data-style='glass'][data-theme='dark'] .segmented__item[aria-checked='true'],
+html:root[data-style='glass'][data-theme='dark'] .bt-segmented__item.is-active {
+  background: rgba(255, 255, 255, .2); color: #fff; box-shadow: 0 1px 4px rgba(0, 0, 14, .35), inset 0 0 0 1px rgba(255, 255, 255, .12);
+}
+@media (hover: hover) and (pointer: fine) {
+  :root[data-style='glass'] .segmented__item:not([aria-selected='true']):not([aria-checked='true']):hover,
+  :root[data-style='glass'] .bt-segmented__item:hover:not(.is-active):not(:disabled) {
+    background: var(--glass-hover); color: var(--bt-color-text-primary);
+  }
+}
+:root[data-style='glass'] .segmented__item[data-spring-armed] { background: var(--glass-hover); color: var(--glass-accent); }
+
+/* Item da conversa */
+:root[data-style='glass'] .chat-row { padding-inline: 8px; }
+:root[data-style='glass'] .chat-item {
+  position: relative; border: 0; border-radius: var(--glass-r-md); padding-inline: 12px;
+  transition: background-color var(--bt-duration-fast) ease, box-shadow var(--bt-duration-fast) ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  :root[data-style='glass'] .chat-item:not([aria-current='true']):hover { background: var(--glass-hover); }
+}
+:root[data-style='glass'] .chat-item--skeleton { margin-inline: 16px; border-radius: var(--glass-r-md); background: var(--glass-pill); }
+:root[data-style='glass'] .chat-item:focus-visible { box-shadow: 0 0 0 2px var(--bt-focus-border); }
+:root[data-style='glass'][data-density='compact'] .chat-item { padding-top: 6px; padding-bottom: 6px; }
+/* Prioridade: faixa curta e arredondada à esquerda (o ponto ao lado do nome continua) */
+:root[data-style='glass'] .chat-item--alta:not([aria-current='true'])::before,
+:root[data-style='glass'] .chat-item--media:not([aria-current='true'])::before {
+  content: ''; position: absolute; left: 2px; top: 16px; bottom: 16px; width: 3px; border-radius: 3px;
+}
+:root[data-style='glass'] .chat-item--alta:not([aria-current='true'])::before { background: var(--bt-color-danger); }
+:root[data-style='glass'] .chat-item--media:not([aria-current='true'])::before { background: var(--bt-color-warning); }
+:root[data-style='glass'][data-no-priority] .chat-item::before { content: none; }
+/* Avatares redondos, em gradiente */
+:root[data-style='glass'] .avatar:not(.avatar--picked) {
+  background-image: linear-gradient(160deg, #8996b3, #5d6a89); color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25);
+}
+:root[data-style='glass'][data-theme='dark'] .avatar:not(.avatar--picked) { background-image: linear-gradient(160deg, #5c6cae, #38457c); }
+:root[data-style='glass'] .avatar--picked { box-shadow: 0 0 0 2px #fff; }
+/* Conversa selecionada: pílula na cor de destaque, texto branco */
+:root[data-style='glass'] .chat-item[aria-current='true'] {
+  background: linear-gradient(180deg, var(--glass-accent-top), var(--glass-accent));
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--glass-accent) 34%, transparent);
+}
+:root[data-style='glass'] .chat-item[aria-current='true'] :is(.chat-item__name, .chat-item__time, .chat-item__preview, .chat-item__me, .chat-item__draft, .chat-item__flag, .chat-item__files, .chat-item__meta, .chat-item__labels, .chat-item__meta-icon, .chat-item__meta-icon--due) {
+  color: #fff;
+}
+:root[data-style='glass'] .chat-item[aria-current='true'] :is(.chat-item__time, .chat-item__preview, .chat-item__meta, .chat-item__labels, .chat-item__meta-icon) { color: rgba(255, 255, 255, .9); }
+:root[data-style='glass'] .chat-item[aria-current='true'] .chat-item__priority { box-shadow: 0 0 0 3px rgba(255, 255, 255, .85); }
+:root[data-style='glass'] .chat-item[aria-current='true'] .count { background: #fff; color: var(--glass-accent); }
+:root[data-style='glass'] .chat-item[aria-current='true'] .avatar { box-shadow: 0 0 0 2px rgba(255, 255, 255, .7); }
+:root[data-style='glass'] .chat-item__time--unread { color: var(--bt-color-action); }
+/* Ícones de status por conversa */
+:root[data-style='glass'] .chat-status { right: 20px; bottom: 9px; }
+:root[data-style='glass'] .chat-row:has(.chat-item[aria-current='true']) .chat-status__item { color: rgba(255, 255, 255, .92); }
+:root[data-style='glass'] .chat-row:has(.chat-item[aria-current='true']) .chat-status__item[aria-checked='true'] { background: #fff; color: var(--glass-accent); }
+:root[data-style='glass'] .chat-row:has(.chat-item[aria-current='true']) .chat-status__item--warning[aria-checked='true'] { color: var(--bt-color-warning); }
+:root[data-style='glass'] .chat-row:has(.chat-item[aria-current='true']) .chat-status__item--success[aria-checked='true'] { color: var(--bt-color-success); }
+:root[data-style='glass'][data-theme='dark'] .chat-row:has(.chat-item[aria-current='true']) .chat-status__item--warning[aria-checked='true'] { color: #6b4a00; }
+:root[data-style='glass'][data-theme='dark'] .chat-row:has(.chat-item[aria-current='true']) .chat-status__item--success[aria-checked='true'] { color: #0c5a36; }
+
+/* Contadores e etiquetas */
+:root[data-style='glass'] .count { background: var(--glass-accent); color: #fff; }
+:root[data-style='glass'] .day {
+  background: var(--glass-pill); border-color: var(--glass-pill-line); color: var(--bt-color-text-secondary); box-shadow: var(--glass-shadow-soft);
+}
+:root[data-style='glass'] .unread-divider { background: color-mix(in srgb, var(--glass-accent) 10%, transparent); }
+:root[data-style='glass'] .unread-divider span { background: var(--glass-pill-strong); color: var(--bt-color-action); }
+
+/* ---- botões */
+:root[data-style='glass'] .bt-button,
+:root[data-style='glass'] .button { border-radius: 999px; }
+:root[data-style='glass'] .bt-button--secondary,
+:root[data-style='glass'] .button--secondary {
+  background: var(--glass-pill); border-color: var(--glass-pill-line); color: var(--bt-color-brand);
+  box-shadow: 0 1px 3px rgba(40, 60, 120, .08);
+}
+:root[data-style='glass'][data-theme='dark'] .bt-button--secondary,
+:root[data-style='glass'][data-theme='dark'] .button--secondary { box-shadow: none; }
+:root[data-style='glass'] .bt-button--primary,
+:root[data-style='glass'] .button--primary {
+  background: linear-gradient(180deg, var(--glass-accent-top), var(--glass-accent)); color: #fff; border-color: transparent;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--glass-accent) 30%, transparent);
+}
+:root[data-style='glass'] .bt-button--ghost { color: var(--bt-color-action); }
+:root[data-style='glass'] .unread-toggle[aria-pressed='true'],
+:root[data-style='glass'] .chat-pane__notes-toggle[aria-pressed='true'] {
+  background: var(--glass-accent); border-color: transparent; color: #fff;
+}
+/* Botões de ícone: redondos e translúcidos */
+:root[data-style='glass'] .bt-button--icon,
+:root[data-style='glass'] .icon-button:not(.icon-button--plain) {
+  border-radius: 50%; background: var(--glass-pill); border: 1px solid var(--glass-pill-line); color: var(--bt-color-action);
+}
+:root[data-style='glass'] .icon-button--plain { border-radius: 50%; }
+@media (hover: hover) and (pointer: fine) {
+  :root[data-style='glass'] .bt-button--icon:hover:not(:disabled),
+  :root[data-style='glass'] .icon-button:hover:not(:disabled) { background: var(--glass-pill-strong); filter: none; }
+}
+
+/* ---- conversa: cabeçalho em pílula de vidro */
+:root[data-style='glass'] .chat-pane__header {
+  margin: 10px 10px 0; padding: 8px 12px 8px 14px; min-height: 56px;
+  border: 1px solid var(--glass-pill-line); border-radius: var(--glass-r);
+  background: var(--glass-pill-strong); box-shadow: var(--glass-shadow-soft), var(--glass-inset);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+:root[data-style='glass'] .chat-pane__actions { border-left-color: var(--bt-color-border); }
+:root[data-style='glass'] .chat-pane__divider { background: var(--bt-color-border); }
+:root[data-style='glass'] .chat-pane__who[aria-pressed='true'] { background: var(--glass-hover); }
+:root[data-style='glass'] .chat-pane__header .segmented { padding: 2px; border-radius: 12px; }
+:root[data-style='glass'] .classify__ai-pct { color: var(--bt-color-text-secondary); }
+:root[data-style='glass'] .chat-find {
+  margin: 8px 10px 0; padding: 6px 12px; border: 1px solid var(--glass-pill-line); border-radius: 999px;
+  background: var(--glass-pill-strong); box-shadow: var(--glass-shadow-soft);
+}
+
+/* Mensagens e balões */
+:root[data-style='glass'] .messages { padding-inline: 22px; }
+:root[data-style='glass'] .unread-divider { margin-inline: -22px; }
+:root[data-style='glass'] .bubble {
+  padding: 8px 14px 6px; border: 1px solid var(--glass-pill-line); background: var(--glass-bubble-in);
+  border-radius: var(--glass-r-bubble); border-bottom-left-radius: var(--glass-r-tail);
+  box-shadow: 0 2px 8px rgba(40, 60, 120, .08);
+}
+:root[data-style='glass'][data-theme='dark'] .bubble { border-color: rgba(255, 255, 255, .12); box-shadow: 0 2px 8px rgba(0, 0, 14, .25); }
+:root[data-style='glass'] .bubble--cont { border-top-left-radius: var(--glass-r-bubble); }
+:root[data-style='glass'] .bubble--me,
+:root[data-style='glass'] .bubble--me.bubble--cont {
+  background: linear-gradient(180deg, var(--glass-accent-top), var(--glass-accent)); color: #fff; border-color: transparent;
+  border-radius: var(--glass-r-bubble); border-bottom-right-radius: var(--glass-r-tail);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--glass-accent) 26%, transparent);
+}
+:root[data-style='glass'] .bubble--sticker { background: transparent; border-color: transparent; box-shadow: none; }
+:root[data-style='glass'] .bubble--deleted { background: var(--glass-pill); }
+:root[data-style='glass'] .bubble--me :is(.bubble__text, .bubble__author, .bubble__forwarded, .bubble__edited) { color: #fff; }
+:root[data-style='glass'] .bubble--me :is(.bubble__time, .bubble__meta, .bubble__ack, .bubble__pending) { color: rgba(255, 255, 255, .88); }
+:root[data-style='glass'] .bubble--me .bubble__ack--read { color: #fff; }
+:root[data-style='glass'] .bubble--me a { color: #fff; text-decoration: underline; }
+:root[data-style='glass'] .bubble--me .quote { background: rgba(255, 255, 255, .2); color: #fff; }
+:root[data-style='glass'] .bubble--me .quote * { color: inherit; }
+:root[data-style='glass'] .bubble--me .bubble__original { border-left-color: rgba(255, 255, 255, .5); }
+:root[data-style='glass'] .bubble--media .bubble__text { color: var(--bt-color-text-secondary); }
+:root[data-style='glass'] .bubble--me.bubble--media .bubble__text { color: rgba(255, 255, 255, .92); }
+:root[data-style='glass'] .jump-end { border-color: var(--glass-pill-line); background: var(--glass-pill-strong); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+
+/* Campo de resposta: pílula de vidro flutuando */
+:root[data-style='glass'] .composer {
+  margin: 0 12px 12px; padding: 6px 8px; gap: 4px; align-items: flex-end;
+  border: 1px solid var(--glass-pill-line); border-radius: 26px;
+  background: var(--glass-pill-strong); box-shadow: 0 6px 18px rgba(40, 60, 120, .14), var(--glass-inset);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+:root[data-style='glass'][data-theme='dark'] .composer { box-shadow: 0 6px 18px rgba(0, 0, 14, .35), var(--glass-inset); }
+:root[data-style='glass'] .composer:focus-within { border-color: var(--bt-focus-border); box-shadow: var(--bt-focus-ring), 0 6px 18px rgba(40, 60, 120, .14); }
+:root[data-style='glass'] .composer textarea,
+:root[data-style='glass'] .composer__mirror,
+:root[data-style='glass'] .composer__field:has(textarea:disabled) .composer__mirror {
+  background: transparent; border-color: transparent; box-shadow: none;
+}
+:root[data-style='glass'] .composer textarea:focus-visible { border-color: transparent; box-shadow: none; }
+:root[data-style='glass'] .composer .bt-button--icon { background: transparent; border-color: transparent; box-shadow: none; }
+:root[data-style='glass'] .composer .bt-button--primary { background: linear-gradient(180deg, var(--glass-accent-top), var(--glass-accent)); color: #fff; }
+:root[data-style='glass'] .composer .bt-button--primary.bt-button--icon { border-radius: 50%; }
+:root[data-style='glass'] .composer__field textarea::selection { background: color-mix(in srgb, var(--glass-accent) 28%, transparent); }
+:root[data-style='glass'] .selection-bar {
+  margin: 0 12px 12px; padding: 8px 12px; border: 1px solid var(--glass-pill-line); border-radius: 26px;
+  background: var(--glass-pill-strong); box-shadow: var(--glass-shadow-soft);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+:root[data-style='glass'] .selection-bar__num { background: var(--glass-accent); color: #fff; }
+
+/* Painel de notas: cartão de vidro dentro da conversa */
+:root[data-style='glass'] .chat-pane__body { padding: 0; }
+:root[data-style='glass'] .notes {
+  margin: 10px 12px 12px 0; border: 1px solid var(--glass-pill-line); border-radius: var(--glass-r);
+  background: var(--glass-pill); box-shadow: var(--glass-shadow-soft); overflow: hidden;
+}
+:root[data-style='glass'] .notes__header { border-bottom-color: var(--bt-color-border); }
+:root[data-style='glass'] .notes__note, :root[data-style='glass'] .quick-editor__text { border-radius: var(--glass-r-sm); }
+
+/* ---- camadas flutuantes: menus, seletores, prévias, avisos */
+:root[data-style='glass'] :is(.bt-menu__panel, .bt-select-panel, .chat-peek, .emoji-picker, .toast, .update-toast, .ctx-menu--emoji, .quick-menu, .ai-quick__panel, .reactors) {
+  background: var(--glass-pop); border: 1px solid var(--glass-pill-line); border-radius: var(--glass-r-md);
+  box-shadow: var(--glass-shadow-pop);
+  -webkit-backdrop-filter: var(--glass-blur-pop); backdrop-filter: var(--glass-blur-pop);
+}
+:root[data-style='glass'] .toast { border-radius: 999px; }
+/* Títulos fixos rolam sobre o conteúdo: precisam de fundo opaco, o token de superfície aqui é translúcido. */
+:root[data-style='glass'] :is(.emoji-picker__heading, .chat-media__month-label) { background: var(--glass-pop); }
+:root[data-style='glass'] .bt-menu__item { border-radius: 10px; }
+:root[data-style='glass'] .bt-select-option { border-radius: 10px; }
+:root[data-style='glass'] .bt-select-panel__search { border-radius: 999px; background: var(--bt-input-background); }
+:root[data-style='glass'] .chat-peek__msg { border-radius: 12px; background: var(--glass-pill); }
+:root[data-style='glass'] .chat-peek__msg--me { background: color-mix(in srgb, var(--glass-accent) 18%, transparent); }
+
+/* ---- modais, Configurações e painéis laterais */
+:root[data-style='glass'] :is(.drawer__overlay, .modal__overlay),
+:root[data-style='glass'] .bt-dialog::backdrop,
+:root[data-style='glass'] .bt-drawer::backdrop,
+:root[data-style='glass'] .bt-sheet::backdrop {
+  background: var(--glass-overlay);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+:root[data-style='glass'] :is(.drawer__panel, .bt-dialog, .bt-drawer__panel, .bt-sheet__panel) {
+  background: var(--glass-pop); color: var(--bt-color-text-primary);
+  border: 1px solid var(--glass-pill-line); box-shadow: var(--glass-shadow-pop), var(--glass-inset);
+  -webkit-backdrop-filter: var(--glass-blur-pop); backdrop-filter: var(--glass-blur-pop);
+}
+:root[data-style='glass'] .drawer__panel { border-radius: var(--glass-r) 0 0 var(--glass-r); }
+:root[data-style='glass'] .drawer__panel--settings { border-radius: calc(var(--glass-r) + 4px); }
+:root[data-style='glass'] .bt-dialog { border-radius: calc(var(--glass-r) + 2px); }
+:root[data-style='glass'] .modal__panel { border-radius: var(--glass-r); }
+:root[data-style='glass'] :is(.drawer__header, .drawer__footer) { background: transparent; border-color: var(--bt-color-border); }
+:root[data-style='glass'] .surface { background: var(--glass-pill); border-color: var(--glass-pill-line); }
+:root[data-style='glass'] .style-card { border-radius: var(--glass-r-md); background: var(--glass-pill); }
+:root[data-style='glass'] .style-card:has(input:checked) { border-color: var(--glass-accent); box-shadow: 0 0 0 1px var(--glass-accent); }
+:root[data-style='glass'] .alert { border-radius: var(--glass-r-sm); }
+:root[data-style='glass'] .progress, :root[data-style='glass'] .progress__bar { border-radius: 999px; }
+:root[data-style='glass'] .pill, :root[data-style='glass'] .badge { border-radius: 999px; }
+
+/* Versão do build: cabe na margem de baixo, sem tocar nos painéis */
+:root[data-style='glass'] .build-badge { bottom: 0; line-height: 14px; }
+
+/* ---- janela estreita: uma coluna, margens menores */
+@media (max-width: 820px) {
+  :root[data-style='glass'] .app { padding: 8px; gap: 0; }
+  :root[data-style='glass'] .chat-pane__header { margin: 8px 8px 0; padding: 8px 10px; }
+  :root[data-style='glass'] .messages { padding-inline: 12px; }
+  :root[data-style='glass'] .unread-divider { margin-inline: -12px; }
+  :root[data-style='glass'] .composer { margin: 0 8px 8px; padding: 6px; }
+  :root[data-style='glass'] .selection-bar { margin: 0 8px 8px; }
+  :root[data-style='glass'] .notes { inset: 8px 8px 8px 8px; margin: 0; }
+  :root[data-style='glass'] .list-pane__header { padding: 14px 12px 6px; }
+  :root[data-style='glass'] .drawer__panel--settings { border-radius: var(--glass-r); }
+}
+@media (max-width: 640px) {
+  :root[data-style='glass'] .drawer__panel--settings { border-radius: 0; }
+}
+
+/* ---- quedas: sem desfoque ou com "Reduzir animações", painéis opacos e legíveis */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-style='glass'] {
+    --glass-panel: #eef1fb; --glass-pill: #f8f9fe; --glass-pill-strong: #fbfcff; --glass-pop: #fbfcff;
+    --glass-bubble-in: #fff; --glass-hover: #e4e9f7; --glass-overlay: rgba(52, 62, 110, .5);
+    --bt-color-surface: #fbfcff; --bt-color-surface-neutral: #f6f8fd; --bt-color-surface-soft: #eef1fb;
+    --bt-input-background: #fff;
+  }
+  :root[data-style='glass'][data-theme='dark'] {
+    --glass-panel: #161c3e; --glass-pill: #202850; --glass-pill-strong: #242d58; --glass-pop: #1d2450;
+    --glass-bubble-in: #262f5c; --glass-hover: #262f5c; --glass-overlay: rgba(4, 8, 28, .7);
+    --bt-color-surface: #1d2450; --bt-color-surface-neutral: #1a2146; --bt-color-surface-soft: #202850;
+    --bt-input-background: #1a2146;
+  }
+}
+:root[data-style='glass'][data-motion='reduced'] {
+  --glass-blur: none; --glass-blur-pop: none;
+  --glass-panel: #eef1fb; --glass-pill: #f8f9fe; --glass-pill-strong: #fbfcff; --glass-pop: #fbfcff;
+  --glass-bubble-in: #fff; --glass-hover: #e4e9f7; --glass-overlay: rgba(52, 62, 110, .5);
+  --bt-color-surface: #fbfcff; --bt-color-surface-neutral: #f6f8fd; --bt-color-surface-soft: #eef1fb;
+  --bt-input-background: #fff;
+}
+:root[data-style='glass'][data-theme='dark'][data-motion='reduced'] {
+  --glass-panel: #161c3e; --glass-pill: #202850; --glass-pill-strong: #242d58; --glass-pop: #1d2450;
+  --glass-bubble-in: #262f5c; --glass-hover: #262f5c; --glass-overlay: rgba(4, 8, 28, .7);
+  --bt-color-surface: #1d2450; --bt-color-surface-neutral: #1a2146; --bt-color-surface-soft: #202850;
+  --bt-input-background: #1a2146;
+}
+/* sem desfoque: tira o filtro de tudo (o fallback acima só troca as cores) */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-style='glass'] { --glass-blur: none; --glass-blur-pop: none; }
+}
+:root[data-style='glass'][data-motion='reduced'] :is(.drawer__overlay, .modal__overlay, .jump-end),
+:root[data-style='glass'][data-motion='reduced'] .bt-dialog::backdrop,
+:root[data-style='glass'][data-motion='reduced'] .bt-drawer::backdrop,
+:root[data-style='glass'][data-motion='reduced'] .bt-sheet::backdrop {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+
+/* Texto de apoio legível sobre o vidro */
+:root[data-style='glass'] ::placeholder { color: var(--bt-color-text-secondary); opacity: 1; }
