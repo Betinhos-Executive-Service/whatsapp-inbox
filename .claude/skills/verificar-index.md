@@ -1,6 +1,7 @@
 - verificar-interface | ui/** | interface no navegador sem WhatsApp: lista, busca, status, conversa, notas, configurações e falha de conexão
 - verificar-servidor | server/**, tests/**, scripts/**, voucher/**, package.json, tsconfig.json | typecheck, testes e subida do servidor local
 - verificar-ambiente-cloud | scripts/cloud-setup.sh, scripts/testa-cloud-setup.sh, .claude/hooks/**, .claude/settings.json, .npmrc, .gitattributes, package.json, pnpm-lock.yaml, patches/**, CLAUDE.md | preparo da VM cloud num Linux limpo (WSL): cloud-setup.sh, hook SessionStart, idempotência, Electron sem binário, testes
-- verificar-app-linux | desktop/**, scripts/desktop.mjs, scripts/icon.mjs, scripts/testa-appimage.sh, scripts/release.mjs, .github/workflows/release.yml, package.json | AppImage no WSL: build, latest-linux.yml, MCP pelo .AppImage e app aberto
+- verificar-app-linux | desktop/**, scripts/desktop.mjs, scripts/icon.mjs, scripts/testa-appimage.sh, package.json | AppImage do Electron no WSL: build, latest-linux.yml, MCP pelo .AppImage e app aberto
 - verificar-notificacoes-windows | desktop/main.ts | Windows: IconUri/DisplayName do AUMID das notificações e memória do ShellExperienceHost com um toast
 - verificar-rust | rust/**, bench/** | workspace Rust: testes, paridade de leitura e escrita com o Node (bench/parity*.mjs) e benchmark
+- verificar-instalador-tauri | installer/tauri-hooks.nsh, rust/inbox-desktop/tauri.conf.json, scripts/tauri.mjs, scripts/upload-assets.mjs, scripts/release.mjs, .github/workflows/tauri.yml, .github/workflows/release.yml | CI: instalador NSIS com a migração Electron → Tauri no Windows, AppImage e latest*.yml

@@ -1,0 +1,34 @@
+---
+name: verificar-instalador-tauri
+description: "Verifica os instaladores do app Tauri e a migração Electron → Tauri (installer/tauri-hooks.nsh, rust/inbox-desktop/tauri.conf.json, scripts/tauri.mjs, scripts/upload-assets.mjs, .github/workflows/tauri.yml e release.yml) no CI: NSIS no Windows com a troca do Electron, AppImage no Linux e os latest*.yml. Use após mudar esses arquivos."
+---
+# Verificar instalador Tauri
+
+## Cobre
+- `installer/tauri-hooks.nsh`, `rust/inbox-desktop/tauri.conf.json`, `scripts/tauri.mjs`, `scripts/upload-assets.mjs`, `scripts/release.mjs`, `.github/workflows/tauri.yml`, `.github/workflows/release.yml`.
+
+## Preparar ambiente
+- Nada local: o NSIS só roda no Windows. A prova é o workflow `tauri` do PR (runner `windows-latest` e `ubuntu-latest`).
+- Local, só o leve: `node --check scripts/tauri.mjs scripts/upload-assets.mjs` e `cargo build --release -p inbox-desktop` em `rust/`, que valida o `tauri.conf.json` (versão por `../../package.json`, `mainBinaryName`).
+
+## Roteiro
+1. Push no PR → o workflow `tauri` roda.
+2. Job `windows`:
+   - `pnpm exe:tauri` gera `release/WhatsApp-Inbox-Setup-<v>.exe` e `latest.yml`;
+   - instala o Electron publicado (`ELECTRON_VERSION`), grava um marcador em `%APPDATA%\WhatsApp Inbox` e o valor `Run` do Electron;
+   - roda o Tauri com `--updated /S --force-run` e espera: a pasta `Programs\whatsapp-inbox` some, o exe novo fica em `%LOCALAPPDATA%\WhatsApp Inbox`, o marcador continua, o `Run` do Electron some, há 1 desinstalador "WhatsApp Inbox*", todos os atalhos apontam para o exe novo e o app abre;
+   - depois, a atualização Tauri → Tauri (`/S /R --updated --force-run`) deixa exatamente 1 processo do app.
+3. Job `linux`: `pnpm exe:tauri` gera `WhatsApp-Inbox.AppImage`, e o sha512 do `latest-linux.yml` confere.
+4. Baixe o artefato `prova-migracao-windows` (`depois-migracao.png` e logs) e mostre o print.
+
+## Casos de borda
+- O nome do exe é o mesmo nos dois apps (`WhatsApp Inbox.exe`): o `taskkill` do hook também encerra os servidores MCP do Electron.
+- `--force-run` sem `/R` (electron-updater): quem reabre é o hook. Com `/R` (atualizador do Tauri): quem reabre é o Tauri, e o hook não abre um segundo app.
+- O feed não tem `.blockmap`: o electron-updater baixa o arquivo inteiro.
+
+## Evidência obrigatória
+- Link da execução do workflow `tauri`, mais o print `depois-migracao.png` em `.verificacao/<data>-<branch>/`.
+
+## Limites
+- O CI simula o electron-updater pelos argumentos, não pelo toast "Atualizar agora". O update real fica com o piloto na máquina do Renan.
+- O WhatsApp (QR) fica fora do CI: o job roda com `WA_DISABLED=1`.
