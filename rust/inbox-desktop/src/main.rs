@@ -1194,13 +1194,12 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
                 });
             }
         }
+        // Sem set_focus aqui: o Tauri já devolve o foco à última página, e este evento também chega
+        // quando a própria página ganha foco. Focar de novo nesse momento mandava o foco do Windows para
+        // a janela auxiliar do WebView2 (Chrome_WidgetWin_0): a roda e o teclado paravam (v0.0.170).
         WindowEvent::Focused(true) => {
             if let Some(w) = app2.get_window("main") {
                 let _ = w.request_user_attention(None);
-            }
-            let c = ctx(&app2);
-            if let Some(v) = app2.get_webview(&label(&active_id(&c))) {
-                let _ = v.set_focus();
             }
         }
         _ => {}
