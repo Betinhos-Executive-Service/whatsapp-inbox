@@ -167,9 +167,18 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
             let _ = stopped.await;
             let _ = asked.send(());
         });
+        // O prazo precisa correr dentro do select: o handler de um braço só roda depois de os outros
+        // futuros (o `serve`) serem descartados, então um sleep ali viraria só espera extra.
+        let prazo = async move {
+            if deadline.await.is_ok() {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
         tokio::select! {
             _ = std::future::IntoFuture::into_future(serve) => {}
-            Ok(()) = deadline => tokio::time::sleep(Duration::from_secs(3)).await,
+            _ = prazo => {}
         }
         for t in &tasks {
             t.abort();

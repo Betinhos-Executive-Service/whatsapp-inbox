@@ -146,88 +146,33 @@ jobs:
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool r);
             [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, int d, UIntPtr e);
-            [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; }
-            [StructLayout(LayoutKind.Sequential)] public struct G { public int cb, flags; public IntPtr active, focus, capture, menu, size, caret; public R rc; }
-            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr p);
-            [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref G g);
-            [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);
-            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
-            [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
-            [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
-            public static long Responde(IntPtr h) { var sw = System.Diagnostics.Stopwatch.StartNew(); IntPtr r; return SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 2, 3000, out r) == IntPtr.Zero ? -1 : sw.ElapsedMilliseconds; }
-            static string Nome(IntPtr h) { var s = new System.Text.StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
-            // Diagnóstico: árvore de janelas do app, com quem tem o foco do teclado e quem está sob o cursor.
-            public static string Arvore(IntPtr top, int x, int y) {
-              var g = new G(); g.cb = Marshal.SizeOf(typeof(G));
-              GetGUIThreadInfo(GetWindowThreadProcessId(top, IntPtr.Zero), ref g);
-              var p = new P(); p.X = x; p.Y = y;
-              var sob = WindowFromPoint(p);
-              var o = new System.Text.StringBuilder();
-              o.AppendLine("foco=" + g.focus + " (" + Nome(g.focus) + ") ativa=" + g.active + " sob o cursor=" + sob + " (" + Nome(sob) + ")");
-              Andar(top, 0, g.focus, sob, o);
-              return o.ToString();
-            }
-            static void Andar(IntPtr h, int n, IntPtr f, IntPtr sob, System.Text.StringBuilder o) {
-              R r; GetWindowRect(h, out r);
-              o.AppendLine(new string(' ', n * 2) + h + " " + Nome(h) + (IsWindowVisible(h) ? " visível " : " oculta ") + r.L + "," + r.T + "-" + r.Rt + "," + r.B + (h == f ? " <FOCO>" : "") + (h == sob ? " <CURSOR>" : ""));
-              for (var c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) Andar(c, n + 1, f, sob, o);
-            }
           }
           '@
-          $app.Refresh()
-          $h = $app.MainWindowHandle
+          $h = [IntPtr]::Zero
+          for ($i = 0; $i -lt 30 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $app.Refresh(); $h = $app.MainWindowHandle }
           if ($h -eq [IntPtr]::Zero) { throw 'Janela do app não encontrada.' }
           $js = { param($e) node scripts/ci/webview-eval.mjs $e }
           $roda = { 1..3 | ForEach-Object { [U]::mouse_event(0x0800, 0, 0, -120, [UIntPtr]::Zero); Start-Sleep -Milliseconds 300 }; Start-Sleep -Seconds 1 }
           $clique = { [U]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [U]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Seconds 1 }
-          # Mesma sequência para o app e para o controle: roda sem e com clique, clique no campo e digitação.
-          function Medir($h) {
-            $r = New-Object U+R; [U]::GetWindowRect($h, [ref]$r) | Out-Null
-            $x = [int](($r.L + $r.Rt) / 2)
-            $yRolagem = [int]($r.T + ($r.B - $r.T) * 0.25)
-            $yCampo = [int]($r.T + ($r.B - $r.T) * 0.65)
-            "Janela: $($r.L),$($r.T) a $($r.Rt),$($r.B)" | Out-Host
-            # Área rolável cobrindo a página e um campo de texto fixo na metade de baixo.
-            & $js "for (const id of ['rolagem','campo']) document.getElementById(id)?.remove(); window.__n = {keydown:0, wheel:0, pointerdown:0}; if (!window.__ouvindo) { window.__ouvindo = 1; for (const t of Object.keys(window.__n)) addEventListener(t, () => window.__n[t]++, true) }; 1" | Out-Null
-            & $js "document.body.insertAdjacentHTML('beforeend','<div id=rolagem style=""position:fixed;inset:0;overflow:auto;z-index:2147483646;background:#fff""><div style=""height:20000px""></div></div><input id=campo style=""position:fixed;left:25%;width:50%;top:40%;height:40%;z-index:2147483647;font-size:32px"">'); 1" | Out-Null
-            [U]::SetForegroundWindow($h) | Out-Null
-            [U]::SetCursorPos($x, $yRolagem) | Out-Null
-            Start-Sleep -Seconds 1
-            [U]::Arvore($h, $x, $yRolagem) | Out-Host
-            & $roda; $sem = [int](& $js "document.getElementById('rolagem').scrollTop")
-            & $clique; & $roda; $com = [int](& $js "document.getElementById('rolagem').scrollTop")
-            [U]::SetCursorPos($x, $yCampo) | Out-Null
-            & $clique
-            [U]::Arvore($h, $x, $yCampo) | Out-Host
-            "Janela responde em $([U]::Responde($h)) ms (-1 = não respondeu em 3 s)" | Out-Host
-            [System.Windows.Forms.SendKeys]::SendWait('abc')
-            Start-Sleep -Seconds 3
-            "Eventos que chegaram à página: $(& $js 'JSON.stringify(window.__n)'); document.hasFocus: $(& $js 'document.hasFocus()')" | Out-Host
-            [pscustomobject]@{ sem = $sem; com = $com; texto = (& $js "document.getElementById('campo').value"); foco = (& $js "document.activeElement && document.activeElement.id") }
-          }
-          $m = Medir $h
-          $semClique = $m.sem; $comClique = $m.com; $texto = $m.texto; $foco = $m.foco
-          "Roda: scrollTop $semClique sem clique, $comClique depois do clique. Campo: texto $texto, foco em $foco."
-          # Hipótese: WebView2 criado com a janela oculta só recebe roda e teclado depois de redimensionar.
-          [U]::MoveWindow($h, 0, 0, 1100, 800, $true) | Out-Null
-          Start-Sleep -Seconds 2
-          $d = Medir $h
-          "Depois de redimensionar: scrollTop $($d.sem) sem clique, $($d.com) depois do clique. Campo: texto $($d.texto), foco em $($d.foco)."
-          # Controle: a mesma sequência no Edge do runner. Se lá também falhar, o defeito é do teste, não do app.
-          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-          Start-Process $edge -ArgumentList '--remote-debugging-port=9333', "--user-data-dir=$env:RUNNER_TEMP\edge-controle", '--no-first-run', '--no-default-browser-check', '--new-window', 'about:blank'
-          for ($i = 0; $i -lt 30; $i++) { Start-Sleep -Seconds 1; try { Invoke-RestMethod http://127.0.0.1:9333/json/version | Out-Null; break } catch {} }
-          Start-Sleep -Seconds 3
-          $he = (Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1).MainWindowHandle
-          $env:CDP_PORT = '9333'
-          $c = Medir $he
-          Remove-Item Env:CDP_PORT
-          "Controle no Edge: scrollTop $($c.sem) sem clique, $($c.com) depois do clique. Campo: texto $($c.texto), foco em $($c.foco)."
-          Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $edge } | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+          $r = New-Object U+R; [U]::GetWindowRect($h, [ref]$r) | Out-Null
+          $x = [int](($r.L + $r.Rt) / 2)
+          $yRolagem = [int]($r.T + ($r.B - $r.T) * 0.25)
+          $yCampo = [int]($r.T + ($r.B - $r.T) * 0.65)
+          # Área rolável cobrindo a página e um campo de texto fixo na metade de baixo.
+          & $js "document.body.insertAdjacentHTML('beforeend','<div id=rolagem style=""position:fixed;inset:0;overflow:auto;z-index:2147483646;background:#fff""><div style=""height:20000px""></div></div><input id=campo style=""position:fixed;left:25%;width:50%;top:40%;height:40%;z-index:2147483647;font-size:32px"">'); 1" | Out-Null
           [U]::SetForegroundWindow($h) | Out-Null
+          [U]::SetCursorPos($x, $yRolagem) | Out-Null
+          Start-Sleep -Seconds 1
+          & $roda; $semClique = [int](& $js "document.getElementById('rolagem').scrollTop")
+          & $clique; & $roda; $comClique = [int](& $js "document.getElementById('rolagem').scrollTop")
+          [U]::SetCursorPos($x, $yCampo) | Out-Null
+          & $clique
+          [System.Windows.Forms.SendKeys]::SendWait('abc')
+          Start-Sleep -Seconds 3
+          $texto = & $js "document.getElementById('campo').value"
+          $foco = & $js "document.activeElement && document.activeElement.id"
+          "Roda: scrollTop $semClique sem clique, $comClique depois do clique. Campo: texto $texto, foco em $foco; document.hasFocus: $(& $js 'document.hasFocus()')."
           New-Item -ItemType Directory -Force prova | Out-Null
           $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $img = New-Object System.Drawing.Bitmap($tela.Width, $tela.Height)

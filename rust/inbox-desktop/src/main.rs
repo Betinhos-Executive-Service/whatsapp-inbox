@@ -863,8 +863,10 @@ async fn close_all(app: &AppHandle) {
     let c = ctx(app);
     let _ = std::fs::remove_file(c.user_data.join("mcp.json"));
     let running: Vec<Running> = c.insts.lock().unwrap().values_mut().filter_map(|i| i.running.take()).collect();
-    for r in running {
-        r.shutdown().await;
+    // Em paralelo: o prazo de `quit` vale para o conjunto, e uma conta lenta não deixa as outras sem `wa.stop()`.
+    let tasks: Vec<_> = running.into_iter().map(|r| tauri::async_runtime::spawn(r.shutdown())).collect();
+    for t in tasks {
+        let _ = t.await;
     }
 }
 
