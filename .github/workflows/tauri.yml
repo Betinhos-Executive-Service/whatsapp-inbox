@@ -146,6 +146,7 @@ jobs:
             [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool r);
             [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, int d, UIntPtr e);
             [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; }
             [StructLayout(LayoutKind.Sequential)] public struct G { public int cb, flags; public IntPtr active, focus, capture, menu, size, caret; public R rc; }
@@ -190,6 +191,7 @@ jobs:
             $yCampo = [int]($r.T + ($r.B - $r.T) * 0.65)
             "Janela: $($r.L),$($r.T) a $($r.Rt),$($r.B)" | Out-Host
             # Área rolável cobrindo a página e um campo de texto fixo na metade de baixo.
+            & $js "for (const id of ['rolagem','campo']) document.getElementById(id)?.remove(); window.__n = {keydown:0, wheel:0, pointerdown:0}; if (!window.__ouvindo) { window.__ouvindo = 1; for (const t of Object.keys(window.__n)) addEventListener(t, () => window.__n[t]++, true) }; 1" | Out-Null
             & $js "document.body.insertAdjacentHTML('beforeend','<div id=rolagem style=""position:fixed;inset:0;overflow:auto;z-index:2147483646;background:#fff""><div style=""height:20000px""></div></div><input id=campo style=""position:fixed;left:25%;width:50%;top:40%;height:40%;z-index:2147483647;font-size:32px"">'); 1" | Out-Null
             [U]::SetForegroundWindow($h) | Out-Null
             [U]::SetCursorPos($x, $yRolagem) | Out-Null
@@ -203,11 +205,17 @@ jobs:
             "Janela responde em $([U]::Responde($h)) ms (-1 = não respondeu em 3 s)" | Out-Host
             [System.Windows.Forms.SendKeys]::SendWait('abc')
             Start-Sleep -Seconds 3
+            "Eventos que chegaram à página: $(& $js 'JSON.stringify(window.__n)'); document.hasFocus: $(& $js 'document.hasFocus()')" | Out-Host
             [pscustomobject]@{ sem = $sem; com = $com; texto = (& $js "document.getElementById('campo').value"); foco = (& $js "document.activeElement && document.activeElement.id") }
           }
           $m = Medir $h
           $semClique = $m.sem; $comClique = $m.com; $texto = $m.texto; $foco = $m.foco
           "Roda: scrollTop $semClique sem clique, $comClique depois do clique. Campo: texto $texto, foco em $foco."
+          # Hipótese: WebView2 criado com a janela oculta só recebe roda e teclado depois de redimensionar.
+          [U]::MoveWindow($h, 0, 0, 1100, 800, $true) | Out-Null
+          Start-Sleep -Seconds 2
+          $d = Medir $h
+          "Depois de redimensionar: scrollTop $($d.sem) sem clique, $($d.com) depois do clique. Campo: texto $($d.texto), foco em $($d.foco)."
           # Controle: a mesma sequência no Edge do runner. Se lá também falhar, o defeito é do teste, não do app.
           $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
           Start-Process $edge -ArgumentList '--remote-debugging-port=9333', "--user-data-dir=$env:RUNNER_TEMP\edge-controle", '--no-first-run', '--no-default-browser-check', '--new-window', 'about:blank'
