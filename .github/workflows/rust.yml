@@ -1,21 +1,39 @@
 # Testes e build do workspace Rust (rust/**) em todo PR que mexe nele.
 # Linux: testes do workspace inteiro; Windows: build release do servidor e do app Tauri.
+# Também roda na main depois do merge: confere a main e deixa o cache do Rust ("linux" e
+# "windows-tauri") salvo no escopo da main, o único que um PR novo consegue ler. O tauri.yml usa
+# as mesmas chaves, então o primeiro run de um PR já começa com as dependências compiladas.
+# Nada aqui publica: o release.yml é outro workflow.
 name: rust
 
 on:
   pull_request:
+    paths: ["rust/**", ".github/workflows/rust.yml"]
+  push:
+    branches: [main]
     paths: ["rust/**", ".github/workflows/rust.yml"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-${{ github.event.pull_request.number }}
+  group: rust-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
+env:
+  # Mesmo perfil leve do tauri.yml (sem LTO "fat", 16 codegen-units, opt-level 1); o release.yml
+  # não usa. As variáveis entram na chave do rust-cache: têm de ser iguais nos dois arquivos.
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # panic = "abort" do Cargo.toml obriga o cargo test a recompilar todas as dependências com
+      # unwind (o harness de testes exige); com unwind já no build, o passo Testes reaproveita tudo.
+      CARGO_PROFILE_RELEASE_PANIC: unwind
     defaults:
       run:
         working-directory: rust
@@ -30,8 +48,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          shared-key: linux
+      # tauri/custom-protocol: a feature que o "tauri build" liga; assim o cache "linux" salvo aqui
+      # serve ao AppImage do tauri.yml sem recompilar o tauri e o que depende dele.
       - name: Build release sem avisos
-        run: cargo build --release --workspace
+        run: cargo build --release --workspace --features tauri/custom-protocol
         env:
           RUSTFLAGS: -D warnings
       - name: Testes
@@ -40,7 +61,13 @@ jobs:
           RUSTFLAGS: -D warnings
 
   windows:
+    # Na main o windows-tauri-cache já compila o mesmo código no Windows.
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: windows-latest
+    env:
+      # Iguais ao windows do tauri.yml: entram na chave do rust-cache "windows-tauri".
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
     defaults:
       run:
         working-directory: rust
@@ -50,8 +77,43 @@ jobs:
         shell: bash
         run: mkdir -p ../dist && touch ../dist/index.html
       - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          shared-key: windows-tauri
+          # Só lê: quem salva "windows-tauri" é o "tauri build" (job abaixo na main, tauri.yml no
+          # PR). O tauri build passa variáveis de ambiente que o crate tauri acompanha; um cache
+          # salvo pelo cargo build puro faria o tauri.yml recompilar o tauri e os plugins.
+          save-if: false
       - name: Build release (servidor e app desktop)
-        run: cargo build --release -p inbox-server -p inbox-desktop
+        # Mesma feature que o "tauri build" liga (tauri/custom-protocol), para aproveitar o cache.
+        run: cargo build --release -p inbox-server -p inbox-desktop --features tauri/custom-protocol
+
+  # Só na main, depois do merge: o mesmo "pnpm exe:tauri" do tauri.yml, para salvar o cache
+  # "windows-tauri" no escopo da main com o ambiente exato do tauri build. Um PR novo lê esse
+  # cache e só recompila o código do workspace. Gera o instalador e não publica nada.
+  windows-tauri-cache:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: windows-latest
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.11
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: windows-tauri
+      - name: Gerar instalador Tauri (sem publicar), só para o cache
+        env:
+          TZ: America/Sao_Paulo
+        run: pnpm exe:tauri

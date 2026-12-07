@@ -19,10 +19,23 @@ concurrency:
 env:
   WA_DISABLED: "1"
   ELECTRON_VERSION: "0.0.169"
+  # Perfil release mais leve só no CI de PR: sem LTO "fat", 16 codegen-units e opt-level 1.
+  # Continua sem debug-assertions e com panic = "abort" e strip, como o Cargo.toml: o app se
+  # comporta igual nas provas, só compila em menos da metade do tempo. O instalador publicado
+  # sai do release.yml, que não define estas variáveis e usa o [profile.release] inteiro.
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
 
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # sccache guarda cada crate compilado no cache do GitHub, pelo conteúdo: os crates do
+      # workspace que o PR não mexeu (ex.: PR só de interface) não recompilam. O rust-cache
+      # cuida das dependências; o sccache, do código do workspace.
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -32,9 +45,13 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          # Salva no PR e é salva na main pelo job windows-tauri-cache do rust.yml (o PR novo
+          # começa com as dependências prontas).
+          shared-key: windows-tauri
       - name: Gerar instalador Tauri (sem publicar)
         env:
           TZ: America/Sao_Paulo
@@ -201,6 +218,10 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
+    env:
+      # Igual ao job "test" do rust.yml, que salva o cache "linux" na main. Aqui só se confere o
+      # AppImage e o feed (o app não abre), então o unwind não muda nenhuma prova.
+      CARGO_PROFILE_RELEASE_PANIC: unwind
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -215,9 +236,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          shared-key: linux
       - name: Gerar AppImage Tauri (sem publicar)
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          # Os mesmos RUSTFLAGS do job "test" do rust.yml: com flags diferentes o cache "linux"
+          # não serviria (o cargo recompila tudo quando os RUSTFLAGS mudam).
+          RUSTFLAGS: -D warnings
         run: pnpm exe:tauri
       - name: Conferir AppImage e feed
         run: |
