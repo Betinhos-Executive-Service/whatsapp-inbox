@@ -478,7 +478,7 @@ async fn add_new_account(app: AppHandle) {
 
 /// Configurações (não as conversas) da conta de origem para a nova: tabela `settings` inteira exceto o estado da conta.
 fn copy_settings(src: &Shared, dst: &Shared) {
-    for key in ["prefs", "jev_api_key", "deepseek_api_key", "groq_api_key", "anthropic_api_key", "auto_classify", "auto_transcribe", "auto_summarize", "classify_provider"] {
+    for key in ["prefs", "jev_api_key", "deepseek_api_key", "groq_api_key", "anthropic_api_key", "auto_classify", "auto_transcribe", "auto_summarize", "classify_provider", "translate_lang", "auto_translate"] {
         if let Ok(Some(v)) = src.store.get_setting(key) {
             let _ = dst.store.set_setting(key, Some(v.as_str()));
         }

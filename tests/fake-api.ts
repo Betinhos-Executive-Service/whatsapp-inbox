@@ -71,6 +71,7 @@ export function fakeApi(store: Store, over: Partial<Api> = {}): Api {
     cachedTranslations: async () => ({}),
     chatLanguage: () => ({ lang: "pt", fixed: false }),
     translate: async (_jid, text) => ({ to: "pt", text }),
+    translateMessage: async () => ({ from: "en", text: "" }),
     mcp: { status: async () => ({ claudeFound: false, registered: false, command: null, file: "" }), register: async () => undefined, unregister: async () => undefined },
     ai: { status: () => ({}), draft: async () => "", summarize: async () => ({}), persona: async () => null, setInstructions: () => undefined, setProvider: () => undefined, setDeepseekModel: () => undefined, setClaudeModel: () => undefined, setSummaryModel: () => undefined, setDeepseekOptions: () => undefined, setClaudeOptions: () => undefined, setJevContext: () => undefined, usage: () => ({}), setUsdBrl: () => undefined },
     subscribe: (res) => res.end(),

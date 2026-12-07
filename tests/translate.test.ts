@@ -159,3 +159,45 @@ test("fluxo: fila offline só traduz depois do fim e só nas conversas que a IA 
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(seen, ["O1"]);
 });
+
+test("botão Traduzir: rota traduz a recebida antiga, grava no cache e registra o uso", async () => {
+  const { startApp } = await import("../server/app.ts");
+  const jid = "5511999999999@s.whatsapp.net";
+  const dataDir = mkdtempSync(join(tmpdir(), "wi-translate-"));
+  const seed = new Store(join(dataDir, "inbox.db"));
+  seed.addMessage({ chatJid: jid, id: "OLD1", rawJid: jid, fromMe: false, at: 1, text: "Hello, I need a car tomorrow at the airport please", kind: "text" }, false);
+  seed.addMessage({ chatJid: jid, id: "MINE", rawJid: jid, fromMe: true, at: 2, text: "Claro, confirmo o carro amanhã", kind: "text" }, false);
+  seed.db.close();
+  const real = globalThis.fetch;
+  const asked: string[] = [];
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    if (!String(url).includes("deepseek.com")) return real(url, init);
+    asked.push(JSON.parse(String(init?.body)).messages[1].content);
+    const content = JSON.stringify({ from: "en", text: "Olá, preciso de um carro amanhã no aeroporto, por favor" });
+    return new Response(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 50, completion_tokens: 20 } }), { status: 200 });
+  }) as typeof fetch;
+  const app = await startApp({ port: 0, dataDir, distDir: "dist", waDisabled: true });
+  const call = (method: string, path: string, body?: unknown) =>
+    real(`http://127.0.0.1:${app.port}${path}`, { method, headers: { "x-inbox-token": app.token, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const path = (id: string) => `/api/translations/${encodeURIComponent(jid)}/${id}`;
+  try {
+    const noAi = await call("POST", path("OLD1"));
+    assert.equal(noAi.status, 502);
+    assert.match(await noAi.text(), /Configure a IA/);
+    await call("PUT", "/api/settings", { deepseekApiKey: "sk-teste-0123456789" });
+    assert.equal((await call("POST", path("NAOEXISTE"))).status, 404);
+    assert.equal((await call("POST", path("MINE"))).status, 502);
+    const ok = await call("POST", path("OLD1"));
+    assert.equal(ok.status, 200, await ok.clone().text());
+    assert.deepEqual(await ok.json(), { from: "en", text: "Olá, preciso de um carro amanhã no aeroporto, por favor" });
+    // Segunda vez vem do cache: a IA não é chamada de novo.
+    assert.equal((await call("POST", path("OLD1"))).status, 200);
+    assert.equal(asked.length, 1);
+    assert.deepEqual(await (await call("GET", `/api/translations/${encodeURIComponent(jid)}`)).json(), { OLD1: { from: "en", text: "Olá, preciso de um carro amanhã no aeroporto, por favor" } });
+    const usage = (await (await call("GET", "/api/ai/usage?days=all")).json()) as { byKind?: Record<string, unknown> } & Record<string, unknown>;
+    assert.match(JSON.stringify(usage), /traduzir/);
+  } finally {
+    globalThis.fetch = real;
+    await app.close();
+  }
+});
