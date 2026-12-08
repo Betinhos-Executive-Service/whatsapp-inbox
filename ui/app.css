@@ -27,6 +27,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+/* a janela nunca rola: só os painéis internos (lista, conversa) têm rolagem própria */
+html, body { overflow: clip; overscroll-behavior: none; }
 body {
   margin: 0;
   font-family: var(--bt-font-family-sans);
@@ -253,7 +255,7 @@ ul, ol { margin: 0; padding: 0; }
   grid-template-columns: var(--inbox-list-w, 360px) minmax(0, 1fr);
   grid-template-areas: "list chat";
   height: 100dvh;
-  overflow: hidden;
+  overflow: clip;
 }
 .list-pane {
   grid-area: list;
