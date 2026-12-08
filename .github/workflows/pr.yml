@@ -35,7 +35,7 @@ jobs:
   # sobrando, "Reduzir animações" parado, sem erro no console). O tempo de quadro é só relatado: o runner
   # não tem placa de vídeo. O vídeo e as medidas ficam no artefato "animacoes".
   animacoes:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.56 não instala o Chromium no 26.04 (ubuntu-latest)
     timeout-minutes: 20
     env:
       WA_DISABLED: 1
