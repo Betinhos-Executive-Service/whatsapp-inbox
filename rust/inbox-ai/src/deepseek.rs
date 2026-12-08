@@ -229,6 +229,11 @@ impl DeepSeek {
         Ok((prompts::guard_draft(&prompts::unquote(&text), &prompts::plain_transcript(contact, messages, window)), usage))
     }
 
+    /// Tradução (JSON `{from,text}`); limite de saída proporcional ao texto (o JSON repete o original traduzido).
+    pub async fn translate(&self, api_key: &str, model: &str, opts: &DeepSeekOptions, prompt: &Prompt) -> Result<(String, TokenUsage)> {
+        self.complete(api_key, model, prompt, opts, Task::Draft, true, crate::translate::deepseek_min_tokens(&prompt.user)).await
+    }
+
     pub async fn summarize(&self, api_key: &str, model: &str, opts: &DeepSeekOptions, contact: &str, messages: &[Message]) -> Result<(Summary, TokenUsage)> {
         let (text, usage) = self.complete(api_key, model, &prompts::summary_prompt(contact, messages, true, opts.window()), opts, Task::Summary, false, 0).await?;
         Ok((prompts::parse_summary(&text), usage))

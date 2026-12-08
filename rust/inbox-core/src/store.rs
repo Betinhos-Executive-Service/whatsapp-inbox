@@ -613,7 +613,7 @@ fn migrate_usage_providers(conn: &Connection) -> Result<()> {
         .query_row("select sql from sqlite_master where type = 'table' and name = 'ai_usage'", [], |r| r.get(0))
         .optional()?;
     let Some(sql) = sql else { return Ok(()) };
-    if sql.contains("'claude'") && sql.contains("'vigilancia'") {
+    if sql.contains("'claude'") && sql.contains("'vigilancia'") && sql.contains("'traduzir'") {
         return Ok(());
     }
     let start = SCHEMA.find("create table if not exists ai_usage").unwrap();
@@ -730,6 +730,7 @@ pub fn to_chat(r: &Row) -> rusqlite::Result<Chat> {
     extra_labels.sort_by(|a, b| locale_cmp(a, b));
     let ephemeral = opt_i64(r, 25)?.filter(|e| *e > 0);
     let auto_transcribe = opt_str(r, 23)?.filter(|s| s == "on" || s == "off");
+    let auto_translate = opt_str(r, 33)?.filter(|s| s == "on" || s == "off");
     Ok(Chat {
         saved: !is_group && saved_name.is_some_and(|s| !s.is_empty()),
         jid,
@@ -758,6 +759,8 @@ pub fn to_chat(r: &Row) -> rusqlite::Result<Chat> {
         muted_until: opt_i64(r, 21)?,
         snoozed_until: opt_i64(r, 22)?,
         auto_transcribe,
+        auto_translate,
+        translate_lang: non_empty(opt_str(r, 34)?),
         marked_unread: is_one(r, 24)?,
         ephemeral,
         pins: parse_pins(opt_str(r, 27)?.as_deref()),

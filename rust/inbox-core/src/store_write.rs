@@ -259,6 +259,12 @@ impl Store {
         if let Some(v) = &patch.auto_transcribe {
             w.prepare_cached("update chats set auto_transcribe = ? where jid = ?")?.execute(params![v, jid])?;
         }
+        if let Some(v) = &patch.auto_translate {
+            w.prepare_cached("update chats set auto_translate = ? where jid = ?")?.execute(params![v, jid])?;
+        }
+        if let Some(v) = &patch.translate_lang {
+            w.prepare_cached("update chats set translate_lang = ? where jid = ?")?.execute(params![v, jid])?;
+        }
         if let Some(m) = patch.marked_unread {
             w.prepare_cached("update chats set marked_unread = ? where jid = ?")?.execute(params![m as i64, jid])?;
         }

@@ -121,6 +121,8 @@ export type Api = {
   chatLanguage: (jid: string) => { lang: string; fixed: boolean };
   /** Traduz o texto do campo de mensagem para o idioma da conversa. */
   translate: (jid: string, text: string) => Promise<{ to: string; text: string }>;
+  /** Traduz agora uma recebida para o idioma padrão (botão "Traduzir"); grava no cache e emite "translation". */
+  translateMessage: (jid: string, id: string) => Promise<{ from: string; text: string }>;
   /** Só o cache: não chama a Groq. */
   cachedTranscript: (jid: string, id: string) => Promise<{ text: string | null; summary: unknown }>;
   summarizeAudio: (jid: string, id: string, force?: boolean) => Promise<unknown>;
@@ -888,6 +890,14 @@ export function createHandler(api: Api) {
     const translationsMatch = path.match(/^\/api\/translations\/([^/]+)$/);
     if (translationsMatch && method === "GET") {
       return json(res, 200, await api.cachedTranslations(decodeURIComponent(translationsMatch[1])));
+    }
+    const translateMessageMatch = path.match(/^\/api\/translations\/([^/]+)\/([^/]+)$/);
+    if (translateMessageMatch && method === "POST") {
+      const [jid, id] = [decodeURIComponent(translateMessageMatch[1]), decodeURIComponent(translateMessageMatch[2])];
+      if (!store.getMessage(jid, id)) throw new HttpError(404, "Mensagem não encontrada.");
+      return json(res, 200, await api.translateMessage(jid, id).catch((error: Error) => {
+        throw new HttpError(502, error.message);
+      }));
     }
     const chatLanguageMatch = path.match(/^\/api\/chat-language\/([^/]+)$/);
     if (chatLanguageMatch && method === "GET") {

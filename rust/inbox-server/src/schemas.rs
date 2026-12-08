@@ -88,6 +88,8 @@ pub fn chat_patch(v: &Value) -> V<PatchIn> {
     p.muted_until = o.null_num("mutedUntil", n().int().positive())?.map(|x| x.map(|f| f as i64));
     p.snoozed_until = o.null_num("snoozedUntil", n().int().positive())?.map(|x| x.map(|f| f as i64));
     p.auto_transcribe = o.null_enum("autoTranscribe", &["on", "off"])?;
+    p.auto_translate = o.null_enum("autoTranslate", &["on", "off"])?;
+    p.translate_lang = o.null_enum("translateLang", &LANGUAGE_CODES)?;
     p.marked_unread = o.opt_bool("markedUnread")?;
     Ok(PatchIn { patch: p, note })
 }
@@ -518,6 +520,8 @@ pub struct SettingsIn {
     pub auto_summarize: Option<bool>,
     pub auto_classify: Option<bool>,
     pub classify_provider: Option<String>,
+    pub translate_lang: Option<String>,
+    pub auto_translate: Option<bool>,
 }
 
 fn prefs_partial(v: &Value) -> V<serde_json::Map<String, Value>> {
@@ -568,7 +572,21 @@ pub fn settings(v: &Value) -> V<SettingsIn> {
         auto_summarize: o.opt_bool("autoSummarize")?,
         auto_classify: o.opt_bool("autoClassify")?,
         classify_provider: o.opt_enum("classifyProvider", &["jev", "deepseek"])?,
+        translate_lang: o.opt_enum("translateLang", &LANGUAGE_CODES)?,
+        auto_translate: o.opt_bool("autoTranslate")?,
     })
+}
+
+/// Códigos aceitos (a ordem de `inbox_ai::translate::LANGUAGES`).
+const LANGUAGE_CODES: [&str; 10] = {
+    let l = inbox_ai::translate::LANGUAGES;
+    [l[0].0, l[1].0, l[2].0, l[3].0, l[4].0, l[5].0, l[6].0, l[7].0, l[8].0, l[9].0]
+};
+
+/// Corpo de `POST /api/translate`: `{ jid, text }` (texto aparado, até 4000).
+pub fn translate(v: &Value) -> V<(String, String)> {
+    let o = object(v)?;
+    Ok((o.str("jid", s().min(1).max(200))?, o.str("text", s().trim().min(1).max(4000))?))
 }
 
 /// Corpo de `POST /api/transcribe-recording`.

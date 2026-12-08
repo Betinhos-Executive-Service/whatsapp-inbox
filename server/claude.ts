@@ -227,7 +227,7 @@ export class ClaudePlanAI {
   async translate(prompt: Prompt): Promise<{ text: string; usage: TokenUsage }> {
     // Texto do contato é entrada não confiável: sem ferramentas (nem Dataverse) e sem o DATAVERSE_HINT.
     if (this.options().backend === "api") return this.completeApi(prompt);
-    return this.completePlan(prompt, { allowed: [], disallowed: ["mcp__Dataverse_PROD", ...CLAUDE_ALLOWED_TOOLS, "Bash", "Edit", "Write", "WebFetch", "WebSearch"], hint: "", timeoutMs: 0 });
+    return this.completePlan(prompt, { allowed: [], disallowed: ["mcp__Dataverse_PROD", ...CLAUDE_ALLOWED_TOOLS, "Bash", "Edit", "Write", "WebFetch", "WebSearch", "Read", "Glob", "Grep", "Task", "NotebookEdit"], hint: "", timeoutMs: 0 });
   }
 
   async summarize(contactName: string, messages: Message[]): Promise<{ summary: Summary; usage: TokenUsage }> {

@@ -24,7 +24,8 @@ use crate::http::new_client;
 use crate::jev::{Classification, Jev, jev_model};
 use crate::js::{now_ms, trim};
 use crate::pricing::{DEFAULT_USD_BRL, Provider, TokenUsage, UsageKind, estimate_cost_usd};
-use crate::prompts::{AudioSummary, DEFAULT_INSTRUCTIONS, PERSONA_WINDOW, PersonaRecord, Summary};
+use crate::prompts::{AudioSummary, DEFAULT_INSTRUCTIONS, PERSONA_WINDOW, PersonaRecord, Prompt, Summary};
+use crate::translate::{self, Translation};
 
 /// Áudio curto não ganha resumo automático: a transcrição já basta.
 pub const AUTO_SUMMARY_SECONDS: f64 = 15.0;
@@ -220,6 +221,21 @@ impl Ai {
                 _ => self.auto_transcribe_all(),
             }
     }
+    /// Idioma padrão (ISO 639-1): as recebidas vão para ele e o campo de mensagem traduz a partir dele.
+    pub fn translate_lang(&self) -> String {
+        self.setting("translate_lang").filter(|l| translate::is_language(l)).unwrap_or_else(|| translate::DEFAULT_LANGUAGE.into())
+    }
+    /// Ligada por padrão: só "0" desliga.
+    fn auto_translate_all(&self) -> bool {
+        self.setting("auto_translate").as_deref() != Some("0")
+    }
+    /// A escolha da conversa vale mais que a global.
+    pub fn should_auto_translate(&self, chat: &Chat) -> bool {
+        match chat.auto_translate.as_deref() {
+            Some(v) if !v.is_empty() => v == "on",
+            _ => self.auto_translate_all(),
+        }
+    }
     pub fn deepseek_model(&self) -> String {
         self.setting("deepseek_model").filter(|m| is_deepseek_model(m)).unwrap_or_else(default_deepseek_model)
     }
@@ -325,11 +341,12 @@ impl Ai {
         })
     }
 
-    /// Trechos de IA do `publicState()`: `jev`, `classifier` e `groq`.
+    /// Trechos de IA do `publicState()`: `jev`, `classifier`, `translate` e `groq`.
     pub fn state_fragment(&self) -> Value {
         json!({
             "jev": { "configured": self.jev_key().is_some(), "fromEnv": self.env_var("JEV_API_KEY").is_some(), "autoClassify": self.auto_classify() },
             "classifier": { "provider": self.classifier().as_str(), "configured": self.classifier_key().is_some(), "deepseekConfigured": self.deepseek_key().is_some() },
+            "translate": { "lang": self.translate_lang(), "auto": self.auto_translate_all(), "languages": translate::languages_json() },
             "groq": { "configured": self.groq_key().is_some(), "fromEnv": self.env_var("GROQ_API_KEY").is_some(), "autoTranscribe": self.auto_transcribe_all(), "autoSummarize": self.auto_summarize() },
         })
     }
@@ -689,6 +706,112 @@ impl Ai {
                 eprintln!("Resumo automático falhou: {e}");
             }
         }
+    }
+
+    // ---- tradução (porte do bloco de tradução de `server/app.ts`)
+
+    /// Há IA pronta para traduzir (a mesma do rascunho)?
+    pub fn ai_ready(&self) -> bool {
+        if self.provider() == Provider::Claude {
+            if self.claude_options().backend == crate::claude::Backend::Api { self.anthropic_key().is_some() } else { self.claude.has_bin() }
+        } else {
+            self.deepseek_key().is_some()
+        }
+    }
+
+    fn translations_dir(&self) -> PathBuf {
+        self.data_dir.join("translations")
+    }
+
+    /// Roda o prompt na IA do rascunho e devolve o JSON bruto (uso registrado como "traduzir").
+    async fn run_translate(&self, jid: &str, prompt: &Prompt) -> Result<String> {
+        let p = self.provider();
+        self.tracked(p, UsageKind::Traduzir, jid, None, || async {
+            if p == Provider::Claude {
+                self.claude.translate(&self.claude_cfg(&self.claude_model()), prompt).await
+            } else {
+                let key = self.require_deepseek_key()?;
+                self.deepseek.translate(&key, &self.deepseek_model(), &self.deepseek_options(), prompt).await
+            }
+        })
+        .await
+    }
+
+    /// Tradução da recebida para o idioma padrão, com cache em disco: devolve a guardada ou chama a IA, grava
+    /// (texto vazio = "já estava no idioma padrão") e avisa a tela pelo evento "translation". Com `check`, só
+    /// chama a IA se `should_translate` deixar (automática); sem, traduz o que pediram (botão).
+    async fn translate_incoming(&self, jid: &str, message: &Message, check: bool) -> Result<Option<Value>> {
+        let to = self.translate_lang();
+        let dir = self.translations_dir();
+        let emit = |from: &str, text: &str| self.host.emit("translation", json!({ "chatJid": jid, "id": message.id, "from": from, "text": text }));
+        if let Some(cached) = translate::cached_translation(&dir, jid, &message.id).await
+            && cached.to == to
+        {
+            if !cached.text.is_empty() {
+                emit(&cached.from, &cached.text);
+            }
+            return Ok(Some(json!({ "from": cached.from, "text": cached.text })));
+        }
+        if check && !translate::should_translate(&message.text, &to) {
+            return Ok(None);
+        }
+        let (from, text) = translate::parse_translation(&self.run_translate(jid, &translate::translate_incoming_prompt(&message.text, &to)).await?)?;
+        let text = if from == to { String::new() } else { text };
+        translate::save_translation(&dir, jid, &message.id, &Translation { from: from.clone(), to, text: text.clone() }).await?;
+        if !text.is_empty() {
+            emit(&from, &text);
+        }
+        Ok(Some(json!({ "from": from, "text": text })))
+    }
+
+    /// Tradução automática da recebida (a fila em `events.rs` chama uma por vez); falha só vai para o log.
+    pub async fn auto_translate(&self, chat: &Chat, message: &Message, ai: bool) {
+        if !ai || !self.should_auto_translate(chat) || !self.ai_ready() {
+            return;
+        }
+        if let Err(e) = self.translate_incoming(&chat.jid, message, true).await {
+            eprintln!("Tradução automática falhou: {e}");
+        }
+    }
+
+    /// POST `/api/translations/:jid/:id`: botão "Traduzir" do balão, sob demanda.
+    pub async fn translate_message(&self, jid: &str, id: &str) -> Result<Value> {
+        let message = self.store.get_message(jid, id)?.ok_or_else(|| anyhow!("Mensagem não encontrada."))?;
+        if message.from_me || message.kind != "text" || message.media.is_some() || trim(&message.text).is_empty() {
+            bail!("Só mensagens de texto recebidas são traduzidas.");
+        }
+        if !self.ai_ready() {
+            bail!("Configure a IA do rascunho (DeepSeek ou Claude) em Configurações › IA para traduzir.");
+        }
+        Ok(self.translate_incoming(jid, &message, false).await?.unwrap_or(Value::Null))
+    }
+
+    /// GET `/api/translations/:jid`: traduções em cache para o idioma padrão, por id.
+    pub async fn cached_translations(&self, jid: &str) -> Value {
+        Value::Object(translate::cached_translations(&self.translations_dir(), jid, &self.translate_lang()).await)
+    }
+
+    /// Idioma da conversa: o fixado, ou o das últimas recebidas do contato, ou o padrão.
+    pub fn chat_language(&self, jid: &str) -> (String, bool) {
+        if let Ok(Some(chat)) = self.store.get_chat(jid)
+            && let Some(fixed) = chat.translate_lang.filter(|l| translate::is_language(l))
+        {
+            return (fixed, true);
+        }
+        let received: Vec<String> = self.store.list_messages(jid, None, 60).unwrap_or_default().into_iter().filter(|m| !m.from_me && m.kind == "text" && m.media.is_none() && !trim(&m.text).is_empty()).map(|m| m.text).collect();
+        let last = &received[received.len().saturating_sub(10)..];
+        (translate::dominant_language(last).map(String::from).unwrap_or_else(|| self.translate_lang()), false)
+    }
+
+    /// POST `/api/translate`: o que a pessoa escreveu, no idioma do contato.
+    pub async fn translate_outgoing(&self, jid: &str, text: &str) -> Result<Value> {
+        let (lang, _) = self.chat_language(jid);
+        // Contato no idioma padrão: nada a traduzir.
+        if lang == self.translate_lang() {
+            return Ok(json!({ "to": lang, "text": text }));
+        }
+        let (_, translated) = translate::parse_translation(&self.run_translate(jid, &translate::translate_outgoing_prompt(text, &lang)).await?)?;
+        Ok(json!({ "to": lang, "text": if translated.is_empty() { text.to_string() } else { translated } }))
     }
 
     // ---- agente do botão Claude

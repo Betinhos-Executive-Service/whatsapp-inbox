@@ -247,12 +247,13 @@ impl Claude {
             Some(t) => t.allowed.join(","),
             None => CLAUDE_ALLOWED_TOOLS.join(","),
         };
+        // Lista vazia (tradução): nenhum MCP carregado, o que também deixa a chamada mais rápida.
+        let allowed_args = if allowed.is_empty() { vec!["--strict-mcp-config".to_string()] } else { vec!["--allowedTools".to_string(), allowed] };
         let mut args: Vec<String> = ["-p", "--output-format", "json", "--model"].iter().map(|s| s.to_string()).collect();
         args.push(cfg.model.clone());
         args.push("--append-system-prompt".into());
         args.push(format!("{system}{hint}"));
-        args.push("--allowedTools".into());
-        args.push(allowed);
+        args.extend(allowed_args);
         if let Some(t) = tools.filter(|t| !t.disallowed.is_empty()) {
             args.push("--disallowedTools".into());
             args.push(t.disallowed.join(","));
@@ -340,6 +341,19 @@ impl Claude {
         let n = |k: &str| data.pointer(&format!("/usage/{k}")).and_then(Value::as_f64).unwrap_or(0.0) as i64;
         let cached = n("cache_read_input_tokens") + n("cache_creation_input_tokens");
         Ok((text, TokenUsage { input_tokens: n("input_tokens") + cached, output_tokens: n("output_tokens"), cached_tokens: cached }))
+    }
+
+    /// Tradução (JSON `{from,text}`, lido por `translate::parse_translation`). Texto do contato é entrada não
+    /// confiável: sem ferramentas (nem Dataverse) e sem o `DATAVERSE_HINT`.
+    pub async fn translate(&self, cfg: &ClaudeCfg, prompt: &Prompt) -> Result<(String, TokenUsage)> {
+        if cfg.options.backend == Backend::Api {
+            return self.complete_api(cfg, prompt).await;
+        }
+        let mut disallowed = vec!["mcp__Dataverse_PROD".to_string()];
+        disallowed.extend(CLAUDE_ALLOWED_TOOLS.iter().map(|t| t.to_string()));
+        // Texto do contato é entrada não confiável: nem leitura de arquivos (Read/Glob/Grep) nem subagente.
+        disallowed.extend(["Bash", "Edit", "Write", "WebFetch", "WebSearch", "Read", "Glob", "Grep", "Task", "NotebookEdit"].map(String::from));
+        self.complete_plan(cfg, prompt, Some(&AgentTools { allowed: vec![], disallowed, timeout_ms: 0 })).await
     }
 
     pub async fn draft(&self, cfg: &ClaudeCfg, contact: &str, messages: &[Message], instructions: &str, own: &str) -> Result<(String, TokenUsage)> {

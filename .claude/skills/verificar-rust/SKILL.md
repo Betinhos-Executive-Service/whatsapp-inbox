@@ -15,7 +15,8 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 
 ## Roteiro
 1. `cd rust && cargo build --release -p inbox-server -p inbox-desktop` → sem `warning` nem `error`.
-2. `cargo test --release --workspace` → todo `test result: ok` (inclui `store::cache_tests::incremental_igual_a_refazer_tudo` e a paridade de IA com `inbox-ai/tests/fixtures`).
+2. `cargo test --release --workspace` → todo `test result: ok` (inclui `store::cache_tests::incremental_igual_a_refazer_tudo`, a paridade de IA com `inbox-ai/tests/fixtures`, a tradução em `inbox-ai/tests/servico.rs` e `tests::contrato_de_paridade` do inbox-server).
+   - Trava de paridade: `tests/api-contract.json` lista as rotas e as chaves de topo do `/api/state`. `pnpm test` (`tests/api-contract.test.ts`) confere que o Node bate com ele, lendo as rotas do `server/http.ts`; `contrato_de_paridade` confere o Rust. Rota ou chave nova no Node entra no contrato e no Rust no mesmo PR (o `rust.yml` roda quando o contrato muda).
 3. Paridade de leitura e escrita, os dois servidores com `WA_DISABLED=1`, cada um na sua cópia, `CLAUDE_BIN=$PWD/bench/claude-falso.sh`, `HOME` e `FAKE_CLAUDE_STATE` separados:
    - Node: `PORT=38521 DATA_DIR=<pasta>/dataN node server/main.ts`
    - Rust: `PORT=38522 INBOX_ROOT=$PWD DATA_DIR=<pasta>/dataR rust/target/release/inbox-server`
