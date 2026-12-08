@@ -361,6 +361,8 @@ impl Inner {
                 if self.stopped.load(Ordering::SeqCst) {
                     break;
                 }
+                // Sessão nova: a suspensão era da sessão apagada e não pode segurar o erro nem a espera.
+                self.banned.store(false, Ordering::SeqCst);
                 self.retries.store(0, Ordering::SeqCst);
                 self.set_state(|s| {
                     s.status = ConnectionStatus::Desconectado;
@@ -417,7 +419,13 @@ impl Inner {
     /// Próxima tentativa em 1 s, 2 s, 4 s... (até 30 s); "Reconectar agora" corta a espera.
     async fn retry_later(&self, error: Option<String>) {
         let retries = self.retries.fetch_add(1, Ordering::SeqCst) + 1;
-        let banned = self.banned.load(Ordering::SeqCst);
+        let mut banned = self.banned.load(Ordering::SeqCst);
+        // Prazo da suspensão vencido: volta a valer o erro real e a espera comum (até 30 s), não a de até 10 min.
+        let until = self.ban_until_ms.load(Ordering::SeqCst);
+        if banned && until > 0 && until <= now_ms() {
+            self.banned.store(false, Ordering::SeqCst);
+            banned = false;
+        }
         self.set_state(|s| {
             s.status = ConnectionStatus::Reconectando;
             if !banned || s.error.is_none() {
@@ -426,7 +434,6 @@ impl Inner {
             s.syncing = Some(false);
         });
         let wait = if banned {
-            let until = self.ban_until_ms.load(Ordering::SeqCst);
             let remaining = (until > 0).then(|| (until - now_ms()).max(0) as u64 / 1000);
             ban_wait_ms(retries, remaining)
         } else {

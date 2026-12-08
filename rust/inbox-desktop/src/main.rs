@@ -568,8 +568,9 @@ async fn add_new_account(app: AppHandle) {
 /// O servidor da conta nova já subiu: como o `importSettings` do Node, manda o broadcast "state" para a
 /// página conectada mostrar as prefs copiadas. `apply_prefs` só vale para a conta principal, que a nova nunca é.
 fn copy_settings(src: &Shared, dst: &Shared) {
-    if inbox_server::prefs::copy_settings(&src.store, &dst.store).is_ok() {
-        dst.broadcast("state", &dst.public_state());
+    match inbox_server::prefs::copy_settings(&src.store, &dst.store) {
+        Ok(()) => dst.broadcast("state", &dst.public_state()),
+        Err(e) => eprintln!("Falha ao copiar as configurações para a conta nova: {e:#}"),
     }
 }
 
@@ -711,7 +712,15 @@ fn open_chat(app: &AppHandle, id: &str, jid: &str) {
 }
 
 fn post_json(origin: &str, path: &str, body: &Value) -> anyhow::Result<()> {
-    let mut res = platform::http(Duration::from_secs(30))
+    post_json_within(origin, path, body, Duration::from_secs(30))
+}
+
+/// Envio pelo toast: o servidor espera a conexão voltar (até 60 s) e o ack (até 20 s). Com o prazo
+/// comum de 30 s o toast diria "não enviada" de uma mensagem que sai depois, e a pessoa mandaria de novo.
+const SEND_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn post_json_within(origin: &str, path: &str, body: &Value, timeout: Duration) -> anyhow::Result<()> {
+    let mut res = platform::http(timeout)
         .post(&format!("{origin}{path}"))
         .header("content-type", "application/json")
         .send(body.to_string())?;
@@ -759,7 +768,12 @@ fn avatar_file(user_data: &Path, bytes: &[u8]) -> Option<PathBuf> {
     let path = user_data.join("avatars").join(format!("{name}.jpg"));
     if !path.exists() {
         std::fs::create_dir_all(path.parent()?).ok()?;
-        std::fs::write(&path, bytes).ok()?;
+        // Grava ao lado e troca: escrita interrompida não deixa um JPEG cortado que o `exists` manteria para sempre.
+        let part = path.with_extension(format!("{}.part", std::process::id()));
+        if std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, &path)).is_err() {
+            let _ = std::fs::remove_file(&part);
+            return None;
+        }
     }
     Some(path)
 }
@@ -771,7 +785,7 @@ fn reply_from_toast(app: &AppHandle, id: &str, chat: &Value, text: &str) {
     }
     let Some(origin) = ctx(app).insts.lock().unwrap().get(id).and_then(|i| i.origin.clone()) else { return };
     let jid = urlenc(chat["jid"].as_str().unwrap_or(""));
-    match post_json(&origin, &format!("/api/chats/{jid}/send"), &json!({ "text": text })) {
+    match post_json_within(&origin, &format!("/api/chats/{jid}/send"), &json!({ "text": text }), SEND_TIMEOUT) {
         // Enviou: falha só no marcar como lida não vira "não enviada".
         Ok(()) => {
             if let Err(e) = post_json(&origin, &format!("/api/chats/{jid}/read"), &json!({})) {
