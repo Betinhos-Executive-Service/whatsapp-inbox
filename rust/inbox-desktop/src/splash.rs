@@ -52,22 +52,27 @@ pub fn show_updating(app: &AppHandle) {
     let _ = open(app, "modo=atualizando");
 }
 
-/// Windows: inicia o popup do instalador e espera ele aparecer (até 6 s). Devolve se apareceu;
+/// Windows: inicia o popup do instalador e espera ele aparecer (até 20 s). Devolve se apareceu;
 /// se não, o instalador mostra a própria janela de progresso.
 pub fn hand_off_to_installer(app: &AppHandle, log: &dyn Fn(&str)) -> bool {
     if !cfg!(windows) || cfg!(debug_assertions) {
         return false;
     }
     let Ok(res) = app.path().resource_dir() else { return false };
-    let script = res.join("splash").join("splash.ps1");
+    let source = res.join("splash");
     let dir = signals();
     let shown = dir.join("exibindo");
-    if !script.exists() {
-        log(&format!("{} não existe.", script.display()));
-        return false;
-    }
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::remove_file(&shown);
+    // Roda a partir de uma cópia no TEMP: o PowerShell leva segundos para subir, e nesse meio-tempo o
+    // instalador já troca a pasta do app; o script lendo o splash.gif de lá morria sem mostrar nada.
+    for file in ["splash.ps1", "splash.gif"] {
+        if let Err(e) = std::fs::copy(source.join(file), dir.join(file)) {
+            log(&format!("Popup do instalador: não copiou {file}: {e}"));
+            return false;
+        }
+    }
+    let script = dir.join("splash.ps1");
     // Literal do PowerShell; no -ArgumentList vai entre aspas duplas, que o Start-Process não põe.
     let literal = |v: &str| format!("'{}'", v.replace('\'', "''"));
     let argument = |v: &str| literal(&format!("\"{v}\""));
@@ -89,13 +94,14 @@ pub fn hand_off_to_installer(app: &AppHandle, log: &dyn Fn(&str)) -> bool {
         log(&format!("Popup do instalador não iniciou: {e}"));
         return false;
     }
-    for _ in 0..60 {
+    // Até 20 s: o popup do próprio app cobre a espera, e no CI o PowerShell levou mais de 6 s para subir.
+    for _ in 0..200 {
         if shown.exists() {
             return true;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    log("Popup do instalador não apareceu em 6 s.");
+    log("Popup do instalador não apareceu em 20 s.");
     false
 }
 

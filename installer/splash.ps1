@@ -29,6 +29,8 @@ $log = Join-Path $Pasta 'splash.log'
 function Registra([string]$texto) {
   try { Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) $texto" } catch { }
 }
+# Erro em qualquer ponto vai para o splash.log antes de o script sair (sem isso, morria em silêncio).
+trap { Registra "erro: $_"; break }
 # Sinal velho (de outra atualização) não fecha esta janela.
 Remove-Item -LiteralPath $pronto -Force -ErrorAction SilentlyContinue
 Registra 'abrindo'
