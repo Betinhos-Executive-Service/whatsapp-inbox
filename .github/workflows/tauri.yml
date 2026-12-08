@@ -272,6 +272,59 @@ jobs:
           Stop-Process -Id $servidor.Id -ErrorAction SilentlyContinue
           if ($erros) { throw ($erros -join ' ') }
           'Links conferidos: canal direto, target=_blank e link comum abriram o navegador padrão.'
+      - name: Janela reabre na mesma posição e tamanho
+        shell: pwsh
+        run: |
+          # Move e redimensiona a janela, encerra o app à força (como o instalador faz) e confere que reabre igual.
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class J {
+            [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int hh, uint f);
+          }
+          '@
+          $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
+          $janela = {
+            $h = [IntPtr]::Zero
+            for ($i = 0; $i -lt 30 -and $h -eq [IntPtr]::Zero; $i++) {
+              Start-Sleep -Seconds 1
+              $p = Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $novo -and $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+              if ($p) { $h = $p.MainWindowHandle }
+            }
+            if ($h -eq [IntPtr]::Zero) { throw 'Janela do app não encontrada.' }
+            $h
+          }
+          $h = & $janela
+          [J]::SetWindowPos($h, [IntPtr]::Zero, 140, 90, 1000, 700, 0x0014) | Out-Null
+          Start-Sleep -Seconds 3
+          $antes = New-Object J+R; [J]::GetWindowRect($h, [ref]$antes) | Out-Null
+          "Antes: $($antes.L),$($antes.T) $($antes.Rt - $antes.L)x$($antes.B - $antes.T)"
+          Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.Id -Force }
+          # Reabre com o DevTools na 9222 (o passo do botão, a seguir, usa a ponte por ele); antes espera o
+          # WebView2 do app anterior sair, senão ele é reaproveitado e ignora a porta.
+          $wv = { @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*WhatsApp Inbox*' }) }
+          for ($i = 0; $i -lt 30 -and (& $wv).Count; $i++) { Start-Sleep -Seconds 1 }
+          & $wv | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          $env:INBOX_DEVTOOLS_PORT = '9222'
+          Start-Process $novo
+          $h = & $janela
+          Start-Sleep -Seconds 3
+          $depois = New-Object J+R; [J]::GetWindowRect($h, [ref]$depois) | Out-Null
+          "Depois: $($depois.L),$($depois.T) $($depois.Rt - $depois.L)x$($depois.B - $depois.T)"
+          Get-Content "$env:APPDATA\br.com.betinhos.whatsapp-inbox\.window-state.json" -ErrorAction SilentlyContinue
+          # Cada diferença entre parênteses: no PowerShell a vírgula tem precedência sobre o "-".
+          $dif = @(($antes.L - $depois.L), ($antes.T - $depois.T), ($antes.Rt - $depois.Rt), ($antes.B - $depois.B)) | Where-Object { [Math]::Abs($_) -gt 2 }
+          $estado = Get-Content "$env:APPDATA\br.com.betinhos.whatsapp-inbox\.window-state.json" -Raw | ConvertFrom-Json
+          $outras = @($estado.PSObject.Properties.Name | Where-Object { $_ -ne 'main' })
+          if ($outras) { throw "O arquivo de estado guardou outras janelas além da principal: $($outras -join ', ')." }
+          $porta = $false
+          for ($i = 0; $i -lt 60 -and -not $porta; $i++) {
+            try { Invoke-RestMethod http://127.0.0.1:9222/json/version | Out-Null; $porta = $true } catch { Start-Sleep -Seconds 1 }
+          }
+          if (-not $porta) { throw 'O DevTools do WebView2 não voltou na porta 9222 depois de reabrir o app.' }
+          if ($dif) { throw 'A janela não voltou na mesma posição e tamanho.' }
+          'Posição e tamanho da janela conferidos.'
       - name: Atualizar pelo botão do app (update:install-version)
         shell: pwsh
         run: |

@@ -80,7 +80,7 @@ impl AiHost for Host {
     }
 
     async fn ensure_mcp(&self, bin: &std::path::Path) -> Result<()> {
-        if mcp::registered(bin, &self.cwd).await {
+        if mcp::registered(bin, self.mcp.entry.as_ref(), &self.cwd).await {
             return Ok(());
         }
         mcp::register(self.mcp.entry.as_ref(), &self.cwd).await
