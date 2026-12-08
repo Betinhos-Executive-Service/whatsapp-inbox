@@ -32,5 +32,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 [target.'cfg(unix)'.dependencies]
 notify-rust = "4"
 
+# Só para ligar o enable-media-stream do WebKitGTK; é a mesma versão que o Tauri já usa.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "3", features = ["v2_4"] }
+
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.8"

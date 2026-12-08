@@ -7,6 +7,7 @@ mod accounts;
 mod clipboard;
 mod files;
 mod platform;
+mod policy;
 mod splash;
 mod texts;
 mod toast;
@@ -247,7 +248,8 @@ fn nav_allowed(url: &url::Url, port: Option<u16>) -> bool {
 fn with_devtools_port<R: tauri::Runtime>(b: WebviewBuilder<R>) -> WebviewBuilder<R> {
     match std::env::var("INBOX_DEVTOOLS_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
         Some(port) => b.additional_browser_args(&format!(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port={port}"
+            // Microfone falso: o teste de permissão de mídia precisa de um aparelho para o pedido chegar ao app.
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --use-fake-device-for-media-stream --remote-debugging-port={port}"
         )),
         None => b,
     }
@@ -272,9 +274,23 @@ fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
         .on_new_window(move |u, _| {
             open_external(&a2, u.as_str());
             NewWindowResponse::Deny
-        });
-    if let Err(e) = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(100.0, 100.0)) {
+        })
+        // Gravar áudio: sem isto o WebView2 pergunta a cada vez; site externo nunca recebe a permissão.
+        .on_permission_request(move |wv, kind| policy::media_permission(kind, wv.url().ok().as_ref(), port));
+    let webview = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(100.0, 100.0));
+    if let Err(e) = &webview {
         eprintln!("Falha ao criar a página da conta: {e}");
+    }
+    // WebKitGTK: sem enable-media-stream (desligado por padrão) a página nem tem navigator.mediaDevices.
+    // Daqui na thread da janela o ajuste roda na hora, antes de a página carregar.
+    #[cfg(target_os = "linux")]
+    if let Ok(wv) = &webview {
+        let _ = wv.with_webview(|pv| {
+            use webkit2gtk::{SettingsExt, WebViewExt};
+            if let Some(settings) = pv.inner().settings() {
+                settings.set_enable_media_stream(true);
+            }
+        });
     }
     layout(app);
 }
