@@ -37,15 +37,23 @@ pub fn exe_path(appimage: Option<std::ffi::OsString>, current: Option<PathBuf>) 
 
 /// Há registro do servidor, mas apontando para outro comando (Electron apagado, AppImage movido): deve ser refeito.
 /// Sem registro nenhum, a pessoa nunca registrou: não registra sozinho.
-pub fn is_stale(output: &str, ok: bool, command: &str) -> bool {
-    is_registered(output, ok, None) && !is_registered(output, ok, Some(command))
+/// Compara comando E argumentos: o AppImage do Electron registrava `<exe> --mcp-server`; se o novo ficar no
+/// mesmo caminho, só o comando não distingue e o Claude Code abriria o app com janela.
+pub fn is_stale(output: &str, ok: bool, command: &str, args: &[String]) -> bool {
+    is_registered(output, ok, None) && !(is_registered(output, ok, Some(command)) && args_match(output, args))
+}
+
+/// Linha `Args:` do `claude mcp get` (argumentos separados por espaço); ausente vale "sem argumentos".
+fn args_match(output: &str, args: &[String]) -> bool {
+    let found = output.lines().find_map(|l| l.trim().strip_prefix("Args:")).map(str::trim).unwrap_or("");
+    found == args.join(" ")
 }
 
 /// Ao abrir o app: refaz o registro se estiver desatualizado. `true` quando refez.
 pub async fn refresh_if_stale(entry: Option<&McpEntry>, cwd: &Path) -> bool {
     let (Some(entry), Some(bin)) = (entry, find_claude_bin()) else { return false };
     let Ok(out) = ProcessRunner.run(&bin, &get_args(), "", cwd, TIMEOUT_MS).await else { return false };
-    is_stale(&out, true, &entry.command) && register(Some(entry), cwd).await.is_ok()
+    is_stale(&out, true, &entry.command, &entry.args) && register(Some(entry), cwd).await.is_ok()
 }
 
 /// Nome antes de `-e`: a opção é variádica e engoliria o nome; `--` encerra as opções.
@@ -108,7 +116,7 @@ fn plain(e: anyhow::Error) -> anyhow::Error {
 /// `mcpRegistered`: `claude mcp get` sai com erro quando o servidor não existe, e isso vale "não registrado".
 pub async fn registered(bin: &Path, entry: Option<&McpEntry>, cwd: &Path) -> bool {
     match ProcessRunner.run(bin, &get_args(), "", cwd, TIMEOUT_MS).await {
-        Ok(out) => is_registered(&out, true, entry.map(|e| e.command.as_str())),
+        Ok(out) => is_registered(&out, true, entry.map(|e| e.command.as_str())) && entry.is_none_or(|e| args_match(&out, &e.args)),
         Err(_) => false,
     }
 }
@@ -222,11 +230,15 @@ mod tests {
     fn registro_desatualizado() {
         let atual = "/home/r/App.AppImage";
         let antigo = "whatsapp-inbox:\n  Command: C:\\Users\\r\\AppData\\Local\\Programs\\whatsapp-inbox\\WhatsApp Inbox.exe\n  Args: x";
-        assert!(is_stale(antigo, true, atual));
-        assert!(!is_stale(&format!("whatsapp-inbox:\n  Command: {atual}\n  Args: mcp"), true, atual));
+        let mcp = vec![MCP_ARG.to_string()];
+        assert!(is_stale(antigo, true, atual, &mcp));
+        assert!(!is_stale(&format!("whatsapp-inbox:\n  Command: {atual}\n  Args: mcp"), true, atual, &mcp));
+        // Mesmo caminho do AppImage, mas registrado pelo Electron com `--mcp-server`: desatualizado.
+        assert!(is_stale(&format!("whatsapp-inbox:\n  Command: {atual}\n  Args: --mcp-server"), true, atual, &mcp));
+        assert!(is_stale(&format!("whatsapp-inbox:\n  Command: {atual}"), true, atual, &mcp));
         // Nunca registrado (ou claude falhou): não refaz sozinho.
-        assert!(!is_stale("No MCP server found", true, atual));
-        assert!(!is_stale("", false, atual));
+        assert!(!is_stale("No MCP server found", true, atual, &mcp));
+        assert!(!is_stale("", false, atual, &mcp));
         assert!(!is_registered(antigo, true, Some(atual)));
     }
 
