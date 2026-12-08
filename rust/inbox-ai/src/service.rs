@@ -1,5 +1,5 @@
-//! Fachada de IA para o servidor: o que `server/app.ts` faz com `ai`, `classify`, `transcribe`,
-//! o agente Claude. Lê as configurações do `Store` a cada chamada, como o TypeScript.
+//! Fachada de IA para o servidor: o que `server/app.ts` faz com `ai`, `classify`, `transcribe`
+//! e o resumo. Lê as configurações do `Store` a cada chamada, como o TypeScript.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -16,7 +16,6 @@ use reqwest::Client;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
-use crate::agent::{self, Analysis, AnalysisResult, AGENT_MESSAGES, AgentStep, Scheduled};
 use crate::claude::{CLAUDE_MODELS, Claude, ClaudeCfg, ClaudeOptions, DEFAULT_CLAUDE_MODEL, claude_api_id, is_claude_model};
 use crate::deepseek::{DEEPSEEK_MODELS, DeepSeek, DeepSeekOptions, default_deepseek_model, is_deepseek_model};
 use crate::groq::{self, GROQ_ENDPOINT};
@@ -36,20 +35,17 @@ pub const CLASSIFY_DELAY: Duration = Duration::from_millis(15_000);
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AiPrefs {
     pub use_ai_classify: bool,
-    pub use_claude_agent: bool,
     pub use_persona: bool,
 }
 
-/// O que a fachada pede ao servidor: eventos para a tela, preferências, mídia e o MCP no Claude Code.
+/// O que a fachada pede ao servidor: eventos para a tela, preferências e mídia.
 #[async_trait]
 pub trait AiHost: Send + Sync {
-    /// `broadcast(evento, payload)` do servidor (eventos "chat", "agent", "ai", "transcript", "audio-status", "audio-summary").
+    /// `broadcast(evento, payload)` do servidor (eventos "chat", "ai", "transcript", "audio-status", "audio-summary").
     fn emit(&self, event: &str, payload: Value);
     fn prefs(&self) -> AiPrefs;
     /// `readMedia(jid, id)`: bytes e mimetype da mídia salva.
     async fn read_media(&self, jid: &str, id: &str) -> Result<(Vec<u8>, String)>;
-    /// `mcpRegistered(bin)` e, se faltar, `registerMcp()`.
-    async fn ensure_mcp(&self, bin: &std::path::Path) -> Result<()>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,49 +83,6 @@ pub struct Target {
     pub model: String,
 }
 
-#[derive(Clone, Debug)]
-pub struct AgentJob {
-    pub jid: String,
-    pub step: AgentStep,
-    /// "rodando", "pronto" ou "erro".
-    pub status: &'static str,
-    pub started_at: i64,
-    pub finished_at: Option<i64>,
-    pub analysis: Option<Analysis>,
-    pub scheduled: Option<Scheduled>,
-    pub error: Option<String>,
-}
-
-impl AgentJob {
-    pub fn to_json(&self) -> Value {
-        let analysis = self.analysis.as_ref().map(|a| {
-            let mut o = json!({ "resultado": a.resultado.as_str(), "resumo": a.resumo, "previa": a.previa, "os": a.os });
-            if let Some(p) = &a.plano {
-                o["plano"] = p.clone();
-            }
-            o
-        });
-        let scheduled = self.scheduled.as_ref().map(|s| json!({ "resultado": s.resultado.as_str(), "resumo": s.resumo, "os": s.os }));
-        json!({
-            "jid": self.jid,
-            "step": step_str(self.step),
-            "status": self.status,
-            "startedAt": self.started_at,
-            "finishedAt": self.finished_at,
-            "analysis": analysis,
-            "scheduled": scheduled,
-            "error": self.error,
-        })
-    }
-}
-
-pub fn step_str(s: AgentStep) -> &'static str {
-    match s {
-        AgentStep::Analisar => "analisar",
-        AgentStep::Agendar => "agendar",
-    }
-}
-
 /// Dados extras gravados com o uso (`UsageExtra`).
 #[derive(Clone, Debug, Default)]
 pub struct UsageExtra {
@@ -155,7 +108,6 @@ pub struct Ai {
     /// Classificações uma por vez, na ordem de chegada.
     queue: tokio::sync::Mutex<()>,
     pending: Mutex<HashMap<String, JoinHandle<()>>>,
-    jobs: Mutex<HashMap<String, AgentJob>>,
 }
 
 fn non_empty(v: Option<String>) -> Option<String> {
@@ -180,7 +132,6 @@ impl Ai {
             wa,
             queue: tokio::sync::Mutex::new(()),
             pending: Mutex::new(HashMap::new()),
-            jobs: Mutex::new(HashMap::new()),
         }
     }
 
@@ -815,90 +766,6 @@ impl Ai {
         }
         let (_, translated) = translate::parse_translation(&self.run_translate(jid, &translate::translate_outgoing_prompt(text, &lang)).await?)?;
         Ok(json!({ "to": lang, "text": if translated.is_empty() { text.to_string() } else { translated } }))
-    }
-
-    // ---- agente do botão Claude
-
-    pub fn agent_list(&self) -> Vec<AgentJob> {
-        self.jobs.lock().unwrap().values().cloned().collect()
-    }
-
-    pub fn agent_dismiss(&self, jid: &str) -> Result<()> {
-        let mut jobs = self.jobs.lock().unwrap();
-        if jobs.get(jid).is_some_and(|j| j.status == "rodando") {
-            bail!("Espere o Claude terminar.");
-        }
-        jobs.remove(jid);
-        drop(jobs);
-        self.host.emit("agent", json!({ "jid": jid, "job": Value::Null }));
-        Ok(())
-    }
-
-    fn set_agent_job(&self, job: AgentJob) {
-        self.jobs.lock().unwrap().insert(job.jid.clone(), job.clone());
-        self.host.emit("agent", json!({ "jid": job.jid, "job": job.to_json() }));
-    }
-
-    /// Começa a análise ou o agendamento em segundo plano (`startAgent`); devolve o job "rodando".
-    pub fn start_agent(self: &Arc<Self>, jid: &str, step: AgentStep) -> Result<AgentJob> {
-        // Desligado em Configurações: o servidor também recusa (não só a tela esconde o botão).
-        if !self.host.prefs().use_claude_agent {
-            bail!("O botão Claude está desligado em Configurações › Geral › Funções.");
-        }
-        let chat = self.store.get_chat(jid)?.ok_or_else(|| anyhow!("Conversa não encontrada."))?;
-        let current = self.jobs.lock().unwrap().get(jid).cloned();
-        if current.as_ref().is_some_and(|c| c.status == "rodando") {
-            bail!("O Claude já está trabalhando nesta conversa.");
-        }
-        // Agendar só com a análise que a pessoa acabou de conferir na tela.
-        let analysis = match &current {
-            Some(c) if step == AgentStep::Agendar && c.step == AgentStep::Analisar && c.status == "pronto" => c.analysis.clone(),
-            _ => None,
-        };
-        if step == AgentStep::Agendar && !analysis.as_ref().is_some_and(|a| matches!(a.resultado, AnalysisResult::Pronto | AnalysisResult::JaExistia)) {
-            bail!("Peça ao Claude para analisar a conversa antes de agendar.");
-        }
-        let job = AgentJob { jid: jid.into(), step, status: "rodando", started_at: now_ms(), finished_at: None, analysis: analysis.clone(), scheduled: None, error: None };
-        self.set_agent_job(job.clone());
-        let this = self.clone();
-        let started = job.clone();
-        tokio::spawn(async move {
-            let outcome = this.run_agent(&chat, step, analysis).await;
-            let mut done = started;
-            done.finished_at = Some(now_ms());
-            match outcome {
-                Ok((a, s)) => {
-                    done.status = "pronto";
-                    if a.is_some() {
-                        done.analysis = a;
-                    }
-                    done.scheduled = s;
-                }
-                Err(e) => {
-                    done.status = "erro";
-                    done.error = Some(e.to_string());
-                }
-            }
-            this.set_agent_job(done);
-        });
-        Ok(job)
-    }
-
-    async fn run_agent(&self, chat: &Chat, step: AgentStep, analysis: Option<Analysis>) -> Result<(Option<Analysis>, Option<Scheduled>)> {
-        let Some(bin) = self.claude.bin_path() else { bail!("Claude Code não encontrado neste PC. Instale e faça login com `claude` no terminal.") };
-        // O agente lê e propõe pela conversa com o MCP deste app: registra se ainda não estiver.
-        self.host.ensure_mcp(&bin).await?;
-        let cfg = self.claude_cfg(&self.claude_model());
-        let tools = agent::agent_tools(step);
-        if step == AgentStep::Analisar {
-            let messages = self.with_transcripts(&chat.jid, self.store.list_messages(&chat.jid, None, AGENT_MESSAGES as i64)?).await;
-            let (text, _) = self.claude.agent(&cfg, &agent::analyze_prompt(chat, &messages, now_ms()), &tools).await?;
-            Ok((Some(agent::parse_analysis(&text)?), None))
-        } else {
-            let analysis = analysis.ok_or_else(|| anyhow!("Peça ao Claude para analisar a conversa antes de agendar."))?;
-            let (text, _) = self.claude.agent(&cfg, &agent::schedule_prompt(chat, &analysis, now_ms()), &tools).await?;
-            Ok((None, Some(agent::parse_scheduled(&text)?)))
-        }
     }
 
     // ---- ajustes (PUT/POST das rotas de IA)

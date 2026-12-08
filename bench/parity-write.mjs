@@ -425,9 +425,8 @@ add("PUT", "/api/ai/usage/rate", {});
 add("PUT", "/api/ai/usage/rate", { usdBrl: 5.5 });
 
 // 9. rotas globais que dependem de WhatsApp ou de IA (mesmo erro nos dois)
-// 9b. IA, agente e MCP sem chave nem rede: estado, ajustes, validação e os erros de "sem chave"
+// 9b. IA e MCP sem chave nem rede: estado, ajustes, validação e os erros de "sem chave"
 add("GET", "/api/ai");
-add("GET", "/api/agent");
 for (const bad of [{ provider: "claude" }, { provider: "deepseek" }, { provider: "x" }, {}, null, []]) add("PUT", "/api/ai/provider", bad);
 for (const bad of [{ model: "deepseek-flash" }, { model: "deepseek-v4-pro" }, { model: "gpt" }, {}, null]) add("PUT", "/api/ai/deepseek-model", bad);
 for (const bad of [{ model: "opus" }, { model: "sonnet" }, { model: "x" }, {}, { model: 5 }]) add("PUT", "/api/ai/claude-model", bad);
@@ -470,14 +469,6 @@ add("GET", c(A, "/persona"));
 add("POST", c(A, "/persona"), {});
 add("POST", c(A, "/classify"), {});
 add("POST", c(NO, "/classify"), {});
-add("POST", c(A, "/agent"), { step: "x" });
-add("POST", c(A, "/agent"), {});
-add("DELETE", c(A, "/agent"));
-add("DELETE", c(NO, "/agent"));
-add("PUT", "/api/settings", { prefs: { useClaudeAgent: false } });
-add("POST", c(A, "/agent"), { step: "analisar" }); // desligado em Configurações: recusa sem chamar o Claude
-add("PUT", "/api/settings", { prefs: { useClaudeAgent: true } });
-add("GET", "/api/agent");
 add("GET", `/api/transcribe/${e(A)}/${e(msgId)}`);
 add("POST", `/api/transcribe/${e(A)}/${e(msgId)}`, {});
 add("POST", `/api/transcribe/${e(A)}/${e(msgId)}/summary`, {});
@@ -568,7 +559,6 @@ const finals = [
   "/api/contacts",
   "/api/ai/usage",
   "/api/ai",
-  "/api/agent",
   "/api/mcp/status",
   "/api/send-log",
   ...[A, B, G, D].flatMap((j) => [c(j), c(j, "/messages?limit=500"), c(j, "/reminders"), c(j, "/pending-draft")]),

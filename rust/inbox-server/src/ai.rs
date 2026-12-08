@@ -1,5 +1,5 @@
 //! IA no servidor: liga o `inbox_ai::service::Ai` ao resto do app (eventos da tela, preferências, mídia salva,
-//! registro do MCP) e atende as rotas de IA, transcrição, agente e MCP de `server/http.ts`.
+//! registro do MCP) e atende as rotas de IA, transcrição e MCP de `server/http.ts`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -7,8 +7,6 @@ use std::sync::{Arc, OnceLock, Weak};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
-use axum::http::StatusCode;
-use inbox_ai::agent::AgentStep;
 use inbox_ai::claude::ClaudeOptions;
 use inbox_ai::deepseek::DeepSeekOptions;
 use inbox_ai::service::{Ai, AiHost, AiPrefs};
@@ -18,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use crate::app::{AppState, Shared};
-use crate::http::{ApiResult, HttpError, json, json_status};
+use crate::http::{ApiResult, HttpError, json};
 use crate::mcp::{self, McpEntry};
 use crate::schemas as sc;
 
@@ -46,8 +44,6 @@ pub struct Host {
     app: OnceLock<Weak<AppState>>,
     events: broadcast::Sender<Arc<str>>,
     store: Arc<Store>,
-    mcp: Arc<McpSetup>,
-    cwd: PathBuf,
 }
 
 impl Host {
@@ -70,7 +66,7 @@ impl AiHost for Host {
     fn prefs(&self) -> AiPrefs {
         let p = crate::prefs::read(&self.store);
         let on = |k: &str| p.get(k).and_then(Value::as_bool).unwrap_or(true);
-        AiPrefs { use_ai_classify: on("useAiClassify"), use_claude_agent: on("useClaudeAgent"), use_persona: on("usePersona") }
+        AiPrefs { use_ai_classify: on("useAiClassify"), use_persona: on("usePersona") }
     }
 
     async fn read_media(&self, jid: &str, id: &str) -> Result<(Vec<u8>, String)> {
@@ -78,18 +74,11 @@ impl AiHost for Host {
         let loaded = crate::actions::read_media(&app, jid, id, false).await?;
         Ok((loaded.bytes().await?, loaded.mimetype))
     }
-
-    async fn ensure_mcp(&self, bin: &std::path::Path) -> Result<()> {
-        if mcp::registered(bin, self.mcp.entry.as_ref(), &self.cwd).await {
-            return Ok(());
-        }
-        mcp::register(self.mcp.entry.as_ref(), &self.cwd).await
-    }
 }
 
 /// Cria a IA (e o `Host` a vincular depois). Com WhatsApp desligado a IA fica sem cliente (`SemWhatsApp`).
-pub fn create(store: &Arc<Store>, data_dir: &std::path::Path, events: &broadcast::Sender<Arc<str>>, wa: &Arc<dyn WaClient>, wa_disabled: bool, mcp: &Arc<McpSetup>) -> (Arc<Ai>, Arc<Host>) {
-    let host = Arc::new(Host { app: OnceLock::new(), events: events.clone(), store: store.clone(), mcp: mcp.clone(), cwd: data_dir.to_path_buf() });
+pub fn create(store: &Arc<Store>, data_dir: &std::path::Path, events: &broadcast::Sender<Arc<str>>, wa: &Arc<dyn WaClient>, wa_disabled: bool) -> (Arc<Ai>, Arc<Host>) {
+    let host = Arc::new(Host { app: OnceLock::new(), events: events.clone(), store: store.clone() });
     let ai = Arc::new(Ai::new(store.clone(), data_dir, host.clone(), (!wa_disabled).then(|| wa.clone())));
     (ai, host)
 }
@@ -115,7 +104,6 @@ pub async fn handle(app: &Shared, call: AiCall) -> ApiResult {
             done.map_err(bad_gateway)?;
             json(&mcp_status(app).await)
         }
-        "agent.list" => json(&ai.agent_list().iter().map(|j| j.to_json()).collect::<Vec<_>>()),
         "ai.status" => json(&ai.state()),
         "ai.provider" => {
             ai.set_provider(&sc::ai_provider(body)?)?;
@@ -190,14 +178,6 @@ pub async fn handle(app: &Shared, call: AiCall) -> ApiResult {
         "chat.draft" => {
             let own = sc::draft(body)?;
             json(&json!({ "text": ai.draft(jid, &own).await? }))
-        }
-        "chat.agent.start" => {
-            let step = if sc::agent_step(body)? == "analisar" { AgentStep::Analisar } else { AgentStep::Agendar };
-            Ok(json_status(StatusCode::ACCEPTED, &ai.start_agent(jid, step)?.to_json()))
-        }
-        "chat.agent.dismiss" => {
-            ai.agent_dismiss(jid)?;
-            json(&json!({ "ok": true }))
         }
         "chat.summary" => json(&ai.summarize(jid).await?),
         "chat.persona.get" => json(&json!({ "persona": ai.persona(jid, false).await? })),

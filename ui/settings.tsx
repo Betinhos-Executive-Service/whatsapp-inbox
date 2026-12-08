@@ -371,7 +371,7 @@ function AiPanel({ instructions, setInstructions, dsKey, setDsKey, removeDsKey, 
           </Field>
           <p className="hint">
             {ai.claude.options.backend === "api"
-              ? "Usa a API da Anthropic com a sua chave: cobra por token (estimativa em Uso de IA), responde em segundos e não acessa o Dataverse. O agente continua no Claude Code."
+              ? "Usa a API da Anthropic com a sua chave: cobra por token (estimativa em Uso de IA), responde em segundos e não acessa o Dataverse."
               : ai.claude.configured
               ? "Usa o Claude Code deste PC, logado na sua conta: sem chave de API, consome o limite do seu plano e leva cerca de 1 minuto por resposta. Herda suas instruções e MCPs; só a leitura do Dataverse fica liberada."
               : "Claude Code não encontrado neste PC. Instale e faça login rodando claude no terminal."}
@@ -852,12 +852,6 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                   onChange={(v) => setPref("usePersona", v)}
                   label="Perfil por IA"
                   hint="Seção “Perfil pela IA” nos dados do contato. Desligado, os perfis já gerados ficam guardados."
-                />
-                <Toggle
-                  checked={prefs.useClaudeAgent}
-                  onChange={(v) => setPref("useClaudeAgent", v)}
-                  label="Botão Claude (agendamento)"
-                  hint="Botão na conversa que lê o pedido e prepara o agendamento com o Claude Code."
                 />
               </section>
               <section className="surface stack">

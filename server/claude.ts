@@ -140,11 +140,6 @@ export class ClaudePlanAI {
     return { messages: o.contextMessages, chars: o.messageChars };
   }
 
-  /** Execução com ferramentas próprias (agente): `disallowed` vence permissões globais do Claude Code. */
-  async agent(prompt: Prompt, tools: { allowed: string[]; disallowed: string[]; timeoutMs: number }): Promise<{ text: string; usage: TokenUsage }> {
-    return this.completePlan(prompt, { ...tools, hint: "" });
-  }
-
   private complete(prompt: Prompt): Promise<{ text: string; usage: TokenUsage }> {
     return this.options().backend === "api" ? this.completeApi(prompt) : this.completePlan(prompt);
   }

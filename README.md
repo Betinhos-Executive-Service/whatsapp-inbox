@@ -41,18 +41,11 @@ Em **Configurações › IA › Claude Code**, clique em **Conectar**: o app reg
 
 No app Tauri (MCP em Rust, `rust/inbox-server/src/mcp_server.rs`) a lista é maior: `ler_mensagens` já traz a transcrição salva de cada áudio (com `transcrever: true`, transcreve os que faltam pelo Groq), e há busca na conversa, recibos, histórico do celular, resumo, favoritas, lembretes, contatos, participantes e respostas rápidas, e `atualizar_conversa` também fixa, arquiva, silencia, adia e marca como não lida.
 
-**Envio direto com dupla validação (só no app Tauri):** `enviar_mensagem`, `enviar_arquivo`, `enviar_rascunho`, `enviar_localizacao`, `enviar_contatos`, `enviar_enquete`, `reagir`, `editar_mensagem`, `encaminhar_mensagem`, `fixar_mensagem`, `apagar_mensagem`, `apagar_conversa`, `bloquear_contato`, `mensagens_temporarias`, `criar_grupo`, `editar_grupo`, `gerenciar_participantes` e `sair_do_grupo` não executam: devolvem uma prévia e um código de 6 caracteres (uso único, 10 minutos). O Claude mostra a prévia, pergunta se você tem certeza e só então chama `confirmar_acao` com o código. A ferramenta vai marcada como destrutiva, mas o Claude Code só pede autorização se as permissões dele não a liberarem (regra de allow, modo auto ou bypass). `cancelar_acao` descarta. O agente de agendamento nunca recebe `confirmar_acao`.
+**Envio direto com dupla validação (só no app Tauri):** `enviar_mensagem`, `enviar_arquivo`, `enviar_rascunho`, `enviar_localizacao`, `enviar_contatos`, `enviar_enquete`, `reagir`, `editar_mensagem`, `encaminhar_mensagem`, `fixar_mensagem`, `apagar_mensagem`, `apagar_conversa`, `bloquear_contato`, `mensagens_temporarias`, `criar_grupo`, `editar_grupo`, `gerenciar_participantes` e `sair_do_grupo` não executam: devolvem uma prévia e um código de 6 caracteres (uso único, 10 minutos). O Claude mostra a prévia, pergunta se você tem certeza e só então chama `confirmar_acao` com o código. A ferramenta vai marcada como destrutiva, mas o Claude Code só pede autorização se as permissões dele não a liberarem (regra de allow, modo auto ou bypass). `cancelar_acao` descarta.
 
 Sem pedido de envio direto, o Claude usa `propor_*`, que cria um **rascunho pendente** na conversa, que aparece no composer com **Enviar**, **Editar** e **Descartar**. O processo MCP fala com o app pela API local (`x-inbox-token`); o app grava porta e token da execução em `mcp.json` (pasta de dados; em dev `data/mcp.json`), então o Inbox precisa estar aberto. Reinicie as sessões do Claude Code depois de conectar. Em desenvolvimento, o comando registrado é `node server/mcp-main.ts`; no app instalado é o próprio executável em modo Node com `dist-electron/mcp.mjs`.
 
-## Botão Claude: agendar pela conversa
-
-O botão com a marca do Claude, no topo da conversa, prepara o agendamento com o Claude Code deste PC (skill `assistente-betinhos`):
-
-1. **Analisar:** o Claude lê as últimas mensagens (áudio e imagem pelo MCP) e consulta o Dataverse de produção **só para leitura**. Acima do campo de mensagem aparece o resumo do serviço para conferir. Se faltar dado, ele deixa como rascunho a mensagem pedindo o que falta; se não for agendamento, só avisa.
-2. **Agendar:** só depois de você clicar em **Agendar**, ele cria a OS como *Solicitado*, vincula os passageiros e deixa na conversa o rascunho com o **voucher em PDF** e a mensagem de confirmação. Se o serviço já existia, o botão vira **Gerar voucher**.
-
-Nada é enviado ao cliente sem você clicar em **Enviar**. Cada etapa leva de 1 a 3 minutos e continua se você trocar de conversa. O app registra o MCP no Claude Code sozinho, se ainda não estiver registrado. O PDF é impresso pelo Edge (ou Chrome) em modo headless; contatos do suporte e política de cancelamento usam o padrão da Tela Voucher.
+O botão Claude da conversa (analisar e agendar) foi removido; o agendamento pelo Claude Code agora é só pelo MCP acima, com `propor_voucher` e `propor_resposta` (o PDF do voucher é impresso pelo Edge ou Chrome em modo headless).
 
 ## Dados
 

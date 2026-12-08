@@ -119,7 +119,7 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
     let (events, _) = broadcast::channel(1024);
     let wa = app::make_wa(config.wa_disabled, &store, &config.data_dir);
     let mcp = Arc::new(ai::McpSetup { entry: config.mcp_entry.clone(), file: config.mcp_file.clone() });
-    let (ai, host) = ai::create(&store, &config.data_dir, &events, &wa, config.wa_disabled, &mcp);
+    let (ai, host) = ai::create(&store, &config.data_dir, &events, &wa, config.wa_disabled);
     let state = Arc::new(app::AppState {
         store: store.clone(),
         port,

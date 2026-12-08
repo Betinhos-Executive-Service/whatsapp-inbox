@@ -79,7 +79,6 @@ import {
   ReplyBar,
   type MentionPick,
 } from "./conversation.tsx";
-import { AgentBar, ClaudeAgentButton } from "./claude-agent.tsx";
 import { ProfilePanel, type ProfileTarget } from "./profile.tsx";
 import { applyAppearance, applyTheme, storedAppearance, storedTheme } from "./theme.ts";
 import { NotesPanel, reminderLabel } from "./notes.tsx";
@@ -2933,7 +2932,6 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
               onClick={() => onContact({ phone: `+${chat.phone}`, name: chat.name.startsWith("+") ? "" : chat.name })}
             />
           )}
-          <ClaudeAgentButton jid={chat.jid} available={!!ai?.claude.planFound} notify={notify} />
           <Button
             variant="secondary"
             size="compact"
@@ -3187,7 +3185,6 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         {showMention && <MentionMenu items={mentionItems} active={mentionActive} onPick={pickMention} onHover={setMentionActive} />}
         {showEmoji && <EmojiShortcutMenu items={emojiItems} active={emojiActive} onPick={pickEmoji} onHover={setEmojiActive} />}
         {editing && <EditBar key={editing.id} message={editing} onCancel={cancelEdit} />}
-        {!editing && <AgentBar jid={chat.jid} hasDraft={!!chat.pendingDraft} notify={notify} />}
         {chat.pendingDraft && !editing && (
           <PendingDraftBar key={chat.pendingDraft.createdAt} draft={chat.pendingDraft} busy={pendingBusy} onSend={() => void sendPending()} onEdit={() => void editPending()} onDiscard={() => void discardPending()} />
         )}
@@ -3581,7 +3578,6 @@ function App() {
     const es = new EventSource("/api/events");
     es.onopen = () => {
       setOnline(true);
-      window.dispatchEvent(new Event("inbox:agent-sync"));
     };
     es.onerror = () => setOnline(false);
     es.addEventListener("state", (e) => setState(JSON.parse((e as MessageEvent).data)));
@@ -3594,7 +3590,6 @@ function App() {
       reloadSoon();
       api.state().then(setState).catch(() => undefined);
     });
-    es.addEventListener("agent", (e) => window.dispatchEvent(new CustomEvent("inbox:agent", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("ai", (e) => window.dispatchEvent(new CustomEvent("inbox:ai", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("reminder", (e) => {
       const { chat } = JSON.parse((e as MessageEvent).data) as { chat: Chat };
@@ -3700,15 +3695,14 @@ function App() {
   const useLabels = prefs?.useLabels ?? true;
   const usePriority = prefs?.usePriority ?? true;
   const usePersona = prefs?.usePersona ?? true;
-  const useClaudeAgent = prefs?.useClaudeAgent ?? true;
   useEffect(() => {
     const d = document.documentElement.dataset;
-    const flags = { noStatus: useStatus, noLabels: useLabels, noAiClassify: useAiClassify, noPriority: usePriority, noPersona: usePersona, noClaudeAgent: useClaudeAgent };
+    const flags = { noStatus: useStatus, noLabels: useLabels, noAiClassify: useAiClassify, noPriority: usePriority, noPersona: usePersona };
     for (const [key, on] of Object.entries(flags)) {
       if (on) delete d[key];
       else d[key] = "";
     }
-  }, [useStatus, useLabels, useAiClassify, usePriority, usePersona, useClaudeAgent]);
+  }, [useStatus, useLabels, useAiClassify, usePriority, usePersona]);
 
   const theme = state?.prefs.theme;
   useEffect(() => {
