@@ -238,7 +238,12 @@ jobs:
           $antes = New-Object J+R; [J]::GetWindowRect($h, [ref]$antes) | Out-Null
           "Antes: $($antes.L),$($antes.T) $($antes.Rt - $antes.L)x$($antes.B - $antes.T)"
           Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.Id -Force }
-          Start-Sleep -Seconds 5
+          # Reabre com o DevTools na 9222 (o passo do botão, a seguir, usa a ponte por ele); antes espera o
+          # WebView2 do app anterior sair, senão ele é reaproveitado e ignora a porta.
+          $wv = { @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*WhatsApp Inbox*' }) }
+          for ($i = 0; $i -lt 30 -and (& $wv).Count; $i++) { Start-Sleep -Seconds 1 }
+          & $wv | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          $env:INBOX_DEVTOOLS_PORT = '9222'
           Start-Process $novo
           $h = & $janela
           Start-Sleep -Seconds 3
@@ -250,6 +255,11 @@ jobs:
           $estado = Get-Content "$env:APPDATA\br.com.betinhos.whatsapp-inbox\.window-state.json" -Raw | ConvertFrom-Json
           $outras = @($estado.PSObject.Properties.Name | Where-Object { $_ -ne 'main' })
           if ($outras) { throw "O arquivo de estado guardou outras janelas além da principal: $($outras -join ', ')." }
+          $porta = $false
+          for ($i = 0; $i -lt 60 -and -not $porta; $i++) {
+            try { Invoke-RestMethod http://127.0.0.1:9222/json/version | Out-Null; $porta = $true } catch { Start-Sleep -Seconds 1 }
+          }
+          if (-not $porta) { throw 'O DevTools do WebView2 não voltou na porta 9222 depois de reabrir o app.' }
           if ($dif) { throw 'A janela não voltou na mesma posição e tamanho.' }
           'Posição e tamanho da janela conferidos.'
       - name: Atualizar pelo botão do app (update:install-version)
