@@ -867,6 +867,12 @@ export class WhatsApp extends EventEmitter<{
   /** Editar e reagir mudam uma mensagem já guardada. `quiet`: lote do histórico, sem evento. */
   private applyAction(chatJid: string, action: Action, m: WAMessage, quiet: boolean) {
     const at = timestamp(m);
+    // Em grupo, a reação é muitas vezes o único sinal de quem reagiu: guarda o nome de perfil para mostrar no balão.
+    const sender = m.key.participant;
+    if (action.type === "reaction" && !m.key.fromMe && sender && isJidGroup(chatJid)) {
+      this.canonical(sender, m.key.participantAlt);
+      if (m.pushName) this.store.setNames(sender, { push: m.pushName });
+    }
     const message = action.type === "reaction"
       ? this.store.setReaction(chatJid, action.id, m.key.fromMe ? "me" : (m.key.participant ?? chatJid), action.emoji, at)
       : (this.store.editMessage(chatJid, action.id, action.text, at)?.message ?? null);
