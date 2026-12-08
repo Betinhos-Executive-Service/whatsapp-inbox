@@ -262,6 +262,14 @@ mod tests {
         for route in contract["routes"].as_array().unwrap() {
             let route = route.as_str().unwrap();
             let (method, path) = route.split_once(' ').unwrap();
+            // Registrar/remover o MCP roda o `claude mcp add/remove` de verdade: no PC do Renan, chamar a rota aqui
+            // apagaria o registro real. Só confere que o roteador as conhece.
+            if path.starts_with("/api/mcp/") && method == "POST" {
+                if !include_str!("routes.rs").contains(&format!("\"{path}\"")) {
+                    missing.push(route.to_string());
+                }
+                continue;
+            }
             let url = path.replace(":jid", "5511900000000%40s.whatsapp.net").replace(":id", "X1");
             let (status, body) = call(port, method, &url).await;
             if status == 0 || (status == 404 && body.contains("Rota não encontrada")) || body.contains("Rota de IA desconhecida") {

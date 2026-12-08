@@ -263,8 +263,10 @@ pub async fn cached_translations(dir: &Path, jid: &str, to: &str) -> Map<String,
 pub async fn save_translation(dir: &Path, jid: &str, id: &str, value: &Translation) -> Result<()> {
     let target = file(dir, jid, id);
     tokio::fs::create_dir_all(dir.join(safe(jid))).await?;
+    // Arquivo temporário único: a fila automática e o botão podem gravar a mesma mensagem ao mesmo tempo.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut part = target.clone().into_os_string();
-    part.push(".part");
+    part.push(format!(".{}.{}.part", std::process::id(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     tokio::fs::write(&part, serde_json::to_string(value)?).await?;
     tokio::fs::rename(&part, &target).await?;
     Ok(())

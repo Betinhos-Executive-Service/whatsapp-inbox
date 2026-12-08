@@ -351,7 +351,8 @@ impl Claude {
         }
         let mut disallowed = vec!["mcp__Dataverse_PROD".to_string()];
         disallowed.extend(CLAUDE_ALLOWED_TOOLS.iter().map(|t| t.to_string()));
-        disallowed.extend(["Bash", "Edit", "Write", "WebFetch", "WebSearch"].map(String::from));
+        // Texto do contato é entrada não confiável: nem leitura de arquivos (Read/Glob/Grep) nem subagente.
+        disallowed.extend(["Bash", "Edit", "Write", "WebFetch", "WebSearch", "Read", "Glob", "Grep", "Task", "NotebookEdit"].map(String::from));
         self.complete_plan(cfg, prompt, Some(&AgentTools { allowed: vec![], disallowed, timeout_ms: 0 })).await
     }
 

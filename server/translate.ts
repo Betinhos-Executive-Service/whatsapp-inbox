@@ -83,9 +83,12 @@ export async function cachedTranslations(dir: string, jid: string, to: string): 
   return out;
 }
 
+let partSeq = 0;
 export async function saveTranslation(dir: string, jid: string, id: string, value: Translation): Promise<void> {
   const target = file(dir, jid, id);
   mkdirSync(join(dir, safe(jid)), { recursive: true });
-  await writeFile(`${target}.part`, JSON.stringify(value), "utf8");
-  await rename(`${target}.part`, target);
+  // Temporário único: a fila automática e o botão podem gravar a mesma mensagem ao mesmo tempo.
+  const part = `${target}.${process.pid}.${++partSeq}.part`;
+  await writeFile(part, JSON.stringify(value), "utf8");
+  await rename(part, target);
 }
