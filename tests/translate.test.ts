@@ -18,6 +18,7 @@ import {
   saveTranslation,
   shouldTranslate,
   translateIncomingPrompt,
+  translatableText,
   translateOutgoingPrompt,
 } from "../server/translate.ts";
 
@@ -205,4 +206,15 @@ test("botão Traduzir: rota traduz a recebida antiga, grava no cache e registra 
     globalThis.fetch = real;
     await app.close();
   }
+});
+
+test("texto traduzível: legenda da mídia sem rótulo nem nome do arquivo; enviada, apagada e chamada ficam de fora", () => {
+  const base = { fromMe: false, deleted: false, kind: "text", text: "", media: null };
+  assert.equal(translatableText({ ...base, text: " Good morning, see you at the hotel " }), "Good morning, see you at the hotel");
+  assert.equal(translatableText({ ...base, kind: "image", text: "[Imagem] Thank you! The payment was executed", media: { fileName: null } }), "Thank you! The payment was executed");
+  assert.equal(translatableText({ ...base, kind: "document", text: "[Documento] invoice.pdf Please check the invoice", media: { fileName: "invoice.pdf" } }), "Please check the invoice");
+  assert.equal(translatableText({ ...base, kind: "image", text: "[Imagem]", media: { fileName: null } }), "");
+  assert.equal(translatableText({ ...base, fromMe: true, text: "Good morning" }), "");
+  assert.equal(translatableText({ ...base, deleted: true, text: "Good morning" }), "");
+  assert.equal(translatableText({ ...base, kind: "call", text: "Chamada de voz perdida" }), "");
 });

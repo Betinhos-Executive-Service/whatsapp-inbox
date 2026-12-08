@@ -172,7 +172,7 @@ async fn traducao_sob_demanda_automatica_e_envio() {
     let fake = fake(vec![corpo("en", "Olá, preciso de um carro amanhã no aeroporto"), corpo("en", "Obrigado pela reserva"), corpo("pt", "Good morning, the driver is confirmed")]).await;
     Arc::get_mut(&mut ai).unwrap().deepseek.endpoint = format!("{}/chat/completions", fake.base);
 
-    assert!(ai.translate_message(JID, "m1").await.unwrap_err().to_string().contains("Só mensagens de texto recebidas"));
+    assert!(ai.translate_message(JID, "m1").await.unwrap_err().to_string().contains("Só mensagens recebidas com texto ou legenda"));
     let r = ai.translate_message(JID, "EN1").await.unwrap();
     assert_eq!(r, json!({ "from": "en", "text": "Olá, preciso de um carro amanhã no aeroporto" }));
     // Do cache na segunda vez: sem nova chamada.
