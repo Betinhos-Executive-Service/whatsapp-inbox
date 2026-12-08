@@ -10,6 +10,8 @@
 // SEM_VIDEO=1 não grava (a gravação pesa: para medir quadros com folga, rode também sem ela).
 // QUADROS=relatar: o tempo de quadro é só relatado, sem reprovar (máquina do CI, sem placa de vídeo, não
 // serve de régua de fluidez); as conferências de comportamento continuam valendo.
+// PRINTS=1: no fim, congela cada movimento no meio e tira um print em <saída>/prints/ (animação não aparece
+// em print comum; serve para o PR). Não confere nada: use junto com --so-medir.
 // Gera <saída>/animacoes.webm, <saída>/reduzido.webm, <saída>/reduzido-app.webm, <saída>/animacoes.json
 // e <saída>/resumo.md (tabela das cenas, para o resumo do job).
 import { createRequire } from "node:module";
@@ -769,6 +771,65 @@ await scene(p, "9 microinterações · aba, selo de conexão e anexo", async (ch
   const rules = await p.evaluate(() => ["recording", "empty"].map((cls) => { const el = document.body.appendChild(Object.assign(document.createElement("div"), { className: cls })); const n = getComputedStyle(el).animationName; el.remove(); return n; }));
   check(rules.every((n) => n === "motion-fade-in"), "barra de gravação e telas vazias entram com esmaecer", rules);
 });
+
+// ---------- prints do meio do movimento (PRINTS=1) ----------
+if (process.env.PRINTS) {
+  mkdirSync(`${out}/prints`, { recursive: true });
+  // Para todas as animações no instante `ms` do movimento, tira o print e solta.
+  const freeze = async (name, ms, wait = 40) => {
+    await p.waitForTimeout(wait);
+    const n = await p.evaluate((ms) => {
+      window.__frozen = document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity && a.playState === "running");
+      for (const a of window.__frozen) { a.pause(); a.currentTime = ms; }
+      return window.__frozen.length;
+    }, ms);
+    await p.screenshot({ path: `${out}/prints/${name}.png` });
+    console.log(`print  ${name} (${n} animações paradas em ${ms} ms)`);
+    await p.evaluate(() => { for (const a of window.__frozen) a.play(); });
+  };
+  // Quem sai é tirado da tela por um temporizador de ~190 ms: segura esses temporizadores enquanto o print é tirado.
+  const holdTimers = () => p.evaluate(() => { const st = window.setTimeout; window.__st = st; window.setTimeout = (fn, ms, ...a) => st(fn, ms >= 150 && ms <= 260 ? 2500 : ms, ...a); });
+  const freeTimers = () => p.evaluate(() => { window.setTimeout = window.__st; });
+  await swallowToast(p);
+  await p.waitForTimeout(400);
+
+  await receive(p, jid, "Combinado, o motorista já está a caminho.");
+  await freeze("receber", 50, 0);
+  await p.waitForTimeout(700);
+
+  await p.locator("textarea").first().fill("Perfeito, obrigada!");
+  await p.keyboard.press("Enter");
+  await freeze("enviar", 50, 0);
+  await p.waitForTimeout(1800);
+
+  const all = await p.evaluate(() => fetch("/api/chats").then((x) => x.json()));
+  const shown = await p.locator(".chat-item").allInnerTexts();
+  const other = all.find((c) => shown.at(-1)?.includes(c.name)) ?? all.at(-1);
+  const m = message(other.jid, `PRINT-${seq}`, "Segue o comprovante do pagamento.");
+  await p.evaluate(({ m, chat }) => window.__sse.message({ message: m, chat }), { m, chat: { ...other, lastAt: m.at, lastText: m.text, lastFromMe: false, unread: (other.unread ?? 0) + 1 } });
+  await freeze("lista", 110, 60);
+  await p.waitForTimeout(800);
+
+  await p.getByLabel("Abrir configurações").click();
+  await p.waitForSelector(".drawer__panel--settings");
+  await freeze("configuracoes-abrindo", 90);
+  await p.waitForTimeout(500);
+  await holdTimers();
+  await p.keyboard.press("Escape");
+  await freeze("configuracoes-saindo", 90);
+  await freeTimers();
+  await p.waitForTimeout(2800);
+
+  await openWithMedia(p, "Carlos");
+  await p.waitForTimeout(600);
+  await p.locator('img[data-media-id="IMG-PAISAGEM"]').click();
+  await p.waitForSelector(".viewer-shell .zoomable img");
+  await freeze("imagem-abrindo", 110, 70);
+  await p.waitForTimeout(700);
+  await p.screenshot({ path: `${out}/prints/imagem-aberta.png` });
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(600);
+}
 
 const errors = [...p.errors];
 await close(p);

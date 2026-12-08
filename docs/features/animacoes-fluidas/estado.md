@@ -2,12 +2,12 @@
 
 - Nível: 2 (várias telas, pedido amplo)
 - Etapa: 5 de 7 Construir
-- Próximo passo: abrir o PR para o job `animacoes` rodar (prova da tarefa 8) e seguir para a etapa 6 · sozinho
+- Próximo passo: acompanhar o job `animacoes` no PR (prova da tarefa 8) e fazer a revisão da etapa 6 · sozinho
 - Branch e PR: t3/animacoes-fluidas-microinteracoes (da `main`) · ainda não
 - Protótipo: B Fluida com quique nos detalhes, escolhido em 08/12/2026 (`prototipos/b-fluida.html`; o quique vem do `c-expressiva.html`)
 - Go: 08/12/2026 06:53 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 08/12/2026 08:40
+- Atualizado: 08/12/2026 08:34
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
