@@ -30,6 +30,11 @@ test("detecta português, inglês, espanhol, francês, italiano e alemão", () =
   assert.equal(detectLanguage("Guten Morgen, ich brauche morgen ein Auto zum Flughafen, bitte"), "de");
 });
 
+test("português de agenda com nomes estrangeiros não vira inglês (do, no, hotel)", () => {
+  assert.equal(detectLanguage("Joaquin agenda: 7h sairá do hotel, Said e Sarah no carro do motorista, depois do check-in vai para o evento"), "pt");
+  assert.equal(detectLanguage("Do you need the driver at the hotel tomorrow?"), "en");
+});
+
 test("detecta pela escrita: cirílico, chinês, japonês e árabe", () => {
   assert.equal(detectLanguage("Здравствуйте, мне нужна машина завтра"), "ru");
   assert.equal(detectLanguage("你好，我明天需要一辆去机场的车"), "zh");
