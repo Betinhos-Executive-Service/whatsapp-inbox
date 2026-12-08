@@ -1091,7 +1091,7 @@ fn apply_update(app: &AppHandle, path: PathBuf, version: String) {
     let _ = tauri::async_runtime::block_on(async { tokio::time::timeout(Duration::from_secs(25), close_all(app)).await });
     let silent = splash::hand_off_to_installer(app, &|m| log("warn", m));
     log("info", &format!("Instalando v{version} ({}).", if silent { "silencioso, com popup" } else { "com a janela do instalador" }));
-    match run_installer(&path) {
+    match run_installer(&path, &|m| log("warn", m)) {
         Ok(()) => app.exit(0),
         Err(e) => {
             log("error", &format!("instalação falhou: {e:#}"));
@@ -1107,7 +1107,7 @@ fn apply_update(app: &AppHandle, path: PathBuf, version: String) {
 }
 
 #[cfg(windows)]
-fn run_installer(path: &std::path::Path) -> anyhow::Result<()> {
+fn run_installer(path: &std::path::Path, _log: &dyn Fn(&str)) -> anyhow::Result<()> {
     // Instalador NSIS em silêncio; "/R --updated --force-run" reabre o app ao terminar (Tauri e electron-builder).
     let mut cmd = std::process::Command::new(path);
     cmd.args(["/S", "/R", "--updated", "--force-run"]);
@@ -1116,7 +1116,7 @@ fn run_installer(path: &std::path::Path) -> anyhow::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn run_installer(path: &std::path::Path) -> anyhow::Result<()> {
+fn run_installer(path: &std::path::Path, log: &dyn Fn(&str)) -> anyhow::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let target = PathBuf::from(std::env::var("APPIMAGE").map_err(|_| anyhow::anyhow!("A atualização automática no Linux só funciona no AppImage."))?);
     // Copia ao lado e renomeia: a troca é atômica, e o AppImage em uso não fica pela metade.
@@ -1124,6 +1124,8 @@ fn run_installer(path: &std::path::Path) -> anyhow::Result<()> {
     std::fs::copy(path, &next)?;
     std::fs::set_permissions(&next, std::fs::Permissions::from_mode(0o755))?;
     std::fs::rename(&next, &target)?;
+    // O popup do app velho some quando ele fecha: o AppImage novo, em modo popup, assume antes.
+    splash::hand_off_to_popup(&target, log);
     std::process::Command::new(&target).spawn()?;
     Ok(())
 }
@@ -1561,6 +1563,18 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(inbox_server::mcp::MCP_ARG) {
         std::process::exit(if inbox_server::mcp_server::run_stdio().is_ok() { 0 } else { 1 });
     }
+    let context = tauri::generate_context!();
+    // Linux, durante a atualização: processo à parte só com o popup, sem instância única nem contas.
+    if std::env::args().nth(1).as_deref() == Some(splash::POPUP_ARG) {
+        let app = tauri::Builder::default()
+            .setup(|app| {
+                splash::run_popup(app.handle());
+                Ok(())
+            })
+            .build(context)
+            .expect("falha ao abrir o popup");
+        return app.run(|_, _| {});
+    }
     let builder = tauri::Builder::default()
         // Instância única: abrir de novo (ou por um link) traz a janela existente para a frente.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -1582,7 +1596,7 @@ fn main() {
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(window_state_flags()).with_filter(|label| label == "main").build())
         .invoke_handler(tauri::generate_handler![bridge])
         .setup(|app| setup(app.handle()).map_err(Into::into));
-    let app = builder.build(tauri::generate_context!()).expect("falha ao iniciar o app");
+    let app = builder.build(context).expect("falha ao iniciar o app");
     app.run(|app, event| {
         // Sem janela visível o app continua na bandeja; só "Sair" (ou a atualização) encerra.
         if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
