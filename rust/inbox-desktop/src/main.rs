@@ -302,7 +302,8 @@ fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
 
 /// Portas dos servidores locais das contas que estão no ar.
 fn local_ports(app: &AppHandle) -> Vec<u16> {
-    let insts = ctx(app).insts.lock().unwrap();
+    let ctx = ctx(app);
+    let insts = ctx.insts.lock().unwrap();
     insts.values().filter_map(|i| i.origin.as_deref()).filter_map(|o| url::Url::parse(o).ok()?.port()).collect()
 }
 
