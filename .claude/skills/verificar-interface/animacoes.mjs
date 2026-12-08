@@ -281,11 +281,13 @@ async function scene(p, name, fn, { info = false } = {}) {
 const watchExit = (p, sel) => p.evaluate((sel) => {
   window.__exit = new Promise((done) => {
     const t0 = performance.now();
-    const seen = { closing: false, props: new Set(), anims: 0, hit: null };
+    const seen = { closing: false, props: new Set(), anims: 0, hit: null, focus: null };
     const step = () => {
       const el = document.querySelector(sel);
       const t = performance.now() - t0;
-      if (!el) return done({ gone: t, closing: seen.closing, anims: seen.anims, props: [...seen.props], hit: seen.hit });
+      if (!el) return done({ gone: t, closing: seen.closing, anims: seen.anims, props: [...seen.props], hit: seen.hit, focus: seen.focus });
+      // Onde está o foco durante a saída (vale o último quadro antes de sair do DOM).
+      if (seen.closing) { const a = document.activeElement; seen.focus = { solto: !a || a === document.body, dentro: !!a && el.contains(a), tag: a?.tagName?.toLowerCase() }; }
       if (el.matches("[data-closing]") || el.closest("[data-closing]") || el.querySelector("[data-closing]")) seen.closing = true;
       for (const a of window.__anims(sel)) { if (!a.css) continue; seen.anims++; a.props.forEach((k) => seen.props.add(k)); }
       // Quem está embaixo do centro do painel que sai: o painel não pode receber o clique.
@@ -294,7 +296,7 @@ const watchExit = (p, sel) => p.evaluate((sel) => {
         const top = document.elementFromPoint(Math.min(innerWidth - 2, r.x + r.width / 2), Math.min(innerHeight - 2, r.y + r.height / 2));
         seen.hit = { dentro: !!top && el.contains(top), tag: top?.tagName?.toLowerCase() };
       }
-      if (t > 1500) return done({ gone: null, closing: seen.closing, anims: seen.anims, props: [...seen.props], hit: seen.hit });
+      if (t > 1500) return done({ gone: null, closing: seen.closing, anims: seen.anims, props: [...seen.props], hit: seen.hit, focus: seen.focus });
       requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
@@ -319,7 +321,11 @@ async function exitChecks(p, check, nome, sel, how, { below, focus } = {}) {
   check(r.gone !== null && r.gone <= 300 && r.gone >= 100, `${nome}: sai do DOM em até 300 ms (e não some de uma vez)`, r.gone);
   check(r.hit && !r.hit.dentro, `${nome}: o clique no meio do painel não o alcança durante a saída`, r.hit);
   if (below) check(await below(), `${nome}: Esc repetido não fechou o que está por baixo`);
-  if (focus) { await p.waitForTimeout(80); check(await focus(), `${nome}: o foco voltou para o botão que abriu`); }
+  if (focus) {
+    check(r.focus && !r.focus.solto && !r.focus.dentro, `${nome}: o foco já tinha voltado durante a saída (teclado não fica sem dono)`, r.focus);
+    await p.waitForTimeout(80);
+    check(await focus(), `${nome}: o foco voltou para o botão que abriu`);
+  }
   return r;
 }
 const chatOpen = (p) => async () => (await p.locator(".message-row").count()) > 0 && (await p.locator(".chat-pane").count()) > 0;
@@ -553,6 +559,14 @@ await exitScene("Modal (favoritas)", async (check) => {
   await p.waitForSelector(".modal");
   await p.waitForTimeout(350);
   await exitChecks(p, check, "Modal (X)", ".modal", () => p.locator(".modal").getByLabel("Fechar").first().click());
+  // Fechou e já clicou no campo de texto: o foco fica no campo, a janela que saiu não o puxa de volta.
+  await open();
+  await p.waitForSelector(".modal");
+  await p.waitForTimeout(350);
+  await p.keyboard.press("Escape");
+  await p.locator(".composer textarea").click();
+  await p.waitForTimeout(400);
+  check(await p.evaluate(() => document.activeElement?.tagName === "TEXTAREA"), "Modal: clicar no campo de texto durante a saída mantém o foco no campo");
   await open();
   await p.waitForSelector(".modal");
   await p.waitForTimeout(350);

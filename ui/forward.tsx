@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Chat, type Message } from "./api.ts";
 import { initials, normalize } from "./format.ts";
 import { Alert, Button, SearchBox } from "./ds/index.ts";
-import { exitAttrs, useClosing } from "./exit.tsx";
+import { exitAttrs, useClosing, useReturnFocus } from "./exit.tsx";
 
 /** Mesmo limite do WhatsApp para encaminhar de uma vez. */
 export const MAX_FORWARD = 5;
@@ -32,11 +32,10 @@ export function ChatPicker({ title, preview, max, filter, sendLabel, onClose, on
   const panel = useRef<HTMLDivElement>(null);
   const closing = useClosing();
 
+  useReturnFocus(panel, closing);
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
     requestAnimationFrame(() => search.current?.focus());
     api.chats().then(setChats).catch((e) => setError((e as Error).message));
-    return () => previous?.focus();
   }, []);
 
   useEffect(() => {

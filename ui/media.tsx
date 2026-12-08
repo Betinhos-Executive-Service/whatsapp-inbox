@@ -8,6 +8,7 @@ import { computeWaveform } from "./waveform.ts";
 import { ChatGallery } from "./gallery.tsx";
 import { ImageReady, ZoomableImage, type ZoomableImageHandle } from "./zoomable-image.tsx";
 import { animate, DUR, EASE_OUT, motionOff, useExit } from "./motion.ts";
+import { useReturnFocus } from "./exit.tsx";
 import { messageBody } from "./conversation.tsx";
 import { Button, Select } from "./ds/index.ts";
 
@@ -574,13 +575,14 @@ export function ViewerShell({ m, label, title, meta, onClose, onKey, nav, extra,
 const dialogStack: object[] = [];
 
 /** Foco preso no diálogo e devolvido a quem abriu; Esc fecha. */
-export function useDialog(panel: React.RefObject<HTMLElement | null>, first: React.RefObject<HTMLElement | null>, onClose: () => void) {
+export function useDialog(panel: React.RefObject<HTMLElement | null>, first: React.RefObject<HTMLElement | null>, onClose: () => void, closing = false) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  // Antes do efeito abaixo: guarda quem tinha o foco antes de ele ir para o diálogo.
+  useReturnFocus(panel, closing);
   useEffect(() => {
     const token = {};
     dialogStack.push(token);
-    const opener = document.activeElement as HTMLElement | null;
     first.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (dialogStack.at(-1) !== token) return;
@@ -603,7 +605,6 @@ export function useDialog(panel: React.RefObject<HTMLElement | null>, first: Rea
     return () => {
       window.removeEventListener("keydown", onKey);
       dialogStack.splice(dialogStack.indexOf(token), 1);
-      opener?.focus?.();
     };
   }, [panel, first]);
 }

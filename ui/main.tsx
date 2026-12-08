@@ -380,7 +380,7 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
   // O número de não lidas quica quando muda numa linha já montada (montar a linha não anima).
   const countEl = useRef<HTMLSpanElement>(null);
   const lastUnread = useRef(chat.unread);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastUnread.current === chat.unread) return;
     lastUnread.current = chat.unread;
     if (chat.unread > 0) animate(countEl.current, [{ transform: "scale(.6)" }, { transform: "none" }], { duration: DUR.spring, easing: EASE_SPRING });
@@ -1677,7 +1677,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   const shownIds = useRef<string[]>([]);
   const shownHeight = useRef(0);
   const tailAnims = useRef<Animation[]>([]);
-  const ackPops = useRef(new Set<string>());
+  const ackPops = useRef(new Map<string, number>());
   const opened = useRef(false);
   useEffect(() => () => tailAnims.current.forEach((a) => a.cancel()), []);
 
@@ -1822,7 +1822,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       const m = (e as CustomEvent<Message>).detail;
       if (m.chatJid !== chat.jid) return;
       const before = messagesRef.current?.find((x) => x.id === m.id);
-      if (before && m.ack !== null && (before.ack ?? 0) < m.ack && !m.deleted) ackPops.current.add(m.id);
+      if (before && m.ack !== null && (before.ack ?? 0) < m.ack && !m.deleted) ackPops.current.set(m.id, performance.now());
       setMessages((list) => {
         const old = list?.find((x) => x.id === m.id);
         if (!list || !old) return list;
@@ -1924,7 +1924,9 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     } else if (fresh.length) {
       enterTail(el, fresh, grew);
     }
-    for (const id of ackPops.current) {
+    // Só o que acabou de mudar: um registro que sobrou não quica numa renderização posterior.
+    for (const [id, at] of ackPops.current) {
+      if (performance.now() - at > 1000) continue;
       const ack = el.querySelector(`[data-message-id="${CSS.escape(id)}"] .bubble__ack`);
       animate(ack, [{ transform: "scale(.6)" }, { transform: "none" }], { duration: DUR.spring, easing: EASE_SPRING });
     }

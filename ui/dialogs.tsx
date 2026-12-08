@@ -5,7 +5,7 @@ import { Avatar } from "./avatar.tsx";
 import { Alert, Button, Dialog, Field, Input, SearchBox, Switch, Textarea } from "./ds/index.ts";
 import { formatTime, listTime, normalize } from "./format.ts";
 import { parseLocation } from "./location.ts";
-import { exitAttrs, useClosing } from "./exit.tsx";
+import { exitAttrs, useClosing, useReturnFocus } from "./exit.tsx";
 
 /**
  * Caixa de formulário: fecha por X, Esc ou clique fora. Com alteração não salva, pergunta antes
@@ -35,10 +35,9 @@ export function FormModal({ title, icon, dirty, busy, onClose, children, footer,
   const tryCloseRef = useRef(tryClose);
   tryCloseRef.current = tryClose;
 
+  useReturnFocus(panel, closing);
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
     requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>("input, textarea, button:not([aria-label='Fechar'])")?.focus());
-    return () => previous?.focus();
   }, []);
 
   useEffect(() => {

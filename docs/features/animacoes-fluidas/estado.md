@@ -1,13 +1,13 @@
 # Animações fluidas e microinterações
 
 - Nível: 2 (várias telas, pedido amplo)
-- Etapa: 5 de 7 Construir
-- Próximo passo: acompanhar o job `animacoes` no PR (prova da tarefa 8) e fazer a revisão da etapa 6 · sozinho
-- Branch e PR: t3/animacoes-fluidas-microinteracoes (da `main`) · ainda não
+- Etapa: 6 de 7 Revisar e verificar
+- Próximo passo: conferir o CI do PR #174 (job `animacoes` prova a tarefa 8), fechar a retro e entregar · sozinho
+- Branch e PR: t3/animacoes-fluidas-microinteracoes (da `main`) · https://github.com/Betinhos-Executive-Service/whatsapp-inbox/pull/174
 - Protótipo: B Fluida com quique nos detalhes, escolhido em 08/12/2026 (`prototipos/b-fluida.html`; o quique vem do `c-expressiva.html`)
 - Go: 08/12/2026 06:53 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 08/12/2026 08:34
+- Atualizado: 08/12/2026 08:43
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -54,6 +54,8 @@ Tarefas em sequência neste worktree (todas mexem em `ui/main.tsx` e no mesmo se
 - Abrir o seletor de emoji custa ~60 ms de script num quadro (já era assim antes desta feature): não é animação; fica para um trabalho de desempenho.
 - Abrir conversa longa custa um quadro de ~70 ms na montagem (já era assim): idem.
 - Avisos que sobram não deslizam para o lugar do que saiu; saída da bandeja de anexos e da barra de gravação sem animação.
+- Revisão (Opus, 08/12/2026 08:43): 1 achado médio corrigido (o foco só voltava ~190 ms depois de fechar janela e podia ser puxado de quem já tinha clicado em outro lugar; agora volta no início da saída e não rouba), 2 baixos corrigidos (tique de entrega podia quicar fora de hora; contador de não lidas piscava um quadro) e a marcação de seleção, que faltava no cenário 9, ganhou o quique. Conferência de foco entrou no roteiro (cena 8).
+- Esc apertado nos ~190 ms da saída de uma janela é engolido e não chega à camada de baixo: dentro do que a spec pede ("Esc repetido não quebra"); fica como está.
 
 ## Retro
 -

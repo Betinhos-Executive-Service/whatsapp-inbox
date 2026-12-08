@@ -60,7 +60,7 @@ export function ChatMediaPanel({ jid, chatName, initialTab = "visual", onClose }
   const search = useRef(0);
   const group = jid.endsWith("@g.us");
   const closing = useClosing();
-  useDialog(panel, close, onClose);
+  useDialog(panel, close, onClose, closing);
 
   useEffect(() => {
     const t = window.setTimeout(() => setQ(query.trim()), 250);

@@ -85,3 +85,5 @@
 .empty { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out); }
 .reaction { transition: transform var(--bt-duration-fast) var(--bt-ease-out); }
 .reaction:active { transform: scale(.94); }
+/* Marcar a mensagem: o visto entra com quique; desmarcar some seco (regra de app.css). */
+.message-check__input:checked + .message-check__box svg { transition-duration: var(--bt-duration-fast), var(--bt-motion-spring); transition-timing-function: var(--bt-ease-out), var(--bt-ease-spring); }
