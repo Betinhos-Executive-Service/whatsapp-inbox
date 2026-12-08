@@ -329,8 +329,9 @@ pub fn album_header(images: u32, videos: u32, secret: [u8; 32]) -> wa::Message {
     m
 }
 
-/// Mídia do álbum aponta para a chave do cabeçalho (`messageAssociation`).
-pub fn associate_album(m: &mut wa::Message, parent_remote: &str, parent_id: &str) {
+/// Mídia do álbum aponta para a chave do cabeçalho (`messageAssociation`) e leva o próprio
+/// `messageSecret`, como o Baileys/WhatsApp Web; sem ele o celular mostrava as fotos soltas.
+pub fn associate_album(m: &mut wa::Message, parent_remote: &str, parent_id: &str, secret: [u8; 32]) {
     let mut key = wa::MessageKey::default();
     key.remote_jid = Some(parent_remote.to_owned());
     key.id = Some(parent_id.to_owned());
@@ -340,6 +341,9 @@ pub fn associate_album(m: &mut wa::Message, parent_remote: &str, parent_id: &str
     assoc.parent_message_key = MessageField::some(key);
     let mut info = m.message_context_info.as_option().cloned().unwrap_or_default();
     info.message_association = MessageField::some(assoc);
+    if info.message_secret.is_none() {
+        info.message_secret = Some(secret.to_vec());
+    }
     m.message_context_info = MessageField::some(info);
 }
 
@@ -532,7 +536,8 @@ mod tests {
         let h = album_header(2, 1, [1; 32]);
         assert_eq!(h.album_message.as_option().unwrap().expected_image_count, Some(2));
         let mut m = text_message("x", None, None);
-        associate_album(&mut m, "a@s.whatsapp.net", "P1");
+        associate_album(&mut m, "a@s.whatsapp.net", "P1", [9; 32]);
+        assert_eq!(m.message_context_info.as_option().unwrap().message_secret.as_deref(), Some(&[9u8; 32][..]));
         let a = m.message_context_info.as_option().unwrap().message_association.as_option().unwrap();
         assert_eq!(a.association_type, Some(wa::message_association::AssociationType::MEDIA_ALBUM));
         assert_eq!(a.parent_message_key.as_option().unwrap().id.as_deref(), Some("P1"));
