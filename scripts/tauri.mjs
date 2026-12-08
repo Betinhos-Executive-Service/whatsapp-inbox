@@ -40,6 +40,9 @@ await mkdir(out, { recursive: true });
 const name = linux ? "WhatsApp-Inbox.AppImage" : `WhatsApp-Inbox-Setup-${build.version}.exe`;
 const installer = resolve(out, name);
 await copyFile(resolve(bundle, built), installer);
+// Antes de publicar: o AppImage leva as bibliotecas do sistema que o gerou e não pode exigir glibc
+// mais nova que a do Ubuntu 24.04 (gerado no ubuntu-latest 26.04, não abria no Mint 22).
+if (linux) execFileSync(resolve(root, "scripts", "ci", "appimage-glibc.sh"), [installer], { stdio: "inherit" });
 
 const bytes = await readFile(installer);
 const sha512 = createHash("sha512").update(bytes).digest("base64");
