@@ -1,5 +1,5 @@
 import { Maximize, Minus, Plus } from "lucide-react";
-import { useEffect, useImperativeHandle, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from "react";
+import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from "react";
 
 const MAX_ZOOM = 8;
 const CLICK_ZOOM = 2.5;
@@ -14,6 +14,12 @@ export interface ZoomableImageHandle {
 }
 
 /**
+ * Avisa quem abriu o visualizador (ui/media.tsx) quando a imagem ganha tamanho na tela, antes de ser
+ * pintada: é a deixa para ela crescer da miniatura. Vale uma vez por imagem montada.
+ */
+export const ImageReady = createContext<((img: HTMLImageElement) => void) | null>(null);
+
+/**
  * Imagem ajustada ao espaço disponível, sem rolagem. Zoom por clique (alterna), roda, pinça ou teclado,
  * sempre no ponto do cursor; com zoom, arrastar move. `x`/`y` deslocam o centro da imagem em relação ao centro da área.
  */
@@ -25,6 +31,9 @@ export function ZoomableImage({ src, alt = "", onError, ref }: { src: string; al
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ x: number; y: number; vx: number; vy: number; dist: number; moved: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const onReady = useContext(ImageReady);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const announced = useRef(false);
 
   const fit = natural.w && stage.w ? Math.min(1, stage.w / natural.w, stage.h / natural.h) : 0;
   const baseW = natural.w * fit;
@@ -35,6 +44,12 @@ export function ZoomableImage({ src, alt = "", onError, ref }: { src: string; al
     return { ...v, x: Math.min(ox, Math.max(-ox, v.x)), y: Math.min(oy, Math.max(-oy, v.y)) };
   };
   const shown = clamp(view);
+
+  useLayoutEffect(() => {
+    if (!fit || announced.current || !imgRef.current) return;
+    announced.current = true;
+    onReady?.(imgRef.current);
+  }, [fit, onReady]);
 
   /** Zoom mantendo parado o ponto (relativo ao centro da área) que está sob o cursor. */
   const zoomAt = (v: View, next: number, px = 0, py = 0, animate = false): View => {
@@ -149,6 +164,7 @@ export function ZoomableImage({ src, alt = "", onError, ref }: { src: string; al
       }}
     >
       <img
+        ref={imgRef}
         className={`zoomable__img${view.animate ? " zoomable__img--animate" : ""}`}
         src={src}
         alt={alt}

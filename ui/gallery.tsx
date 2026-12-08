@@ -63,6 +63,7 @@ export function MediaGallery({ items, startId, chatName, onClose, loadOlder }: {
       meta={when(current.at)}
       onClose={onClose}
       onKey={(e) => !!zoomable.current?.key(e)}
+      motion
       nav={{ prev: (index > 0 || loadOlder) && !loading ? () => go(-1) : null, next: index < list.length - 1 ? () => go(1) : null, position: `${index + 1} de ${list.length}${loadOlder ? "+" : ""}` }}
       footer={
         list.length > 1 && (

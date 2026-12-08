@@ -1,12 +1,13 @@
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, LoaderCircle, Mic, Pause, Pencil, Play, RefreshCw, Reply, Sparkles, Sticker, Trash2, TriangleAlert, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, mediaUrl, type AudioSummary, type Message, type OutgoingMedia } from "./api.ts";
 import { desktop } from "./desktop.ts";
 import { canEditImage } from "./image-editor/model.ts";
 import { webmToOgg } from "./ogg.ts";
 import { computeWaveform } from "./waveform.ts";
 import { ChatGallery } from "./gallery.tsx";
-import { ZoomableImage, type ZoomableImageHandle } from "./zoomable-image.tsx";
+import { ImageReady, ZoomableImage, type ZoomableImageHandle } from "./zoomable-image.tsx";
+import { animate, DUR, EASE_OUT, motionOff, useExit } from "./motion.ts";
 import { messageBody } from "./conversation.tsx";
 import { Button, Select } from "./ds/index.ts";
 
@@ -302,11 +303,175 @@ const closeOnBackdrop = (onClose: () => void) => (e: React.MouseEvent<HTMLDivEle
   if (t === e.currentTarget || t.classList.contains("zoomable") || t.classList.contains("viewer-shell__center")) onClose();
 };
 
+/** Volta da imagem para a miniatura: mais longa que a saída comum (190 ms) porque viaja pela tela. */
+const FLY_BACK = 240;
+/** Troca de foto dentro do visualizador: só esmaece. */
+const NAV_FADE = 140;
+/** Imagem que demora mais que isto para ter tamanho entra sem crescer da miniatura (não espera a rede). */
+const READY_WAIT = 150;
+const REST = "translate(0px, 0px) scale(1)";
+
+/** Parte de `el` que aparece na janela, recortada pelos pais que rolam ou escondem o excesso. */
+function visibleShare(el: HTMLElement): number {
+  const r = el.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return 0;
+  if (typeof el.checkVisibility === "function" && !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return 0;
+  let top = Math.max(r.top, 0), bottom = Math.min(r.bottom, innerHeight), left = Math.max(r.left, 0), right = Math.min(r.right, innerWidth);
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (getComputedStyle(p).overflow === "visible") continue;
+    const b = p.getBoundingClientRect();
+    top = Math.max(top, b.top);
+    bottom = Math.min(bottom, b.bottom);
+    left = Math.max(left, b.left);
+    right = Math.min(right, b.right);
+  }
+  return bottom > top && right > left ? ((bottom - top) * (right - left)) / (r.width * r.height) : 0;
+}
+
+/**
+ * Miniatura à vista da mídia `id`, fora do visualizador: a de quem abriu, se ainda mostra essa mídia,
+ * senão a que estiver na tela (a conversa pode ter rolado; a galeria pode ter trocado de foto).
+ * Sem id (foto de perfil), só a imagem de quem abriu.
+ */
+function findThumb(panel: HTMLElement, id: string | null, opener: Element | null): HTMLElement | null {
+  const list: HTMLElement[] = [];
+  const own = opener?.isConnected ? (opener instanceof HTMLImageElement ? opener : opener.querySelector("img")) : null;
+  if (own && (id === null || own.dataset.mediaId === id)) list.push(own);
+  if (id) list.push(...[...document.querySelectorAll<HTMLElement>(`img[data-media-id="${CSS.escape(id)}"]`)].reverse());
+  return list.find((el) => !panel.contains(el) && visibleShare(el) >= 0.5) ?? null;
+}
+
+const radiusOf = (el: Element, w: number, h: number) => {
+  const v = getComputedStyle(el).borderTopLeftRadius;
+  return v.endsWith("%") ? (parseFloat(v) / 100) * Math.min(w, h) : parseFloat(v) || 0;
+};
+
+type Box = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+const rect = (left: number, top: number, width: number, height: number): Box => ({ left, top, width, height, right: left + width, bottom: top + height });
+
+/**
+ * Palco e imagem medidos pelo layout, sem o transform que a animação estiver aplicando no palco: dá para
+ * refazer as poses no meio do voo (a tira de miniaturas da galeria chega depois e encolhe o palco).
+ * Sem zoom, o `ZoomableImage` centraliza a imagem no palco.
+ */
+function measure(box: HTMLElement, img: HTMLElement): { S: Box; I: Box } {
+  const P = (box.offsetParent ?? box.parentElement!).getBoundingClientRect();
+  const S = rect(P.left + box.offsetLeft, P.top + box.offsetTop, box.offsetWidth, box.offsetHeight);
+  const w = img.offsetWidth, h = img.offsetHeight;
+  return { S, I: rect(S.left + (S.width - w) / 2, S.top + (S.height - h) / 2, w, h) };
+}
+
+/** Imagem parada no visualizador, recortada no próprio contorno (o palco também tem os botões de zoom). */
+function restPose(box: HTMLElement, img: HTMLElement): Keyframe {
+  const { S, I } = measure(box, img);
+  const r = radiusOf(img, I.width, I.height);
+  return { transform: REST, clipPath: `inset(${I.top - S.top}px ${S.right - I.right}px ${S.bottom - I.bottom}px ${I.left - S.left}px round ${r}px)` };
+}
+
+/**
+ * Palco (`box`, transform-origin 0 0) posto de modo que a imagem cubra exatamente a miniatura, como
+ * `object-fit: cover`: escala uniforme (nada distorce) e `clip-path` corta o que a miniatura não mostra.
+ */
+function thumbPose(box: HTMLElement, img: HTMLElement, thumb: HTMLElement): Keyframe {
+  const { S, I } = measure(box, img), T = thumb.getBoundingClientRect();
+  const s = Math.max(T.width / I.width, T.height / I.height);
+  const vw = T.width / s, vh = T.height / s;
+  const left = I.left - S.left + (I.width - vw) / 2, top = I.top - S.top + (I.height - vh) / 2;
+  const r = radiusOf(thumb, T.width, T.height) / s;
+  return {
+    transform: `translate(${T.left - S.left - s * left}px, ${T.top - S.top - s * top}px) scale(${s})`,
+    clipPath: `inset(${top}px ${S.width - left - vw}px ${S.height - top - vh}px ${left}px round ${r}px)`,
+  };
+}
+
+/** Plano B (sem miniatura à vista, vídeo, imagem que demorou, zoom aplicado): encolhe um pouco pelo centro. */
+const shrunk = (box: HTMLElement, k = 0.96) => `translate(${(box.offsetWidth * (1 - k)) / 2}px, ${(box.offsetHeight * (1 - k)) / 2}px) scale(${k})`;
+
+/**
+ * Abrir e fechar do visualizador: a imagem cresce da miniatura enquanto o fundo escurece (CSS) e, ao
+ * fechar, volta para a miniatura da mídia aberta agora. Anima o palco `.zoomable` (o `ZoomableImage`
+ * cuida do transform da própria imagem), só com transform, opacity e clip-path, sem deixar nada preso:
+ * a entrada termina sem `fill` e a saída segura o último quadro até o visualizador desmontar.
+ * Com `enabled` falso, `close` é o `onClose` puro.
+ */
+function useViewerMotion(panel: React.RefObject<HTMLElement | null>, id: string | null, image: boolean, onClose: () => void, enabled: boolean) {
+  const [closing, exit] = useExit(onClose, FLY_BACK);
+  const opener = useRef<Element | null | undefined>(undefined);
+  if (opener.current === undefined) opener.current = typeof document === "undefined" ? null : document.activeElement;
+  const st = useRef({ t0: 0, shown: false, leaving: false, anim: null as Animation | null, img: null as HTMLImageElement | null });
+  const idRef = useRef(id);
+  idRef.current = id;
+  const box = () => panel.current?.querySelector<HTMLElement>(".zoomable, .viewer-shell__center") ?? null;
+
+  useLayoutEffect(() => {
+    st.current.t0 = performance.now();
+    if (!enabled || image) return;
+    // Vídeo: não há miniatura para crescer; entra pelo plano B.
+    const b = box();
+    st.current.shown = true;
+    if (b) st.current.anim = animate(b, [{ opacity: 0, transform: shrunk(b) }, { opacity: 1, transform: REST }], { duration: DUR.enter, easing: EASE_OUT });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const ready = useCallback(
+    (img: HTMLImageElement) => {
+      const s = st.current, p = panel.current, b = img.closest<HTMLElement>(".zoomable");
+      if (!enabled || !p || !b || s.leaving) return;
+      s.img = img;
+      s.anim?.cancel();
+      if (s.shown) {
+        s.anim = animate(b, [{ opacity: 0 }, { opacity: 1 }], { duration: NAV_FADE, easing: EASE_OUT });
+        return;
+      }
+      s.shown = true;
+      const thumb = performance.now() - s.t0 <= READY_WAIT ? findThumb(p, idRef.current, opener.current ?? null) : null;
+      if (thumb) {
+        const fly = animate(b, [thumbPose(b, img, thumb), restPose(b, img)], { duration: DUR.move, easing: EASE_OUT });
+        s.anim = fly;
+        if (!fly) return;
+        // Palco ou imagem mudaram de tamanho no voo (a tira de miniaturas da galeria chega depois):
+        // refaz as poses antes da pintura, e a imagem pousa no lugar novo.
+        const ro = new ResizeObserver(() => {
+          if (fly.playState === "running" && s.anim === fly && thumb.isConnected) (fly.effect as KeyframeEffect).setKeyframes([thumbPose(b, img, thumb), restPose(b, img)]);
+        });
+        ro.observe(b);
+        ro.observe(img);
+        void fly.finished.catch(() => undefined).finally(() => ro.disconnect());
+        return;
+      }
+      s.anim = animate(b, [{ opacity: 0, transform: shrunk(b) }, { opacity: 1, transform: REST }], { duration: DUR.enter, easing: EASE_OUT });
+    },
+    [panel, enabled],
+  );
+
+  const close = useCallback(() => {
+    const s = st.current, p = panel.current, b = box();
+    if (!enabled || !p || !b || motionOff()) return exit();
+    if (s.leaving) return;
+    s.leaving = true;
+    // Fechar no meio da entrada parte de onde a imagem está agora.
+    const cs = getComputedStyle(b);
+    const from: Keyframe = { transform: cs.transform === "none" ? REST : cs.transform, opacity: cs.opacity };
+    const clip = cs.clipPath;
+    s.anim?.cancel();
+    const img = s.img?.isConnected && b.contains(s.img) ? s.img : null;
+    const thumb = img && !b.classList.contains("zoomable--zoomed") ? findThumb(p, idRef.current, opener.current ?? null) : null;
+    s.anim =
+      img && thumb
+        ? animate(b, [{ ...from, clipPath: clip && clip !== "none" ? clip : restPose(b, img).clipPath }, { ...thumbPose(b, img, thumb), opacity: 1 }], { duration: FLY_BACK, easing: EASE_OUT, fill: "forwards" })
+        : animate(b, [from, { transform: shrunk(b), opacity: 0 }], { duration: DUR.exit, easing: EASE_OUT, fill: "forwards" });
+    exit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel, enabled, exit]);
+
+  return { closing: enabled && closing, close: enabled ? close : onClose, ready };
+}
+
 /**
  * Visualizador em tela cheia: barra fixa em cima, palco que ocupa o resto sem rolar, rodapé opcional (miniaturas).
  * Clique no fundo fecha; setas navegam; Ctrl+C copia (se não houver texto selecionado).
  */
-export function ViewerShell({ m, label, title, meta, onClose, onKey, nav, extra, footer, children }: {
+export function ViewerShell({ m, label, title, meta, onClose, onKey, nav, extra, footer, motion = false, children }: {
   m: Message;
   label: string;
   title: string;
@@ -317,6 +482,8 @@ export function ViewerShell({ m, label, title, meta, onClose, onKey, nav, extra,
   nav?: { prev: (() => void) | null; next: (() => void) | null; position?: string };
   extra?: React.ReactNode;
   footer?: React.ReactNode;
+  /** Imagem cresce da miniatura ao abrir e volta para ela ao fechar (ui/motion.ts). */
+  motion?: boolean;
   children: React.ReactNode;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -324,13 +491,16 @@ export function ViewerShell({ m, label, title, meta, onClose, onKey, nav, extra,
   const copy = useCopyMedia(m);
   const copyable = canCopyMedia(m);
   const image = m.media?.type === "image" || m.media?.type === "sticker";
+  const fly = useViewerMotion(panel, m.id, image, onClose, motion);
+  onClose = fly.close;
   useDialog(panel, close, onClose);
   useEffect(() => warmCopy(m), [m]);
-  const keys = useRef({ copy: copy.run, copyable, onKey, nav });
-  keys.current = { copy: copy.run, copyable, onKey, nav };
+  const keys = useRef({ copy: copy.run, copyable, onKey, nav, closing: fly.closing });
+  keys.current = { copy: copy.run, copyable, onKey, nav, closing: fly.closing };
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const k = keys.current;
+      if (k.closing) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "c") {
         if (!k.copyable || window.getSelection()?.toString() || isTyping(e.target)) return;
         e.preventDefault();
@@ -348,7 +518,7 @@ export function ViewerShell({ m, label, title, meta, onClose, onKey, nav, extra,
   }, []);
   const status = copy.status;
   return (
-    <div ref={panel} className="viewer-shell" role="dialog" aria-modal="true" aria-label={label}>
+    <div ref={panel} className="viewer-shell" role="dialog" aria-modal="true" aria-label={label} data-viewer-motion={motion || undefined} data-closing={fly.closing || undefined}>
       <header className="viewer-shell__bar">
         <div className="viewer-shell__info">
           <strong title={title}>{title}</strong>
@@ -375,7 +545,7 @@ export function ViewerShell({ m, label, title, meta, onClose, onKey, nav, extra,
         className="viewer-shell__stage"
         onClick={closeOnBackdrop(onClose)}
       >
-        {children}
+        <ImageReady.Provider value={fly.ready}>{children}</ImageReady.Provider>
         {nav && (
           <>
             <button type="button" className="viewer-shell__nav viewer-shell__nav--prev" onClick={() => nav.prev?.()} disabled={!nav.prev} aria-label="Anterior (←)" title="Anterior (←)">
@@ -595,6 +765,8 @@ export function PhotoViewer({ src, name, onClose }: { src: string; name: string;
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const zoomable = useRef<ZoomableImageHandle>(null);
+  const fly = useViewerMotion(panel, null, true, onClose, true);
+  onClose = fly.close;
   useDialog(panel, close, onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -604,7 +776,7 @@ export function PhotoViewer({ src, name, onClose }: { src: string; name: string;
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   return (
-    <div ref={panel} className="viewer-shell" role="dialog" aria-modal="true" aria-label={`Foto de ${name}`}>
+    <div ref={panel} className="viewer-shell" role="dialog" aria-modal="true" aria-label={`Foto de ${name}`} data-viewer-motion data-closing={fly.closing || undefined}>
       <header className="viewer-shell__bar">
         <div className="viewer-shell__info">
           <strong title={name}>{name}</strong>
@@ -621,7 +793,9 @@ export function PhotoViewer({ src, name, onClose }: { src: string; name: string;
         </div>
       </header>
       <div className="viewer-shell__stage" onClick={closeOnBackdrop(onClose)}>
-        <ZoomableImage ref={zoomable} src={src} alt={`Foto de ${name}`} />
+        <ImageReady.Provider value={fly.ready}>
+          <ZoomableImage ref={zoomable} src={src} alt={`Foto de ${name}`} />
+        </ImageReady.Provider>
       </div>
     </div>
   );
@@ -631,7 +805,7 @@ export function Lightbox({ m, onClose }: { m: Message; onClose: () => void }) {
   const zoomable = useRef<ZoomableImageHandle>(null);
   const sticker = m.media?.type === "sticker";
   return (
-    <ViewerShell m={m} label={sticker ? "Figurinha ampliada" : "Imagem ampliada"} title={senderLabel(m)} meta={when(m.at)} onClose={onClose} onKey={(e) => !!zoomable.current?.key(e)}>
+    <ViewerShell m={m} label={sticker ? "Figurinha ampliada" : "Imagem ampliada"} title={senderLabel(m)} meta={when(m.at)} onClose={onClose} onKey={(e) => !!zoomable.current?.key(e)} motion>
       <ZoomableImage ref={zoomable} src={mediaUrl(m)} alt={sticker ? "Figurinha" : "Imagem"} />
     </ViewerShell>
   );
@@ -832,6 +1006,7 @@ export function MediaView({ m, caption }: { m: Message; caption: string }) {
         <button className={`media-thumb${loaded ? "" : " media-thumb--loading"}${sticker ? " media-thumb--sticker" : ""}`} onClick={() => setZoom(true)} aria-label="Ampliar imagem">
           <img
             src={src}
+            data-media-id={m.id}
             alt={caption || (sticker ? "Figurinha" : "Imagem")}
             loading="lazy"
             onLoad={() => setLoaded(true)}
@@ -903,7 +1078,7 @@ function AlbumTile({ m, more, onOpen, onMenu }: { m: Message; more: number; onOp
       ) : video ? (
         <video src={mediaUrl(m)} preload="metadata" muted onError={() => setFailed(true)} />
       ) : (
-        <img src={mediaUrl(m)} alt="" loading="lazy" onError={() => setFailed(true)} />
+        <img src={mediaUrl(m)} data-media-id={m.id} alt="" loading="lazy" onError={() => setFailed(true)} />
       )}
       {video && !failed && !more && (
         <span className="profile-media__play" aria-hidden>

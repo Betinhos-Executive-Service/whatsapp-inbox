@@ -11,6 +11,7 @@
 // Gera <saída>/animacoes.webm, <saída>/reduzido.webm, <saída>/reduzido-app.webm e <saída>/animacoes.json.
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { deflateSync } from "node:zlib";
 
 const require = createRequire(`${process.env.PLAYWRIGHT_CORE}/node_modules/`);
 const { chromium } = require("playwright-core");
@@ -40,14 +41,30 @@ function initScript() {
     return add.call(this, t, fn, ...r);
   };
   // Tempo entre quadros enquanto a cena roda.
-  const frames = { on: false, last: 0, list: [] };
+  const frames = { on: false, last: 0, list: [], slow: [], mark: "" };
+  // Quadros longos medidos pelo navegador, para dizer de onde veio um quadro lento (script, estilo ou pintura).
+  const loaf = [];
+  try {
+    new PerformanceObserver((l) => {
+      for (const e of l.getEntries()) loaf.push({ t: e.startTime, ms: Math.round(e.duration), bloqueio: Math.round(e.blockingDuration), ateRender: Math.round((e.renderStart || e.startTime) - e.startTime), estilo: Math.round(e.startTime + e.duration - (e.styleAndLayoutStart || e.startTime + e.duration)), scripts: e.scripts.map((x) => `${x.invoker || x.invokerType}${x.sourceFunctionName ? `:${x.sourceFunctionName}` : ""} ${Math.round(x.duration)} ms`).slice(0, 4) });
+    }).observe({ type: "long-animation-frame", buffered: true });
+  } catch { /* navegador sem essa medida */ }
   const tick = (t) => {
-    if (frames.on) { if (frames.last) frames.list.push(t - frames.last); frames.last = t; }
+    if (frames.on) {
+      if (frames.last) { frames.list.push(t - frames.last); if (t - frames.last > 40) frames.slow.push({ ms: Math.round(t - frames.last), de: frames.last, ate: t, etapa: frames.mark }); }
+      frames.last = t;
+    }
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
-  window.__framesStart = () => { frames.on = true; frames.last = 0; frames.list = []; };
-  window.__framesStop = () => { frames.on = false; return frames.list; };
+  window.__framesStart = () => { frames.on = true; frames.last = 0; frames.list = []; frames.slow = []; frames.mark = ""; };
+  // Nome da etapa em curso dentro da cena: aparece junto do quadro lento.
+  window.__mark = (name) => { frames.mark = name; };
+  window.__framesStop = () => {
+    frames.on = false;
+    const lentos = frames.slow.map((f) => ({ ms: f.ms, etapa: f.etapa, navegador: loaf.filter((e) => e.t < f.ate && e.t + e.ms > f.de).map(({ t, ...e }) => e) }));
+    return { list: frames.list, lentos };
+  };
   // Animações em curso, fora as que giram sem fim (spinner) e as zeradas por "Reduzir animações".
   window.__anims = (selector) => document.getAnimations().flatMap((a) => {
     const timing = a.effect?.getTiming?.() ?? {};
@@ -68,6 +85,7 @@ async function open(name, { reduced = false } = {}) {
   const p = await ctx.newPage();
   p.errors = [];
   p.on("console", (m) => { if (m.type() === "error" && !/api\/photo\//.test(m.location().url ?? "") && !/404/.test(m.text())) p.errors.push(m.text().slice(0, 200)); });
+  p.on("response", (r) => { if (r.status() >= 500) p.errors.push(`${r.status()} ${r.url().slice(0, 120)}`); });
   p.on("pageerror", (e) => p.errors.push(String(e).slice(0, 200)));
   await p.addInitScript(initScript);
   await p.route("**/api/state", async (r) => { const res = await r.fetch(); const j = await res.json(); j.connection.status = "conectado"; await r.fulfill({ response: res, json: j }); });
@@ -78,7 +96,21 @@ async function open(name, { reduced = false } = {}) {
     const res = await r.fetch();
     const list = await res.json();
     const jid = decodeURIComponent(r.request().url().match(/chats\/([^/]+)\/messages/)[1]);
-    await r.fulfill({ response: res, json: [...list, ...p.sent.filter((m) => m.chatJid === jid)] });
+    await r.fulfill({ response: res, json: [...list, ...(p.media?.jid === jid ? p.media.list : []), ...p.sent.filter((m) => m.chatJid === jid)] });
+  });
+  // Mídia fictícia (o seed não tem): PNGs gerados aqui e a lista da galeria da conversa.
+  await p.route(/\/api\/media\/[^/]+\/[^/?]+/, async (r) => {
+    const id = decodeURIComponent(r.request().url().match(/\/api\/media\/[^/]+\/([^/?]+)/)[1]);
+    const png = PNGS[id];
+    if (!png) return r.fallback();
+    await r.fulfill({ status: 200, contentType: "image/png", body: png, headers: { "cache-control": "max-age=600" } });
+  });
+  await p.route(/\/api\/chats\/[^/]+\/media\?/, async (r) => {
+    const jid = decodeURIComponent(r.request().url().match(/chats\/([^/]+)\/media/)[1]);
+    if (p.media?.jid !== jid || /before=/.test(r.request().url())) return r.fulfill({ json: [] });
+    // Rede de verdade: a lista (e a tira de miniaturas, que encolhe o palco) chega no meio do voo.
+    await new Promise((ok) => setTimeout(ok, 150));
+    await r.fulfill({ json: p.media.list.filter((m) => m.media).reverse() });
   });
   await p.route("**/send", async (r) => {
     const body = r.request().postDataJSON() ?? {};
@@ -108,6 +140,24 @@ async function close(p) {
   await video?.delete().catch(() => undefined);
 }
 
+// PNG de duas faixas (para ver distorção): metade de cima `a`, metade de baixo `b`.
+function png(w, h, a, b) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (buf) => { let c = 0xffffffff; for (const x of buf) c = crcTable[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) { const c = y < h / 2 ? a : b; const o = y * (w * 3 + 1); for (let x = 0; x < w; x++) raw.set(c, o + 1 + x * 3); }
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+const PNGS = {
+  "IMG-PAISAGEM": png(1200, 800, [30, 120, 200], [240, 170, 40]),
+  "IMG-RETRATO": png(800, 1200, [40, 160, 90], [200, 60, 80]),
+  "IMG-ALBUM-1": png(1200, 800, [120, 60, 180], [250, 230, 200]),
+  "IMG-ALBUM-2": png(800, 1200, [20, 20, 20], [90, 200, 220]),
+};
+const SIZE = { "IMG-PAISAGEM": [1200, 800], "IMG-RETRATO": [800, 1200], "IMG-ALBUM-1": [1200, 800], "IMG-ALBUM-2": [800, 1200] };
+
 let seq = 0;
 function message(chatJid, id, text, fromMe = false) {
   return { chatJid, id, fromMe, at: Date.now() + seq++, text, kind: "text", media: null, contacts: null, quoted: null, deleted: false, sender: null, ack: fromMe ? 0 : null, editedAt: null, reactions: [], extra: null, poll: null, starred: false, forwarded: 0 };
@@ -121,6 +171,75 @@ async function openChat(p, name) {
   return jid;
 }
 
+// Conversa `name` com uma foto paisagem, uma retrato e um álbum de duas fotos, mais um texto no fim.
+async function openWithMedia(p, name) {
+  const chats = await p.evaluate(() => fetch("/api/chats").then((x) => x.json()));
+  const jid = chats.find((c) => c.name.startsWith(name)).jid;
+  const img = (id, text, album = null) => ({ ...message(jid, id, text), kind: "image", media: { type: "image", mimetype: "image/png", fileName: null, size: 9000, seconds: null, ptt: false, waveform: null, album } });
+  p.media = { jid, list: [img("IMG-PAISAGEM", "Foto da frente do hotel"), img("IMG-RETRATO", "Placa do carro"), img("IMG-ALBUM-1", "", "ALB-1"), img("IMG-ALBUM-2", "", "ALB-1"), message(jid, `TXT-${seq}`, "Seguem as fotos.")] };
+  await openChat(p, name);
+  await p.waitForSelector('img[data-media-id="IMG-ALBUM-2"]');
+  await p.evaluate(() => Promise.all([...document.querySelectorAll("img[data-media-id]")].map((i) => i.decode().catch(() => undefined))));
+  await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await p.waitForTimeout(400);
+  return jid;
+}
+
+// Abre a mídia `id` clicando na miniatura e grava, quadro a quadro, o retângulo da imagem grande e o recorte.
+const openViewer = (p, id) => p.evaluate((id) => new Promise((done) => {
+  const thumb = document.querySelector(`img[data-media-id="${id}"]`);
+  thumb.scrollIntoView({ block: "center", behavior: "instant" });
+  const t = thumb.getBoundingClientRect();
+  const frames = [];
+  const t0 = performance.now();
+  // Como o clique do mouse: o botão recebe o foco e depois o clique.
+  const btn = thumb.closest("button") ?? thumb;
+  btn.focus();
+  btn.click();
+  const step = () => {
+    const box = document.querySelector(".viewer-shell .zoomable");
+    const img = box?.querySelector("img");
+    if (img && getComputedStyle(img).visibility === "visible" && img.getBoundingClientRect().width) {
+      const r = img.getBoundingClientRect();
+      const a = box.getAnimations()[0];
+      frames.push({ t: performance.now() - t0, x: r.x, y: r.y, w: r.width, h: r.height, anim: !!a && a.playState === "running", props: a ? Object.keys(a.effect.getKeyframes()[0]).filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k)) : [], clip: getComputedStyle(box).clipPath, tf: getComputedStyle(box).transform });
+    }
+    if (performance.now() - t0 < 600) requestAnimationFrame(later);
+    else done({ thumb: { x: t.x, y: t.y, w: t.width, h: t.height }, frames });
+  };
+  // Mede depois da pintura do quadro (o ResizeObserver do visualizador corrige o voo entre o rAF e a pintura).
+  const later = () => setTimeout(step, 0);
+  requestAnimationFrame(later);
+}), id);
+
+// Fecha com Esc e grava os quadros até o visualizador sair do DOM; `extra` repete Esc e clique no meio da saída.
+async function closeViewer(p, extra = false) {
+  await p.evaluate(() => {
+    const frames = [];
+    const t0 = performance.now();
+    window.__closing = new Promise((done) => {
+      const step = () => {
+        const box = document.querySelector(".viewer-shell .zoomable");
+        const img = box?.querySelector("img");
+        if (!document.querySelector(".viewer-shell")) return done({ gone: performance.now() - t0, frames });
+        if (img) { const r = img.getBoundingClientRect(); frames.push({ t: performance.now() - t0, x: r.x, y: r.y, w: r.width, h: r.height }); }
+        if (performance.now() - t0 > 1500) return done({ gone: null, frames });
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  });
+  await p.keyboard.press("Escape");
+  if (extra) {
+    await p.waitForTimeout(60);
+    await p.keyboard.press("Escape");
+    await p.evaluate(() => document.querySelector(".viewer-shell__close")?.click());
+  }
+  return p.evaluate(() => window.__closing);
+}
+
+const near = (a, b, tol) => Math.abs(a.x - b.x) <= tol && Math.abs(a.y - b.y) <= tol && Math.abs(a.w - b.w) <= tol && Math.abs(a.h - b.h) <= tol;
+
 const receive = (p, jid, text) => p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:message", { detail: m })), message(jid, `IN-${seq}`, text));
 const anims = (p, selector) => p.evaluate((s) => window.__anims(s), selector ?? null);
 const atBottom = (p) => p.evaluate(() => { const el = document.querySelector(".messages"); return el.scrollHeight - el.scrollTop - el.clientHeight < 2; });
@@ -132,8 +251,10 @@ async function scene(p, name, fn, { info = false } = {}) {
   await p.evaluate(() => window.__framesStart());
   let error = null;
   try { await fn(check); } catch (e) { error = String(e).slice(0, 300); failed++; }
-  const frames = (await p.evaluate(() => window.__framesStop())).sort((a, b) => a - b);
-  const stat = { n: frames.length, max: Math.round(frames.at(-1) ?? 0), p95: Math.round(frames[Math.floor(frames.length * 0.95)] ?? 0) };
+  await p.waitForTimeout(60); // o navegador entrega a medida de quadro longo um instante depois
+  const sample = await p.evaluate(() => window.__framesStop());
+  const frames = sample.list.sort((a, b) => a - b);
+  const stat = { n: frames.length, max: Math.round(frames.at(-1) ?? 0), p95: Math.round(frames[Math.floor(frames.length * 0.95)] ?? 0), ...(sample.lentos.length ? { lentos: sample.lentos } : {}) };
   if (!p.reduced && !info) {
     check(stat.max <= FRAME_MAX, `nenhum quadro acima de ${FRAME_MAX} ms`, stat.max);
     check(stat.p95 <= FRAME_P95, `95% dos quadros em até ${FRAME_P95} ms`, stat.p95);
@@ -141,6 +262,7 @@ async function scene(p, name, fn, { info = false } = {}) {
   results.push({ cena: name, quadros: stat, ...(error ? { erro: error } : {}), conferencias: checks });
   const bad = checks.filter((c) => !c.ok);
   console.log(`${error || bad.length ? "FALHOU" : "ok    "} ${name} · quadros ${stat.n}, máx ${stat.max} ms, p95 ${stat.p95} ms${error ? ` · ${error}` : ""}${bad.length ? ` · ${bad.map((c) => `${c.text}${c.extra === undefined ? "" : ` (${JSON.stringify(c.extra)})`}`).join("; ")}` : ""}`);
+  for (const f of sample.lentos) console.log(`         quadro de ${f.ms} ms${f.etapa ? ` em "${f.etapa}"` : ""}${f.navegador.length ? ` · ${JSON.stringify(f.navegador)}` : " · sem quadro longo no navegador (espera de pintura, não de script)"}`);
 }
 
 // ---------- conversa e lista, com animações ligadas ----------
@@ -248,6 +370,45 @@ await scene(p, "5b trocar de aba e buscar não anima a lista", async (check) => 
   check(seen.length === 0, "nenhuma linha anima ao trocar de aba ou buscar", seen.slice(0, 5));
 });
 
+// Abrir a conversa fica fora da medida (é a cena 4): aqui os quadros são só do visualizador.
+await openWithMedia(p, "Carlos");
+await scene(p, "7 abrir e fechar imagem", async (check) => {
+  await p.evaluate(() => window.__mark("abrir a imagem"));
+  const seen = [];
+  const watch = async () => { for (let i = 0; i < 6; i++) { seen.push(...(await anims(p, ".viewer-shell"))); await p.waitForTimeout(40); } };
+  // Paisagem: cresce da miniatura.
+  const o = await openViewer(p, "IMG-PAISAGEM");
+  const first = o.frames[0];
+  check(first?.anim && first.props.includes("transform"), "logo após o clique a imagem grande anima transform", first);
+  check(first && near(first, o.thumb, 4), "o primeiro quadro coincide com a miniatura (4 px)", { primeiro: first, miniatura: o.thumb });
+  const last = o.frames.at(-1);
+  const rest = await p.evaluate(() => { const b = document.querySelector(".viewer-shell .zoomable"); return { tf: getComputedStyle(b).transform, clip: getComputedStyle(b).clipPath, anims: b.getAnimations().length }; });
+  check(!last.anim && rest.tf === "none" && rest.clip === "none" && rest.anims === 0, "no fim, imagem em repouso sem transform nem recorte sobrando", rest);
+  const ratio = SIZE["IMG-PAISAGEM"][0] / SIZE["IMG-PAISAGEM"][1];
+  check(o.frames.every((f) => Math.abs(f.w / f.h / ratio - 1) <= 0.02), "proporção constante no voo (2%)");
+  await watch();
+  await p.evaluate(() => window.__mark("fechar a imagem"));
+  const c = await closeViewer(p, true);
+  check(c.frames.length > 3, "ao fechar, a imagem anima de volta", c.frames.length);
+  check(c.frames.length && near(c.frames.at(-1), o.thumb, 8), "o último quadro coincide com a miniatura (8 px)", { ultimo: c.frames.at(-1), miniatura: o.thumb });
+  check(c.gone !== null && c.gone <= 400, "o visualizador sai do DOM em até 400 ms", c.gone);
+  await p.waitForTimeout(300);
+  check((await p.locator(".viewer-shell").count()) === 0 && (await p.locator(".message-row").count()) > 0, "Esc e clique repetidos na saída não quebram nada (conversa aberta)");
+  check(await p.evaluate(() => !!document.activeElement?.querySelector?.('img[data-media-id="IMG-PAISAGEM"]')), "o foco volta para a miniatura");
+  // Álbum: miniatura recortada (cover), voo com clip-path e sem distorcer.
+  await p.evaluate(() => window.__mark("abrir a imagem do álbum"));
+  const a = await openViewer(p, "IMG-ALBUM-2");
+  check(a.frames[0]?.props.includes("clipPath"), "álbum: o voo usa clip-path", a.frames[0]);
+  const ar = SIZE["IMG-ALBUM-2"][0] / SIZE["IMG-ALBUM-2"][1];
+  check(a.frames.length > 5 && a.frames.every((f) => Math.abs(f.w / f.h / ar - 1) <= 0.02), "álbum: proporção constante no voo (2%)", a.frames.map((f) => +(f.w / f.h).toFixed(3)).slice(0, 8));
+  await watch();
+  await p.evaluate(() => window.__mark("fechar a imagem do álbum"));
+  const ca = await closeViewer(p);
+  check(ca.gone !== null && ca.gone <= 400, "álbum: fecha em até 400 ms", ca.gone);
+  check(seen.every((x) => x.props.every((k) => ["transform", "opacity", "clipPath"].includes(k))), "só transform, opacity e clip-path", [...new Set(seen.map((x) => `${x.el}:${x.props}`))]);
+  check(await p.evaluate(() => [...document.querySelectorAll("img[data-media-id]")].every((i) => getComputedStyle(i).visibility !== "hidden" && getComputedStyle(i).opacity === "1")), "nenhuma miniatura presa invisível");
+});
+
 const errors = [...p.errors];
 await close(p);
 
@@ -270,6 +431,16 @@ for (const how of ["sistema", "app"]) {
     await watch();
     check(seen.length === 0, "nenhuma animação roda", seen.slice(0, 5));
     check(await atBottom(p), "a conversa termina rolada no fim");
+    // Visualizador: abre e fecha sem animação nenhuma, e fecha na hora.
+    await openWithMedia(p, "Carlos");
+    await p.locator('img[data-media-id="IMG-PAISAGEM"]').click();
+    await p.waitForSelector(".viewer-shell");
+    const viewer = [];
+    for (let i = 0; i < 5; i++) { viewer.push(...(await anims(p))); await p.waitForTimeout(40); }
+    await p.keyboard.press("Escape");
+    const goneAt = await p.evaluate(() => new Promise((done) => { const t0 = performance.now(); const f = () => (document.querySelector(".viewer-shell") ? (performance.now() - t0 > 1000 ? done(null) : requestAnimationFrame(f)) : done(performance.now() - t0)); f(); }));
+    check(viewer.length === 0, "visualizador: nenhuma animação ao abrir", viewer.slice(0, 5));
+    check(goneAt !== null && goneAt <= 50, "visualizador: fecha na hora", goneAt);
   });
   errors.push(...p.errors);
   await close(p);

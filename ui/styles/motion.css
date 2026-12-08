@@ -36,3 +36,21 @@
 /* O deslize das linhas e o quique do contador são feitos por script (ui/motion.ts); a linha que
  * se move fica por cima das vizinhas só enquanto anima. */
 .chat-row[data-moving] { position: relative; z-index: 1; }
+
+/* ===== Visualizador ===== */
+/* A imagem cresce da miniatura e volta para ela por script (ui/media.tsx, useViewerMotion). Para ela
+ * não esmaecer junto, o fundo escuro sai da casca para uma camada própria, que é quem esmaece. */
+.viewer-shell[data-viewer-motion] { animation: none; background-color: transparent; }
+.viewer-shell[data-viewer-motion]::before { content: ""; position: absolute; inset: 0; z-index: -1; background-color: rgba(0, 18, 43, .94); pointer-events: none; }
+.viewer-shell[data-viewer-motion]::before,
+.viewer-shell[data-viewer-motion] > :not(.viewer-shell__stage),
+.viewer-shell[data-viewer-motion] :is(.viewer-shell__nav, .viewer-shell__status) { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out); }
+/* Botões de zoom aparecem depois que a imagem pousa (o recorte do voo os esconde até lá). */
+.viewer-shell[data-viewer-motion] .zoomable__controls { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out) var(--bt-motion-move) backwards; }
+.viewer-shell[data-viewer-motion][data-closing]::before,
+.viewer-shell[data-viewer-motion][data-closing] > :not(.viewer-shell__stage),
+.viewer-shell[data-viewer-motion][data-closing] :is(.viewer-shell__nav, .viewer-shell__status, .zoomable__controls) { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.viewer-shell[data-viewer-motion] :is(.zoomable, .viewer-shell__center) { transform-origin: 0 0; }
+/* O atraso dos botões de zoom não é zerado pelo "Reduzir animações": sem animação nenhuma ali. */
+:root[data-motion='reduced'] .viewer-shell[data-viewer-motion] .zoomable__controls { animation: none; }
+@media (prefers-reduced-motion: reduce) { .viewer-shell[data-viewer-motion] .zoomable__controls { animation: none; } }

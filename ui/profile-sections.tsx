@@ -124,7 +124,7 @@ export function MediaTile({ m, onOpen }: { m: Message; onOpen: () => void }) {
   }
   return (
     <button type="button" className="profile-media__item" onClick={onOpen} aria-label={`Abrir ${label}`} title={when(m.at)}>
-      {video ? <video src={mediaUrl(m)} preload="metadata" muted onError={() => setFailed(true)} /> : <img src={mediaUrl(m)} alt="" loading="lazy" onError={() => setFailed(true)} />}
+      {video ? <video src={mediaUrl(m)} preload="metadata" muted onError={() => setFailed(true)} /> : <img src={mediaUrl(m)} data-media-id={m.id} alt="" loading="lazy" onError={() => setFailed(true)} />}
       {video && (
         <span className="profile-media__play" aria-hidden>
           <Play size={14} />
