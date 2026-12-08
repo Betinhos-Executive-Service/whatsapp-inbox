@@ -30,6 +30,7 @@ use tauri::window::{Color, WindowBuilder};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 use texts::UnreadCounter;
 use toast::Action;
 use walink::WaLink;
@@ -870,8 +871,33 @@ async fn close_all(app: &AppHandle) {
     }
 }
 
+fn window_state_flags() -> StateFlags {
+    StateFlags::all() - StateFlags::VISIBLE
+}
+
+/// Grava a posição e o tamanho da janela já, antes de encerrar: o plugin só grava sozinho no fim do
+/// `RunEvent::Exit`, e na atualização o instalador pode encerrar o processo antes disso.
+fn save_window_state(app: &AppHandle) {
+    let _ = app.save_window_state(window_state_flags());
+}
+
+/// Grava 1 s depois do último movimento ou redimensionamento: o estado sobrevive mesmo se o processo
+/// for encerrado à força (instalador rodado à mão, desligamento do Windows).
+fn save_window_state_soon(app: &AppHandle) {
+    static GERACAO: AtomicU64 = AtomicU64::new(0);
+    let minha = GERACAO.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        if GERACAO.load(Ordering::SeqCst) == minha {
+            save_window_state(&app);
+        }
+    });
+}
+
 async fn quit(app: AppHandle) {
     ctx(&app).quitting.store(true, Ordering::SeqCst);
+    save_window_state(&app);
     // Sair nunca fica preso a uma conta que não termina de desligar.
     let _ = tokio::time::timeout(Duration::from_secs(10), close_all(&app)).await;
     app.exit(0);
@@ -887,6 +913,7 @@ fn apply_update(app: &AppHandle, path: PathBuf, version: String) {
         }
     };
     c.quitting.store(true, Ordering::SeqCst);
+    save_window_state(app);
     // Popup animado desde já: o encerramento das contas pode levar vários segundos.
     splash::show_updating(app);
     // Nunca deixa a instalação esperando o encerramento para sempre. O `timeout` nasce dentro do
@@ -1186,7 +1213,9 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
                 });
             }
         }
+        WindowEvent::Moved(_) => save_window_state_soon(&app2),
         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            save_window_state_soon(&app2);
             layout(&app2);
             // Linux (X11): maximizar ou encaixar nem sempre emite o tamanho final de imediato; refaz depois que o WM aplica.
             if cfg!(target_os = "linux") {
@@ -1327,6 +1356,9 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // Posição, tamanho e maximizado voltam como estavam (inclusive depois de atualizar). Sem VISIBLE:
+        // quem decide se a janela aparece ao abrir continua sendo o app (início com o Windows abre na bandeja).
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(window_state_flags()).build())
         .invoke_handler(tauri::generate_handler![bridge])
         .setup(|app| setup(app.handle()).map_err(Into::into));
     let app = builder.build(tauri::generate_context!()).expect("falha ao iniciar o app");
