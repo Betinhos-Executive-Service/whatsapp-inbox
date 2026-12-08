@@ -31,7 +31,9 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Mesmo sistema do linux do tauri.yml e do release.yml: o cache "linux" salvo aqui só serve lá
+    # com o mesmo runner.
+    runs-on: ubuntu-24.04
     env:
       # panic = "abort" do Cargo.toml obriga o cargo test a recompilar todas as dependências com
       # unwind (o harness de testes exige); com unwind já no build, o passo Testes reaproveita tudo.

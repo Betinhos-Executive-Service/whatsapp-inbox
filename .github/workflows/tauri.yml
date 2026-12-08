@@ -243,7 +243,9 @@ jobs:
           retention-days: 7
 
   linux:
-    runs-on: ubuntu-latest
+    # ubuntu-24.04 (glibc 2.39): o AppImage leva as bibliotecas do runner; gerado no ubuntu-latest
+    # (26.04, glibc 2.43) não abria no Ubuntu 24.04 / Mint 22. Igual ao release.yml.
+    runs-on: ubuntu-24.04
     env:
       # Igual ao job "test" do rust.yml, que salva o cache "linux" na main. Aqui só se confere o
       # AppImage e o feed (o app não abre), então o unwind não muda nenhuma prova.
