@@ -167,7 +167,7 @@ function isConversation(jid: string | null | undefined): jid is string {
 }
 
 /** `viewOnce`: visualização única (só foto, vídeo e voz); o destinatário abre uma vez e a mídia some. */
-export type OutgoingFile = { body: Buffer; mimetype: string; fileName: string; caption?: string; ptt?: boolean; seconds?: number; sticker?: boolean; viewOnce?: boolean; /** Voz: 64 amostras 0..100 (o Baileys só calcula com audio-decode, que não está instalado). */ waveform?: number[] };
+export type OutgoingFile = { body: Buffer; mimetype: string; fileName: string; caption?: string; ptt?: boolean; seconds?: number; sticker?: boolean; viewOnce?: boolean; /** Voz: 64 amostras 0..100 (o Baileys só calcula com audio-decode, que não está instalado). */ waveform?: number[]; /** Foto e vídeo: pixels e miniatura JPEG gerados pela tela (sem jimp/sharp o Baileys não gera). */ width?: number; height?: number; thumbnail?: Buffer };
 /** Resposta a uma mensagem (citação), menções com @ e, ao encaminhar, o score para o selo "Encaminhada". */
 export type SendOptions = {
   quoted?: MessageKeyRef | null;
@@ -2082,14 +2082,19 @@ export class WhatsApp extends EventEmitter<{
     const { body, fileName } = file;
     const caption = file.caption?.trim() || undefined;
     const base = file.mimetype.split(";")[0];
+    const preview = {
+      ...(file.width && file.height ? { width: file.width, height: file.height } : {}),
+      // Visualização única não leva miniatura: ela apareceria na bolha antes de abrir.
+      ...(file.thumbnail?.length && !file.viewOnce ? { jpegThumbnail: file.thumbnail.toString("base64") } : {}),
+    };
     return file.sticker
       ? { sticker: body, mimetype: "image/webp" }
       : file.ptt
       ? { audio: body, ptt: true, mimetype: "audio/ogg; codecs=opus", ...(file.seconds ? { seconds: Math.round(file.seconds) } : {}), ...(file.waveform?.length ? { waveform: Uint8Array.from(file.waveform) } : {}) }
       : base.startsWith("image/") && base !== "image/gif" && base !== "image/svg+xml"
-        ? { image: body, mimetype: base, caption }
+        ? { image: body, mimetype: base, caption, ...preview }
         : base === "video/mp4"
-          ? { video: body, mimetype: base, caption }
+          ? { video: body, mimetype: base, caption, ...preview, ...(file.seconds ? { seconds: Math.round(file.seconds) } : {}) }
           : base.startsWith("audio/")
             ? { audio: body, mimetype: base }
             : { document: body, mimetype: base || "application/octet-stream", fileName, caption };
