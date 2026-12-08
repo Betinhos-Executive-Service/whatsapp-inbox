@@ -41,7 +41,7 @@ use whatsapp_rust::{
 };
 use whatsapp_rust::protobuf::MessageField;
 
-use crate::errors::{OFFLINE_TIMEOUT, VERSION_REJECTED, ack_error, connection_error_text, participant_error, send_error_text};
+use crate::errors::{OFFLINE_TIMEOUT, VERSION_REJECTED, ack_error, connect_failure_text, connection_error_text, participant_error, send_error_text, temp_ban_text};
 use crate::events::{self, Receipt, s};
 use crate::history::arrival_at;
 use crate::ingest::{CallEv, CallStatus, Core, GROUP_TTL_MS, PENDING, SERVER_ACK, WaMsg, muted_until_of, now_ms};
@@ -682,8 +682,18 @@ impl Inner {
                 self.core.diag("conexão substituída por outra sessão (440)");
                 self.set_state(|s| s.error = connection_error_text(Some(440), None));
             }
-            Event::TemporaryBan(b) => self.core.diag(format!("conta suspensa temporariamente pelo WhatsApp: {b:?}")),
-            Event::ConnectFailure(f) => self.core.diag(format!("o WhatsApp recusou a conexão: {f:?}")),
+            // Suspensão e recusa iam só para o log. 500/503 a biblioteca reconecta sozinha; nos demais ela desiste,
+            // o `bot.run()` volta e o `supervise` tenta de novo com espera crescente, mantendo este texto na tela.
+            Event::TemporaryBan(b) => {
+                self.core.diag(format!("conta suspensa temporariamente pelo WhatsApp: {b:?}"));
+                let text = temp_ban_text(b.code.code(), b.expire.as_secs());
+                self.set_state(|s| s.error = Some(text));
+            }
+            Event::ConnectFailure(f) => {
+                self.core.diag(format!("o WhatsApp recusou a conexão: {f:?}"));
+                let text = connect_failure_text(f.reason.code());
+                self.set_state(|s| s.error = Some(text));
+            }
             Event::OfflineSyncCompleted(_) => self.end_sync(conn, SyncEnd::Notice),
             Event::Messages(batch) => {
                 let offline = batch.origin == BatchOrigin::OfflineDrain;
