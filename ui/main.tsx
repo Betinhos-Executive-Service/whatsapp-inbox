@@ -113,6 +113,7 @@ import "./ds/styles.css";
 import "./app.css";
 import "./styles/minimal.css";
 import "./styles/glass.css";
+import "./styles/motion.css";
 
 declare const __APP_VERSION__: string;
 declare const __BUILD_DATE__: string;
