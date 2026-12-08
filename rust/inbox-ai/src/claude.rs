@@ -190,7 +190,7 @@ pub struct ClaudeCfg {
     pub api_key: Option<String>,
 }
 
-/// Ferramentas próprias do agente: `disallowed` vence permissões globais do Claude Code.
+/// Ferramentas próprias de uma execução (hoje só a tradução, sem Dataverse): `disallowed` vence permissões globais do Claude Code.
 #[derive(Clone, Debug)]
 pub struct AgentTools {
     pub allowed: Vec<String>,
@@ -263,11 +263,6 @@ impl Claude {
             args.push(cfg.options.effort.clone());
         }
         args
-    }
-
-    /// Execução com ferramentas próprias (agente de agendamento).
-    pub async fn agent(&self, cfg: &ClaudeCfg, prompt: &Prompt, tools: &AgentTools) -> Result<(String, TokenUsage)> {
-        self.complete_plan(cfg, prompt, Some(tools)).await
     }
 
     pub async fn complete(&self, cfg: &ClaudeCfg, prompt: &Prompt) -> Result<(String, TokenUsage)> {

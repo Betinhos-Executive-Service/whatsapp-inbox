@@ -62,7 +62,6 @@ export function fakeApi(store: Store, over: Partial<Api> = {}): Api {
     backup: async () => "",
     sendLog: () => ({ file: "", lines: [] }),
     proposeVoucher: async (jid) => store.getChat(jid),
-    agent: { list: () => [], start: (jid, step) => ({ jid, step }), dismiss: () => undefined },
     media: async () => ({ body: Buffer.from("0123456789"), mimetype: "audio/ogg", fileName: null }),
     transcribe: async () => "oi",
     cachedTranscript: async () => ({ text: null, summary: null }),

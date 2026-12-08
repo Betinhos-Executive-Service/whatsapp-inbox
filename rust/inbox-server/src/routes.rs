@@ -353,16 +353,13 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         }
     }
 
-    // MCP, agente, IA e transcrição
+    // MCP, IA e transcrição
     if path == "/api/mcp/status" && get {
         return ai(ctx, "mcp.status", None, None, Value::Null).await;
     }
     if (path == "/api/mcp/register" || path == "/api/mcp/unregister") && post {
         let v = ctx.body().await?;
         return ai(ctx, if path.ends_with("/register") { "mcp.register" } else { "mcp.unregister" }, None, None, v).await;
-    }
-    if path == "/api/agent" && get {
-        return ai(ctx, "agent.list", None, None, Value::Null).await;
     }
     if path == "/api/ai" && get {
         return ai(ctx, "ai.status", None, None, Value::Null).await;
@@ -935,11 +932,6 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             let v = ctx.body().await?;
             ai(ctx, "chat.draft", Some(jid), None, v).await
         }
-        ("/agent", "POST") => {
-            let v = ctx.body().await?;
-            ai(ctx, "chat.agent.start", Some(jid), None, v).await
-        }
-        ("/agent", "DELETE") => ai(ctx, "chat.agent.dismiss", Some(jid), None, Value::Null).await,
         ("/voucher", "POST") => {
             let v = ctx.body().await?;
             let (legenda, voucher) = sc::voucher_body(&v)?;

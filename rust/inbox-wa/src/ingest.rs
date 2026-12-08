@@ -955,3 +955,46 @@ pub fn quote_text<'t>(text: &'t str, participant: Option<&str>, from_me: bool) -
         _ => text,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open_core(tag: &str) -> (Core, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("inbox-wa-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(dir.join("t.db").to_str().unwrap()).unwrap();
+        (Core::new(Arc::new(store), broadcast::channel(16).0), dir)
+    }
+
+    fn notice_text(core: &Core, chat: &str, id: &str) -> Option<(String, String)> {
+        core.store.list_messages(chat, None, 50).unwrap().into_iter().find(|m| m.id == id).map(|m| (m.text, m.kind))
+    }
+
+    /// Troca de foto do grupo (o `PictureUpdate` virado stub ICON): a foto guardada sai e o aviso do Node entra na conversa.
+    #[test]
+    fn troca_de_foto_do_grupo() {
+        let (core, dir) = open_core("foto-grupo");
+        let group = "120363000000000001@g.us";
+        core.store.set_photo(group, Some("antiga.jpg"), None).unwrap();
+        assert!(core.store.get_photo(group).unwrap().is_some());
+
+        let m = crate::events::picture_stub(group, Some("5511999990000@s.whatsapp.net".into()), Some("77"), 1_700_000_000);
+        core.ingest(&m, true, false).unwrap();
+        assert!(core.store.get_photo(group).unwrap().is_none(), "a foto antiga tem de sair do cache");
+        assert_eq!(notice_text(&core, group, "icon-77"), Some(("+5511999990000 mudou a foto do grupo".into(), "system".into())));
+
+        // A mesma notificação entregue de novo não duplica o aviso.
+        core.ingest(&m, true, false).unwrap();
+        assert_eq!(core.store.list_messages(group, None, 50).unwrap().iter().filter(|x| x.id == "icon-77").count(), 1);
+
+        // Trocada por outro aparelho da própria conta.
+        core.set_me(Some("5511888880000@s.whatsapp.net".into()), None);
+        let mut mine = crate::events::picture_stub(group, Some("5511888880000@s.whatsapp.net".into()), None, 1_700_000_100);
+        mine.from_me = core.is_me(mine.participant.as_deref());
+        core.ingest(&mine, true, false).unwrap();
+        assert_eq!(notice_text(&core, group, "icon-1700000100").map(|(t, _)| t), Some("Você mudou a foto do grupo".into()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

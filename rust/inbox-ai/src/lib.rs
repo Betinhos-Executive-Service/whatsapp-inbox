@@ -1,7 +1,6 @@
-//! IA do WhatsApp Inbox: porte de `server/ai.ts`, `jev.ts`, `deepseek.ts`, `claude.ts`, `groq.ts`,
-//! `agent.ts`, e `pricing.ts`. A fachada para o servidor é `service::Ai`.
+//! IA do WhatsApp Inbox: porte de `server/ai.ts`, `jev.ts`, `deepseek.ts`, `claude.ts`, `groq.ts`
+//! e `pricing.ts`. A fachada para o servidor é `service::Ai`.
 
-pub mod agent;
 pub mod claude;
 pub mod deepseek;
 pub mod groq;
@@ -13,4 +12,4 @@ pub mod prompts;
 pub mod service;
 pub mod translate;
 
-pub use service::{Ai, AiHost, AiPrefs, AgentJob};
+pub use service::{Ai, AiHost, AiPrefs};
