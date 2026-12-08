@@ -1023,7 +1023,7 @@ export class Store {
         if (!picked.length) continue;
         voters++;
         const voter = String(v.voter);
-        const name = this.personName(voter);
+        const name = this.personName(voter, chatJid);
         for (const o of options) {
           if (!picked.includes(o.name)) continue;
           o.count++;
@@ -1262,19 +1262,33 @@ export class Store {
       const id = String(r.message_id);
       if (!out.has(id)) out.set(id, []);
       const sender = String(r.sender);
-      out.get(id)!.push({ emoji: String(r.emoji), fromMe: sender === "me", name: this.personName(sender) });
+      out.get(id)!.push({ emoji: String(r.emoji), fromMe: sender === "me", name: this.personName(sender, chatJid) });
     }
     return out;
   }
 
-  /** Nome de quem reagiu ou votou: "Você", o nome do contato (também pelo número de um LID), o número ou "Participante". */
-  private personName(jid: string): string {
+  /**
+   * Nome de quem reagiu ou votou: "Você", o nome do contato (também pelo número de um LID), o autor que a pessoa
+   * já tem nas mensagens do grupo, o número ou "Participante".
+   */
+  private personName(jid: string, chatJid: string): string {
     if (jid === "me") return "Você";
     const pn = jid.endsWith("@lid") ? this.pnForLid(jid) : null;
-    const name = this.contactName(jid) ?? (pn ? this.contactName(pn) : null);
+    const name = this.contactName(jid) ?? (pn ? this.contactName(pn) : null) ?? this.authorIn(chatJid, pn ? [jid, pn] : [jid]);
     if (name) return name;
     const phone = phoneOf(pn ?? jid);
     return phone ? `+${phone}` : "Participante";
+  }
+
+  /** Autor ("Nome: ") da mensagem mais recente do participante no grupo, quando não é só o número nem "Participante". */
+  private authorIn(chatJid: string, jids: string[]): string | null {
+    const r = this
+      .q("select text from messages where chat_jid = ? and from_me = 0 and participant in (select value from json_each(?)) and instr(text, ': ') > 1 order by at desc limit 1")
+      .get(chatJid, JSON.stringify(jids)) as Row | undefined;
+    if (!r) return null;
+    const text = String(r.text);
+    const author = text.slice(0, text.indexOf(": "));
+    return author.length <= 60 && author !== "Participante" && !author.startsWith("+") ? author : null;
   }
 
   /** Texto sem o "Autor: " que os grupos levam na frente. */
