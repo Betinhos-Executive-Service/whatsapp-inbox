@@ -7,6 +7,7 @@ mod accounts;
 mod clipboard;
 mod files;
 mod platform;
+mod policy;
 mod splash;
 mod texts;
 mod toast;
@@ -14,7 +15,7 @@ mod updates;
 mod walink;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -25,7 +26,7 @@ use serde_json::{Value, json};
 use tauri::image::Image;
 use tauri::menu::{ContextMenu, Menu, MenuBuilder, MenuItemBuilder, CheckMenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::{NewWindowResponse, WebviewBuilder};
+use tauri::webview::{DownloadEvent, NewWindowResponse, WebviewBuilder};
 use tauri::window::{Color, WindowBuilder};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -247,7 +248,8 @@ fn nav_allowed(url: &url::Url, port: Option<u16>) -> bool {
 fn with_devtools_port<R: tauri::Runtime>(b: WebviewBuilder<R>) -> WebviewBuilder<R> {
     match std::env::var("INBOX_DEVTOOLS_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
         Some(port) => b.additional_browser_args(&format!(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --remote-debugging-port={port}"
+            // Microfone falso: o teste de permissão de mídia precisa de um aparelho para o pedido chegar ao app.
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --use-fake-device-for-media-stream --remote-debugging-port={port}"
         )),
         None => b,
     }
@@ -255,10 +257,13 @@ fn with_devtools_port<R: tauri::Runtime>(b: WebviewBuilder<R>) -> WebviewBuilder
 
 fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
     let Some(window) = app.get_window("main") else { return };
-    let (a1, a2) = (app.clone(), app.clone());
+    let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
     let builder = with_devtools_port(WebviewBuilder::new(label(id), url))
         .initialization_script(BRIDGE)
         .background_color(Color(240, 240, 240, 255))
+        // Sem isto o Tauri pega o arquivo solto na janela (DragDropEvent, que o app não usa) e a página
+        // não recebe o `drop`: arrastar arquivo para a conversa não anexava nada no Windows.
+        .disable_drag_drop_handler()
         .on_navigation(move |u| {
             let ok = nav_allowed(u, port);
             if !ok {
@@ -269,11 +274,63 @@ fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
         .on_new_window(move |u, _| {
             open_external(&a2, u.as_str());
             NewWindowResponse::Deny
+        })
+        // Gravar áudio: sem isto o WebView2 pergunta a cada vez; site externo nunca recebe a permissão.
+        .on_permission_request(move |wv, kind| policy::media_permission(kind, wv.url().ok().as_ref(), port))
+        .on_download(move |_, event| match event {
+            DownloadEvent::Requested { url, destination } => save_as(&a3, &url, destination, port),
+            _ => true,
         });
-    if let Err(e) = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(100.0, 100.0)) {
+    let webview = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(100.0, 100.0));
+    if let Err(e) = &webview {
         eprintln!("Falha ao criar a página da conta: {e}");
     }
+    // WebKitGTK: sem enable-media-stream (desligado por padrão) a página nem tem navigator.mediaDevices.
+    // Daqui na thread da janela o ajuste roda na hora, antes de a página carregar.
+    #[cfg(target_os = "linux")]
+    if let Ok(wv) = &webview {
+        let _ = wv.with_webview(|pv| {
+            use webkit2gtk::{SettingsExt, WebViewExt};
+            if let Some(settings) = pv.inner().settings() {
+                settings.set_enable_media_stream(true);
+            }
+        });
+    }
     layout(app);
+}
+
+/// Download da página da conta (mídia, foto, backup): o WebView gravaria direto em Downloads. Aqui ele é
+/// cancelado e o "Salvar como" pergunta onde gravar; cancelar o diálogo cancela o download. O diálogo
+/// é o assíncrono, que não trava a janela (este tratador roda nela), e o arquivo vem de novo do servidor
+/// local na thread do diálogo. Outros endereços (blob:, data:) seguem o padrão do WebView.
+fn save_as(app: &AppHandle, url: &url::Url, dest: &Path, port: Option<u16>) -> bool {
+    if !policy::own_origin(url, port) {
+        return true;
+    }
+    let name = files::safe_file_name(&dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let mut d = app.dialog().file().set_title("Salvar como").set_file_name(&name);
+    if let Some(dir) = dest.parent().filter(|p| p.is_dir()).map(Path::to_path_buf).or_else(|| app.path().download_dir().ok()) {
+        d = d.set_directory(dir);
+    }
+    let (a, url) = (app.clone(), url.to_string());
+    d.save_file(move |picked| {
+        let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return };
+        if let Err(e) = download_to(&url, &path) {
+            let _ = std::fs::remove_file(&path);
+            a.dialog().message(format!("Não foi possível salvar o arquivo.\n\n{e}")).title(PRODUCT).kind(MessageDialogKind::Error).show(|_| {});
+        }
+    });
+    false
+}
+
+fn download_to(url: &str, path: &Path) -> anyhow::Result<()> {
+    let mut res = platform::http(Duration::from_secs(600)).get(url).call()?;
+    if res.status().as_u16() != 200 {
+        anyhow::bail!("HTTP {}", res.status().as_u16());
+    }
+    let mut file = std::fs::File::create(path)?;
+    std::io::copy(&mut res.body_mut().as_reader(), &mut file)?;
+    Ok(())
 }
 
 async fn start_instance(app: AppHandle, account: Account) {
@@ -540,6 +597,8 @@ async fn remove_existing(app: AppHandle, id: String) {
         c.counter.lock().unwrap().clear(&k);
         c.toasts.lock().unwrap().remove(&k);
     }
+    let gone = id.clone();
+    tauri::async_runtime::spawn_blocking(move || toast::remove(&gone, None));
     if let Some(running) = removed.and_then(|i| i.running) {
         running.shutdown().await;
     }
@@ -603,8 +662,14 @@ fn prefs_of(c: &Ctx, id: &str) -> Option<Value> {
 fn clear_chat(app: &AppHandle, id: &str, jid: &str) {
     let c = ctx(app);
     let key = format!("{id}:{jid}");
+    // Avisou desde a última leitura: os toasts dela saem também da Central de Ações (Windows).
+    let notified = c.counter.lock().unwrap().get(&key) > 0;
     c.counter.lock().unwrap().clear(&key);
     c.toasts.lock().unwrap().remove(&key);
+    if notified {
+        let (id, jid) = (id.to_string(), jid.to_string());
+        tauri::async_runtime::spawn_blocking(move || toast::remove(&id, Some(&jid)));
+    }
 }
 
 fn open_chat(app: &AppHandle, id: &str, jid: &str) {
@@ -637,6 +702,8 @@ fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: Strin
         silent: false,
         urgent: false,
         mark_read: false,
+        reply: false,
+        chat: None,
         replace: None,
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -644,10 +711,50 @@ fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: Strin
     });
 }
 
+/// Foto da conversa no toast (o `chatIcon` do Electron): espera a miniatura até 1,5 s; sem foto, ou
+/// demorando, vai o ícone do app. No Windows o toast a recorta em círculo.
+async fn chat_icon(c: &Ctx, state: Option<Shared>, jid: &str) -> PathBuf {
+    let photo = match state {
+        Some(s) => tokio::time::timeout(Duration::from_millis(1500), s.photos.thumb(jid)).await.ok().flatten(),
+        None => None,
+    };
+    photo.and_then(|bytes| avatar_file(&c.user_data, &bytes)).unwrap_or_else(|| icon_path(c))
+}
+
+/// Grava a miniatura (JPEG) uma vez por conteúdo, para o toast ler do disco.
+fn avatar_file(user_data: &Path, bytes: &[u8]) -> Option<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let name: String = Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let path = user_data.join("avatars").join(format!("{name}.jpg"));
+    if !path.exists() {
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        std::fs::write(&path, bytes).ok()?;
+    }
+    Some(path)
+}
+
+/// Resposta escrita no toast: envia pela rota de envio e, enviada, marca a conversa como lida.
+fn reply_from_toast(app: &AppHandle, id: &str, chat: &Value, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let Some(origin) = ctx(app).insts.lock().unwrap().get(id).and_then(|i| i.origin.clone()) else { return };
+    let jid = urlenc(chat["jid"].as_str().unwrap_or(""));
+    match post_json(&origin, &format!("/api/chats/{jid}/send"), &json!({ "text": text })) {
+        // Enviou: falha só no marcar como lida não vira "não enviada".
+        Ok(()) => {
+            if let Err(e) = post_json(&origin, &format!("/api/chats/{jid}/read"), &json!({})) {
+                eprintln!("Falha ao marcar como lida após responder: {e}");
+            }
+        }
+        Err(e) => failure(app, id, chat, format!("Mensagem não enviada para {}", chat["name"].as_str().unwrap_or("")), format!("{e} Texto: {text}")),
+    }
+}
+
 fn notify(app: &AppHandle, id: &str, chat: &Value, message: &Value) {
     let c = ctx(app);
     // Só mensagem recebida ao vivo, de conversa que não está arquivada nem silenciada.
-    if message["fromMe"] == true || chat["archived"] == true || chat["muted"] == true {
+    if !texts::should_notify(chat, message, now_ms()) {
         return;
     }
     if c.insts.lock().unwrap().get(id).is_some_and(|i| i.syncing) {
@@ -677,37 +784,49 @@ fn notify(app: &AppHandle, id: &str, chat: &Value, message: &Value) {
     let t = toast::Toast {
         title: with_account(&c, id, texts::title(chat, count)),
         body: texts::body(message["text"].as_str().unwrap_or(""), message["media"]["seconds"].as_f64(), prefs["notifyPreview"] == true),
-        icon: Some(icon_path(&c)),
+        icon: None,
         silent: prefs["notifySound"] != true,
         urgent,
         mark_read: true,
-        replace: c.toasts.lock().unwrap().get(&key).copied(),
+        reply: true,
+        chat: Some((id.to_string(), jid.clone())),
+        replace: None,
     };
     let (app2, id2, chat2) = (app.clone(), id.to_string(), chat.clone());
-    tauri::async_runtime::spawn_blocking(move || {
-        let c = ctx(&app2);
-        // Conversa lida durante a espera: este toast ficou obsoleto.
-        if c.counter.lock().unwrap().get(&format!("{id2}:{}", chat2["jid"].as_str().unwrap_or(""))) != count {
-            return;
-        }
-        let (a3, i3, c3) = (app2.clone(), id2.clone(), chat2.clone());
-        let shown = toast::show(t, move |action| {
-            let jid = c3["jid"].as_str().unwrap_or("").to_string();
-            match action {
-                Action::Open => open_chat(&a3, &i3, &jid),
-                Action::MarkRead => {
-                    let origin = ctx(&a3).insts.lock().unwrap().get(&i3).and_then(|i| i.origin.clone());
-                    let body = json!({});
-                    let path = format!("/api/chats/{}/read", urlenc(&jid));
-                    if let Some(Err(e)) = origin.map(|o| post_json(&o, &path, &body)) {
-                        failure(&a3, &i3, &c3, format!("Não foi possível marcar {} como lida", c3["name"].as_str().unwrap_or("")), e.to_string());
+    let state = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone());
+    tauri::async_runtime::spawn(async move {
+        let t = toast::Toast { icon: Some(chat_icon(&ctx(&app2), state, &jid).await), ..t };
+        tauri::async_runtime::spawn_blocking(move || {
+            let c = ctx(&app2);
+            // Mensagem mais nova, ou conversa lida durante a espera: este toast ficou obsoleto.
+            if c.counter.lock().unwrap().get(&key) != count {
+                return;
+            }
+            let t = toast::Toast { replace: c.toasts.lock().unwrap().get(&key).copied(), ..t };
+            let (a3, i3, c3) = (app2.clone(), id2.clone(), chat2.clone());
+            let shown = toast::show(t, move |action| {
+                let jid = c3["jid"].as_str().unwrap_or("").to_string();
+                match action {
+                    Action::Open => open_chat(&a3, &i3, &jid),
+                    Action::MarkRead => {
+                        let origin = ctx(&a3).insts.lock().unwrap().get(&i3).and_then(|i| i.origin.clone());
+                        let body = json!({});
+                        let path = format!("/api/chats/{}/read", urlenc(&jid));
+                        if let Some(Err(e)) = origin.map(|o| post_json(&o, &path, &body)) {
+                            failure(&a3, &i3, &c3, format!("Não foi possível marcar {} como lida", c3["name"].as_str().unwrap_or("")), e.to_string());
+                        }
+                    }
+                    // Fora da thread do toast: o envio espera a confirmação do servidor.
+                    Action::Reply(text) => {
+                        let (a4, i4, c4) = (a3.clone(), i3.clone(), c3.clone());
+                        tauri::async_runtime::spawn_blocking(move || reply_from_toast(&a4, &i4, &c4, text.trim()));
                     }
                 }
+            });
+            if let Some(n) = shown {
+                c.toasts.lock().unwrap().insert(key, n);
             }
         });
-        if let Some(n) = shown {
-            c.toasts.lock().unwrap().insert(format!("{id2}:{}", chat2["jid"].as_str().unwrap_or("")), n);
-        }
     });
 }
 
@@ -723,15 +842,21 @@ fn remind(app: &AppHandle, id: &str, chat: &Value, reminder: &Value) {
     let t = toast::Toast {
         title: with_account(&c, id, format!("Lembrete: {}", chat["name"].as_str().unwrap_or(""))),
         body: text.to_string(),
-        icon: Some(icon_path(&c)),
+        icon: None,
         silent,
         urgent: false,
         mark_read: false,
+        reply: false,
+        chat: None,
         replace: None,
     };
     let (app2, id2, jid) = (app.clone(), id.to_string(), chat["jid"].as_str().unwrap_or("").to_string());
-    tauri::async_runtime::spawn_blocking(move || {
-        toast::show(t, move |_| open_chat(&app2, &id2, &jid));
+    let state = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone());
+    tauri::async_runtime::spawn(async move {
+        let t = toast::Toast { icon: Some(chat_icon(&ctx(&app2), state, &jid).await), ..t };
+        tauri::async_runtime::spawn_blocking(move || {
+            toast::show(t, move |_| open_chat(&app2, &id2, &jid));
+        });
     });
 }
 
@@ -1179,6 +1304,8 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
                     silent: true,
                     urgent: false,
                     mark_read: false,
+                    reply: false,
+                    chat: None,
                     replace: None,
                 };
                 tauri::async_runtime::spawn_blocking(move || {
@@ -1270,6 +1397,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
     register_platform(&c);
     create_window(app)?;
     create_tray(app)?;
+    watch_resume(app.clone());
     let app = app.clone();
     // Contas sobem em tarefas do runtime: nada bloqueia o laço de eventos da janela.
     tauri::async_runtime::spawn(async move {
@@ -1308,6 +1436,27 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         u.spawn_loop();
     });
     Ok(())
+}
+
+/// Volta da suspensão (o `powerMonitor.on("resume")` do Electron): cada conta reconecta já, sem esperar
+/// o WhatsApp notar sozinho a conexão morta. Uma thread confere o relógio a cada 5 s; um salto bem maior
+/// que isso só acontece com o computador dormindo. Vale igual no Windows (S3 e Modern Standby) e no Linux,
+/// sem depender de mensagem de energia na janela.
+fn watch_resume(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last = now_ms();
+        loop {
+            std::thread::sleep(Duration::from_millis(policy::RESUME_TICK_MS));
+            let now = now_ms();
+            if policy::slept(last, now) {
+                let states: Vec<Shared> = ctx(&app).insts.lock().unwrap().values().filter_map(|i| i.state.clone()).collect();
+                for state in states {
+                    state.wa.wake(None); // None = "O computador voltou da suspensão." no diagnóstico
+                }
+            }
+            last = now;
+        }
+    });
 }
 
 fn main() {
