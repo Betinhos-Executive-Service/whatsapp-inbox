@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Chat, type Message } from "./api.ts";
 import { initials, normalize } from "./format.ts";
 import { Alert, Button, SearchBox } from "./ds/index.ts";
+import { exitAttrs, useClosing } from "./exit.tsx";
 
 /** Mesmo limite do WhatsApp para encaminhar de uma vez. */
 export const MAX_FORWARD = 5;
@@ -29,6 +30,7 @@ export function ChatPicker({ title, preview, max, filter, sendLabel, onClose, on
   const [error, setError] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const closing = useClosing();
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -39,9 +41,9 @@ export function ChatPicker({ title, preview, max, filter, sendLabel, onClose, on
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !sending) {
+      if (e.key === "Escape" && (closing || !sending)) {
         e.stopPropagation();
-        onClose();
+        if (!closing) onClose();
       }
       // Foco fica dentro do diálogo.
       if (e.key === "Tab" && panel.current) {
@@ -59,7 +61,7 @@ export function ChatPicker({ title, preview, max, filter, sendLabel, onClose, on
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, sending]);
+  }, [onClose, sending, closing]);
 
   const list = useMemo(() => {
     const q = normalize(query.trim());
@@ -86,7 +88,7 @@ export function ChatPicker({ title, preview, max, filter, sendLabel, onClose, on
   };
 
   return (
-    <div className="modal">
+    <div className="modal" {...exitAttrs(closing)}>
       <div className="modal__overlay" onClick={() => !sending && onClose()} />
       <div className="modal__panel surface forward-dialog" role="dialog" aria-modal="true" aria-labelledby="picker-title" ref={panel}>
         <div className="forward-dialog__head">

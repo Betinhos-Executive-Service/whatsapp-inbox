@@ -97,8 +97,9 @@ import { dayLabel, formatBrl, formatBuild, formatTime, formatTokens, initials, l
 const SettingsDrawer = lazy(() => import("./settings.tsx").then((m) => ({ default: m.SettingsDrawer })));
 import { UpdateDialog } from "./update.tsx";
 import { ForwardDialog } from "./forward.tsx";
+import { exitAttrs, Exit } from "./exit.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
-import { animate, DUR, EASE_OUT, EASE_SPRING, flipMoves, freshTail, useLinger } from "./motion.ts";
+import { animate, DUR, EASE_OUT, EASE_SPRING, flipMoves, freshTail, motionOff, useLinger } from "./motion.ts";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
 import { WaInline, WaLive, WaText } from "./wa-format.tsx";
 import { firstLink, toggleWa } from "./wa-text.ts";
@@ -168,10 +169,27 @@ function useToasts() {
 }
 
 function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) => void }) {
+  // Aviso que sai fica na pilha, na mesma posição, até a saída terminar (os outros não saltam antes).
+  const [leaving, setLeaving] = useState<{ toast: Toast; index: number }[]>([]);
+  const previous = useRef<Toast[]>(toasts);
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = toasts;
+    const live = new Set(toasts.map((t) => t.id));
+    const gone = before.map((toast, index) => ({ toast, index })).filter((x) => !live.has(x.toast.id));
+    if (!gone.length || motionOff()) return;
+    setLeaving((list) => [...list, ...gone]);
+    const ids = gone.map((x) => x.toast.id);
+    window.setTimeout(() => setLeaving((list) => list.filter((x) => !ids.includes(x.toast.id))), DUR.exit);
+  }, [toasts]);
+  const rows: { toast: Toast; closing: boolean }[] = toasts.map((toast) => ({ toast, closing: false }));
+  for (const x of [...leaving].sort((a, b) => a.index - b.index)) {
+    if (!rows.some((r) => r.toast.id === x.toast.id)) rows.splice(Math.min(x.index, rows.length), 0, { toast: x.toast, closing: true });
+  }
   return (
     <div className="toasts">
-      {toasts.map((t) => (
-        <div key={t.id} className={`toast toast--${t.kind}`} role={t.kind === "error" ? "alert" : "status"}>
+      {rows.map(({ toast: t, closing }) => (
+        <div key={t.id} className={`toast toast--${t.kind}`} role={t.kind === "error" ? "alert" : "status"} {...exitAttrs(closing)}>
           {t.kind === "error" ? <TriangleAlert size={18} aria-hidden /> : <CheckCircle2 size={18} aria-hidden />}
           <span>{t.text}</span>
           {t.action && (
@@ -922,7 +940,12 @@ function ChatList(props: {
         {messageQuery && <MessageHits hits={hits} chats={props.byJid} loading={hitsLoading} active={props.selected && props.focusId ? `${props.selected}/${props.focusId}` : null} onOpen={(jid, id) => props.onOpenAt(jid, id, messageQuery)} />}
       </div>
       {peek && peekChat && <ChatPeek key={peek.jid} chat={peekChat} anchor={peek.rect} />}
-      {menu && menuChat && <ChatItemMenu chat={menuChat} x={menu.x} y={menu.y} onChange={(patch) => props.onPatch(menuChat.jid, patch)} onClose={closeMenu} />}
+      <Exit value={menu && menuChat ? menu : null}>
+        {(m) => {
+          const c = props.byJid.get(m.jid);
+          return c && <ChatItemMenu chat={c} x={m.x} y={m.y} onChange={(patch) => props.onPatch(m.jid, patch)} onClose={closeMenu} />;
+        }}
+      </Exit>
       {fileDrag && !props.panel && (
         <div className="drag-guide" role="status">
           <Paperclip size={14} aria-hidden />
@@ -2602,6 +2625,10 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     return null;
   }, [menuAt, messages]);
   const closeMenu = useCallback(() => setMenuAt(null), []);
+  // Durante a saída o menu ainda se desenha: guarda o álbum para a lista de itens não mudar.
+  const albumKept = useRef<Message[] | null>(null);
+  if (menuAt) albumKept.current = menuAlbum;
+  const albumShown = menuAt ? menuAlbum : albumKept.current;
   const edit = useCallback((m: Message) => {
     setReplyTo(null);
     setEditing(m);
@@ -3034,26 +3061,35 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
           </div>
         )}
       </div>
-      {notesOpen && <NotesPanel chat={chat} onChat={onChat} notify={notify} onClose={() => setSide(null)} />}
-      {side === "profile" && profileTarget && <ProfilePanel target={profileTarget} chat={chat} connected={connected} onChat={onChat} onContact={onContact} notify={notify} onClose={() => setSide(null)} />}
+      <Exit value={notesOpen ? "notes" : side === "profile" && profileTarget ? "profile" : null}>
+        {(kind) =>
+          kind === "notes" ? (
+            <NotesPanel chat={chat} onChat={onChat} notify={notify} onClose={() => setSide(null)} />
+          ) : (
+            profileTarget && <ProfilePanel target={profileTarget} chat={chat} connected={connected} onChat={onChat} onContact={onContact} notify={notify} onClose={() => setSide(null)} />
+          )
+        }
+      </Exit>
       </div>
-      {menuAt && (
+      <Exit value={menuAt}>
+        {(at) => (
         <MessageMenu
-          at={menuAt}
+          at={at}
           canAct={connected}
-          hasText={!menuAt.message.deleted && !!captionOf(menuAt.message, splitAuthor(menuAt.message, chat.isGroup).body)}
-          album={menuAlbum}
+          hasText={!at.message.deleted && !!captionOf(at.message, splitAuthor(at.message, chat.isGroup).body)}
+          album={albumShown}
           author={
-            chat.isGroup && !menuAt.message.fromMe && menuAt.message.sender
-              ? { jid: menuAt.message.sender, name: splitAuthor(menuAt.message, true).author ?? "participante" }
+            chat.isGroup && !at.message.fromMe && at.message.sender
+              ? { jid: at.message.sender, name: splitAuthor(at.message, true).author ?? "participante" }
               : null
           }
-          pinned={chat.pins.some((p) => p.id === menuAt.message.id && p.until > Date.now())}
-          canPrivateReply={chat.isGroup && !menuAt.message.fromMe && !!menuAt.message.sender}
+          pinned={chat.pins.some((p) => p.id === at.message.id && p.until > Date.now())}
+          canPrivateReply={chat.isGroup && !at.message.fromMe && !!at.message.sender}
           actions={{ onReply: reply, onReact: react, onCopy: copy, onCopyMedia: copyFile, onCopyFiles: copyFiles, onView: viewMedia, onEditImage: (m) => void editImage(m), onForward: forward, onEdit: edit, onDelete: askDelete, onAuthor: showAuthor, onStar: (m) => void star(m), onPin: (m, seconds) => void pin(m, seconds), onPrivateReply, onSelect: startSelect, onInfo: setInfoFor, onSticker: (m) => void stickerFromMessage(m) }}
           onClose={closeMenu}
         />
-      )}
+        )}
+      </Exit>
       {imageEditing && (
         <ImageEditor
           key={imageEditing.seq}
@@ -3067,44 +3103,55 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
           }}
         />
       )}
-      {forwarding && (
-        <ForwardDialog
-          messages={forwarding}
-          onClose={() => setForwarding(null)}
-          onDone={(to) => {
-            const n = forwarding.length;
-            setForwarding(null);
-            setSelected(null);
-            const names = to.map((c) => c.name).join(", ");
-            notify("success", n === 1 ? `Mensagem encaminhada para ${names}.` : `${n} mensagens encaminhadas para ${names}.`);
-          }}
-        />
-      )}
-      {pickingContact && (
-        <ContactPicker
-          to={chat}
-          onClose={() => setPickingContact(false)}
-          onDone={(n) => {
-            setPickingContact(false);
-            notify("success", n === 1 ? "Contato enviado." : `${n} contatos enviados.`);
-          }}
-        />
-      )}
-      {composeDialog === "poll" && <PollDialog onClose={() => setComposeDialog(null)} onSend={async (poll) => onChat(await api.sendPoll(chat.jid, poll))} />}
-      {composeDialog === "location" && <LocationDialog onClose={() => setComposeDialog(null)} onSend={async (place) => onChat(await api.sendLocation(chat.jid, place))} />}
-      {composeDialog === "sticker" && <StickerDialog onClose={() => setComposeDialog(null)} onSend={async (from) => onChat(await api.sendSticker(chat.jid, from))} />}
-      {composeDialog === "camera" && (
-        <CameraDialog
-          onClose={() => setComposeDialog(null)}
-          onDone={(file) => {
-            // A foto passa pelo editor (cortar, desenhar) e cai na bandeja, como "Editar e enviar".
-            setComposeDialog(null);
-            setImageEditing({ file, attachmentId: null, seq: Date.now() });
-          }}
-        />
-      )}
+      <Exit value={forwarding}>
+        {(list) => (
+          <ForwardDialog
+            messages={list}
+            onClose={() => setForwarding(null)}
+            onDone={(to) => {
+              const n = list.length;
+              setForwarding(null);
+              setSelected(null);
+              const names = to.map((c) => c.name).join(", ");
+              notify("success", n === 1 ? `Mensagem encaminhada para ${names}.` : `${n} mensagens encaminhadas para ${names}.`);
+            }}
+          />
+        )}
+      </Exit>
+      <Exit value={pickingContact}>
+        {() => (
+          <ContactPicker
+            to={chat}
+            onClose={() => setPickingContact(false)}
+            onDone={(n) => {
+              setPickingContact(false);
+              notify("success", n === 1 ? "Contato enviado." : `${n} contatos enviados.`);
+            }}
+          />
+        )}
+      </Exit>
+      <Exit value={composeDialog}>
+        {(kind) =>
+          kind === "poll" ? (
+            <PollDialog onClose={() => setComposeDialog(null)} onSend={async (poll) => onChat(await api.sendPoll(chat.jid, poll))} />
+          ) : kind === "location" ? (
+            <LocationDialog onClose={() => setComposeDialog(null)} onSend={async (place) => onChat(await api.sendLocation(chat.jid, place))} />
+          ) : kind === "sticker" ? (
+            <StickerDialog onClose={() => setComposeDialog(null)} onSend={async (from) => onChat(await api.sendSticker(chat.jid, from))} />
+          ) : (
+            <CameraDialog
+              onClose={() => setComposeDialog(null)}
+              onDone={(file) => {
+                // A foto passa pelo editor (cortar, desenhar) e cai na bandeja, como "Editar e enviar".
+                setComposeDialog(null);
+                setImageEditing({ file, attachmentId: null, seq: Date.now() });
+              }}
+            />
+          )
+        }
+      </Exit>
       {deleting && <DeleteDialog message={deleting} busy={false} onCancel={() => setDeleting(null)} onConfirm={(mode) => void confirmDelete(mode)} />}
-      {infoFor && <MessageInfoDialog m={infoFor} isGroup={chat.isGroup} onClose={() => setInfoFor(null)} />}
+      <Exit value={infoFor}>{(m) => <MessageInfoDialog m={m} isGroup={chat.isGroup} onClose={() => setInfoFor(null)} />}</Exit>
       {selected && (
         <SelectionBar
           count={selectedMessages.length}
@@ -3896,17 +3943,22 @@ function App() {
         </Suspense>
       )}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
-      {dialog === "new-group" && (
-        <NewGroupDialog
-          onClose={() => setDialog(null)}
-          onOpen={(chat) => {
-            setContactsOpen(false);
-            openTarget(chat);
-          }}
-        />
-      )}
-      {contactTarget && <ContactForm target={contactTarget} connected={online && connection.status === "conectado"} notify={push} onClose={() => setContactTarget(null)} />}
-      {dialog === "starred" && <StarredDialog chats={chats} onClose={() => setDialog(null)} onOpenAt={openAt} />}
+      <Exit value={dialog}>
+        {(kind) =>
+          kind === "new-group" ? (
+            <NewGroupDialog
+              onClose={() => setDialog(null)}
+              onOpen={(chat) => {
+                setContactsOpen(false);
+                openTarget(chat);
+              }}
+            />
+          ) : (
+            <StarredDialog chats={chats} onClose={() => setDialog(null)} onOpenAt={openAt} />
+          )
+        }
+      </Exit>
+      <Exit value={contactTarget}>{(target) => <ContactForm target={target} connected={online && connection.status === "conectado"} notify={push} onClose={() => setContactTarget(null)} />}</Exit>
       <UpdateDialog
         onShowVersions={() => {
           setSettingsTab("geral");

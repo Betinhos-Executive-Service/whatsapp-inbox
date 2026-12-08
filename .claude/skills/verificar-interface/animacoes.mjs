@@ -31,7 +31,8 @@ let failed = 0;
 
 function initScript() {
   // "Conectado" só na tela, e os ouvintes do SSE guardados para simular eventos do servidor.
-  const fix = (o) => { const c = o.connection ?? o; c.status = "conectado"; return o; };
+  // O estado que chega pelo fluxo de eventos também diz "conectado" e, no modo "app", "Reduzir animações" ligado.
+  const fix = (o) => { const c = o.connection ?? o; c.status = "conectado"; if (window.__appReduced && o.prefs) o.prefs.reduceMotion = true; return o; };
   const add = EventSource.prototype.addEventListener;
   window.__sse = {};
   EventSource.prototype.addEventListener = function (t, fn, ...r) {
@@ -72,11 +73,11 @@ function initScript() {
     if (!el || timing.iterations === Infinity || !(Number(timing.duration) > 1) || a.playState !== "running") return [];
     if (selector && !el.closest(selector)) return [];
     const props = [...new Set((a.effect.getKeyframes?.() ?? []).flatMap((k) => Object.keys(k)))].filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k));
-    return [{ el: `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}`, nome: a.animationName ?? a.transitionProperty ?? "script", props, ms: Number(timing.duration) }];
+    return [{ css: typeof CSSAnimation !== "undefined" && a instanceof CSSAnimation, el: `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}`, nome: a.animationName ?? a.transitionProperty ?? "script", props, ms: Number(timing.duration) }];
   });
 }
 
-async function open(name, { reduced = false } = {}) {
+async function open(name, { reduced = false, appReduced = false } = {}) {
   const ctx = await browser.newContext({
     viewport: { width: 1280, height: 800 }, locale: "pt-BR", colorScheme: "light",
     reducedMotion: reduced ? "reduce" : "no-preference",
@@ -87,8 +88,11 @@ async function open(name, { reduced = false } = {}) {
   p.on("console", (m) => { if (m.type() === "error" && !/api\/photo\//.test(m.location().url ?? "") && !/404/.test(m.text())) p.errors.push(m.text().slice(0, 200)); });
   p.on("response", (r) => { if (r.status() >= 500) p.errors.push(`${r.status()} ${r.url().slice(0, 120)}`); });
   p.on("pageerror", (e) => p.errors.push(String(e).slice(0, 200)));
+  if (appReduced) await p.addInitScript(() => { window.__appReduced = true; });
   await p.addInitScript(initScript);
-  await p.route("**/api/state", async (r) => { const res = await r.fetch(); const j = await res.json(); j.connection.status = "conectado"; await r.fulfill({ response: res, json: j }); });
+  // Sem WhatsApp (WA_DISABLED) o perfil responde 500; aqui ele vem vazio, como de um contato sem recado.
+  await p.route("**/api/profile/**", (r) => r.fulfill({ json: { about: null, aboutAt: null, blocked: false, group: null } }));
+  await p.route("**/api/state", async (r) => { const res = await r.fetch(); const j = await res.json(); j.connection.status = "conectado"; if (appReduced) j.prefs = { ...j.prefs, reduceMotion: true }; await r.fulfill({ response: res, json: j }); });
   // Mensagens "enviadas" nesta sessão: o servidor não as tem, então entram na releitura do fim da conversa.
   p.sent = [];
   await p.route(/\/api\/chats\/[^/]+\/messages$/, async (r) => {
@@ -265,6 +269,59 @@ async function scene(p, name, fn, { info = false } = {}) {
   for (const f of sample.lentos) console.log(`         quadro de ${f.ms} ms${f.etapa ? ` em "${f.etapa}"` : ""}${f.navegador.length ? ` · ${JSON.stringify(f.navegador)}` : " · sem quadro longo no navegador (espera de pintura, não de script)"}`);
 }
 
+// ---------- saídas animadas (cenário 8) ----------
+// Liga, dentro da página, o acompanhamento da saída do elemento `sel` (quadro a quadro): se ficou no DOM com
+// `data-closing`, quais propriedades animaram e quanto tempo levou para sair. Chame antes da tecla ou do clique.
+const watchExit = (p, sel) => p.evaluate((sel) => {
+  window.__exit = new Promise((done) => {
+    const t0 = performance.now();
+    const seen = { closing: false, props: new Set(), anims: 0, hit: null };
+    const step = () => {
+      const el = document.querySelector(sel);
+      const t = performance.now() - t0;
+      if (!el) return done({ gone: t, closing: seen.closing, anims: seen.anims, props: [...seen.props], hit: seen.hit });
+      if (el.matches("[data-closing]") || el.closest("[data-closing]") || el.querySelector("[data-closing]")) seen.closing = true;
+      for (const a of window.__anims(sel)) { if (!a.css) continue; seen.anims++; a.props.forEach((k) => seen.props.add(k)); }
+      // Quem está embaixo do centro do painel que sai: o painel não pode receber o clique.
+      if (seen.closing && !seen.hit) {
+        const r = el.getBoundingClientRect();
+        const top = document.elementFromPoint(Math.min(innerWidth - 2, r.x + r.width / 2), Math.min(innerHeight - 2, r.y + r.height / 2));
+        seen.hit = { dentro: !!top && el.contains(top), tag: top?.tagName?.toLowerCase() };
+      }
+      if (t > 1500) return done({ gone: null, closing: seen.closing, anims: seen.anims, props: [...seen.props], hit: seen.hit });
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}, sel);
+const exitResult = (p) => p.evaluate(() => window.__exit);
+const ALLOWED = ["transform", "opacity", "clipPath"];
+
+// Fecha `sel` com `how` (função que dispara o fechamento) e confere o que o cenário 8 pede.
+// `below` confere que um segundo Esc não fechou o que está por baixo; `focus` que o foco voltou ao botão.
+async function exitChecks(p, check, nome, sel, how, { below, focus } = {}) {
+  await p.evaluate((n) => window.__mark(`sair: ${n}`), nome);
+  await watchExit(p, sel);
+  await how();
+  // Durante a saída: mais um Esc.
+  await p.waitForTimeout(50);
+  await p.keyboard.press("Escape");
+  const r = await exitResult(p);
+  check(r.closing, `${nome}: continua no DOM com data-closing durante a saída`, r);
+  check(r.anims > 0 && (r.props.includes("opacity") || r.props.includes("transform")), `${nome}: animação de opacity/transform em curso`, r);
+  check(r.props.every((k) => ALLOWED.includes(k)), `${nome}: só transform, opacity e clip-path`, r.props);
+  check(r.gone !== null && r.gone <= 300 && r.gone >= 100, `${nome}: sai do DOM em até 300 ms (e não some de uma vez)`, r.gone);
+  check(r.hit && !r.hit.dentro, `${nome}: o clique no meio do painel não o alcança durante a saída`, r.hit);
+  if (below) check(await below(), `${nome}: Esc repetido não fechou o que está por baixo`);
+  if (focus) { await p.waitForTimeout(80); check(await focus(), `${nome}: o foco voltou para o botão que abriu`); }
+  return r;
+}
+const chatOpen = (p) => async () => (await p.locator(".message-row").count()) > 0 && (await p.locator(".chat-pane").count()) > 0;
+const settle = async (p, ms = 450) => { await p.waitForTimeout(ms); await p.evaluate(() => window.__framesStart()); };
+const focusIs = (p, selector) => async () => p.evaluate((s) => document.activeElement === document.querySelector(s), selector);
+const swallowToast = (p) => p.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.querySelector("button[aria-label='Fechar aviso']")?.click()));
+const exitScene = (nome, fn) => scene(p, `8 saídas animadas · ${nome}`, fn);
+
 // ---------- conversa e lista, com animações ligadas ----------
 let p = await open("animacoes");
 let jid = await openChat(p, "Mariana");
@@ -409,12 +466,198 @@ await scene(p, "7 abrir e fechar imagem", async (check) => {
   check(await p.evaluate(() => [...document.querySelectorAll("img[data-media-id]")].every((i) => getComputedStyle(i).visibility !== "hidden" && getComputedStyle(i).opacity === "1")), "nenhuma miniatura presa invisível");
 });
 
+// Cenário 8: modais, painéis, menus, seletor de emoji e avisos saem animados, sem clique nem tecla durante a saída.
+await p.locator(".chat-item", { hasText: "Carlos" }).first().click();
+await p.waitForSelector(".message-row");
+await p.waitForTimeout(500);
+const chatStill = chatOpen(p);
+
+await exitScene("Configurações", async (check) => {
+  const open = () => p.getByLabel("Abrir configurações").click();
+  await open();
+  await p.waitForSelector(".drawer__panel--settings");
+  await settle(p);
+  await exitChecks(p, check, "Configurações (Esc)", ".drawer", () => p.keyboard.press("Escape"), { below: chatStill, focus: focusIs(p, '[aria-label="Abrir configurações"]') });
+  await open();
+  await p.waitForSelector(".drawer__panel--settings");
+  await p.waitForTimeout(350);
+  await exitChecks(p, check, "Configurações (X)", ".drawer", () => p.getByLabel("Fechar configurações").click(), { below: chatStill });
+  await open();
+  await p.waitForSelector(".drawer__panel--settings");
+  await p.waitForTimeout(350);
+  await exitChecks(p, check, "Configurações (clique fora)", ".drawer", () => p.locator(".drawer__overlay").click({ position: { x: 8, y: 8 } }), { below: chatStill });
+  // Reabrir durante a saída.
+  await open();
+  await p.waitForSelector(".drawer__panel--settings");
+  await p.waitForTimeout(350);
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(70);
+  await p.evaluate(() => document.querySelector('[aria-label="Abrir configurações"]').click());
+  await p.waitForTimeout(500);
+  check((await p.locator(".drawer").count()) === 1 && (await p.locator(".drawer[data-closing]").count()) === 0, "Configurações: reabrir durante a saída deixa um painel só, aberto");
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(400);
+  check((await p.locator(".drawer").count()) === 0, "Configurações: fecha de novo depois de reaberta");
+  check(await p.evaluate(() => document.querySelectorAll("[data-closing], [inert]").length === 0), "nada preso com data-closing ou inert");
+});
+
+await exitScene("Notas", async (check) => {
+  const toggle = () => p.locator(".chat-pane__notes-toggle");
+  await toggle().click();
+  await p.waitForSelector(".notes");
+  await settle(p);
+  await exitChecks(p, check, "Notas (X)", ".notes", () => p.getByLabel("Fechar notas e lembretes").click(), { below: chatStill });
+  await toggle().click();
+  await p.waitForSelector(".notes");
+  await p.waitForTimeout(350);
+  // Reabrir durante a saída (o botão de notas na barra da conversa).
+  await p.getByLabel("Fechar notas e lembretes").click();
+  await p.waitForTimeout(70);
+  await p.evaluate(() => document.querySelector(".chat-pane__notes-toggle").click());
+  await p.waitForTimeout(450);
+  check((await p.locator(".notes").count()) === 1 && (await p.locator(".notes[data-closing]").count()) === 0, "Notas: reabrir durante a saída deixa um painel só, aberto");
+  await p.evaluate(() => document.querySelector(".chat-pane__notes-toggle").click());
+  await p.waitForTimeout(400);
+  check((await p.locator(".notes").count()) === 0, "Notas: fecha pelo botão da barra");
+});
+
+await exitScene("Perfil do contato", async (check) => {
+  await p.locator(".chat-pane__who").click();
+  await p.waitForSelector(".profile");
+  await settle(p);
+  await exitChecks(p, check, "Perfil (X)", ".profile", () => p.getByLabel("Fechar perfil").click(), { below: chatStill });
+  // Trocar de Perfil para Notas não deixa os dois na tela.
+  await p.locator(".chat-pane__who").click();
+  await p.waitForSelector(".profile");
+  await p.waitForTimeout(350);
+  await p.locator(".chat-pane__notes-toggle").click();
+  await p.waitForTimeout(60);
+  check((await p.locator(".notes").count()) === 1, "Perfil para Notas: um painel lateral só, sem sobrepor", await p.locator(".notes").count());
+  await p.locator(".chat-pane__notes-toggle").click();
+  await p.waitForTimeout(400);
+});
+
+await exitScene("Modal (favoritas)", async (check) => {
+  const open = () => p.getByLabel("Mensagens favoritas").click();
+  await open();
+  await p.waitForSelector(".modal");
+  await settle(p);
+  await exitChecks(p, check, "Modal (Esc)", ".modal", () => p.keyboard.press("Escape"), { below: chatStill, focus: focusIs(p, '[aria-label="Mensagens favoritas"]') });
+  await open();
+  await p.waitForSelector(".modal");
+  await p.waitForTimeout(350);
+  await exitChecks(p, check, "Modal (X)", ".modal", () => p.locator(".modal").getByLabel("Fechar").first().click());
+  await open();
+  await p.waitForSelector(".modal");
+  await p.waitForTimeout(350);
+  await exitChecks(p, check, "Modal (clique fora)", ".modal", () => p.locator(".modal__overlay").click({ position: { x: 8, y: 8 } }));
+  await open();
+  await p.waitForSelector(".modal");
+  await p.waitForTimeout(350);
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(70);
+  await p.evaluate(() => document.querySelector('[aria-label="Mensagens favoritas"]').click());
+  await p.waitForTimeout(500);
+  check((await p.locator(".modal").count()) === 1 && (await p.locator(".modal[data-closing]").count()) === 0, "Modal: reabrir durante a saída deixa um só, aberto");
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(400);
+  check((await p.locator(".modal").count()) === 0, "Modal: fecha de novo depois de reaberto");
+});
+
+await exitScene("Menu da conversa (lista)", async (check) => {
+  const item = () => p.locator(".chat-item").nth(2);
+  await item().click({ button: "right" });
+  await p.waitForSelector(".ctx-menu--chat");
+  await settle(p, 300);
+  await exitChecks(p, check, "Menu da conversa (Esc)", ".ctx-menu--chat", () => p.keyboard.press("Escape"), { below: chatStill });
+  await item().click({ button: "right" });
+  await p.waitForSelector(".ctx-menu--chat");
+  await p.waitForTimeout(300);
+  await exitChecks(p, check, "Menu da conversa (clique fora)", ".ctx-menu--chat", () => p.mouse.click(700, 700));
+  await item().click({ button: "right" });
+  await p.waitForSelector(".ctx-menu--chat");
+  await p.waitForTimeout(300);
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(70);
+  await p.locator(".chat-item").nth(3).click({ button: "right" });
+  await p.waitForTimeout(500);
+  check((await p.locator(".ctx-menu--chat").count()) === 1 && (await p.locator(".ctx-menu--chat[data-closing]").count()) === 0, "Menu da conversa: abrir outro durante a saída deixa um menu só, aberto");
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(400);
+});
+
+await exitScene("Menu da mensagem e aviso", async (check) => {
+  const bubble = () => p.locator(".bubble").last();
+  await bubble().click({ button: "right" });
+  await p.waitForSelector('[aria-label="Opções da mensagem"]');
+  await settle(p, 300);
+  await exitChecks(p, check, "Menu da mensagem (Esc)", '[aria-label="Opções da mensagem"]', () => p.keyboard.press("Escape"), { below: chatStill });
+  await bubble().click({ button: "right" });
+  await p.waitForSelector('[aria-label="Opções da mensagem"]');
+  await p.waitForTimeout(300);
+  await exitChecks(p, check, "Menu da mensagem (clique fora)", '[aria-label="Opções da mensagem"]', () => p.mouse.click(20, 780));
+  // Escolher um item: a ação roda na hora (aviso de cópia) e o menu sai animado.
+  await bubble().click({ button: "right" });
+  await p.waitForSelector('[aria-label="Opções da mensagem"]');
+  await p.waitForTimeout(300);
+  await p.evaluate(() => window.__mark("escolher Copiar"));
+  await watchExit(p, '[aria-label="Opções da mensagem"]');
+  await p.getByRole("menuitem", { name: "Copiar", exact: true }).click();
+  const sel = await exitResult(p);
+  check(sel.closing && sel.gone !== null && sel.gone <= 300, "Menu da mensagem: escolher um item também sai animado", sel);
+  await p.waitForSelector(".toast", { timeout: 1500 });
+  check((await p.locator(".toast").count()) >= 1, "a ação do item rodou na hora (o aviso apareceu)");
+  // Aviso: sai deslizando e esmaecendo.
+  await p.waitForTimeout(350);
+  await exitChecks(p, check, "Aviso (X)", ".toast", () => p.getByLabel("Fechar aviso").first().click(), { below: chatStill });
+  // Dois avisos: o que sai não leva o outro junto.
+  await p.evaluate(() => window.__mark("dois avisos"));
+  for (let i = 0; i < 2; i++) {
+    await bubble().click({ button: "right" });
+    await p.getByRole("menuitem", { name: "Copiar", exact: true }).click();
+    await p.waitForTimeout(450);
+  }
+  const before = await p.locator(".toast").count();
+  await p.getByLabel("Fechar aviso").first().click();
+  await p.waitForTimeout(60);
+  const mid = { total: await p.locator(".toast").count(), saindo: await p.locator(".toast[data-closing]").count() };
+  await p.waitForTimeout(350);
+  const after = await p.locator(".toast").count();
+  check(before >= 2 && mid.saindo === 1 && mid.total === before && after === before - 1, "Aviso: o que sai fica na pilha até acabar; o outro continua", { before, mid, after });
+  await swallowToast(p);
+  await p.waitForTimeout(400);
+  check((await p.locator(".toast").count()) === 0, "avisos todos fora do DOM");
+});
+
+await exitScene("Seletor de emoji", async (check) => {
+  const btn = () => p.locator('button[aria-label="Emojis"]');
+  await btn().click();
+  await p.waitForSelector(".emoji-picker");
+  await settle(p, 350);
+  await exitChecks(p, check, "Emoji (Esc)", ".emoji-picker", () => p.keyboard.press("Escape"), { below: chatStill });
+  await btn().click();
+  await p.waitForSelector(".emoji-picker");
+  await p.waitForTimeout(350);
+  await exitChecks(p, check, "Emoji (botão)", ".emoji-picker", () => btn().click());
+  // Reabrir durante a saída.
+  await btn().click();
+  await p.waitForSelector(".emoji-picker");
+  await p.waitForTimeout(350);
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(70);
+  await p.evaluate(() => document.querySelector('button[aria-label="Emojis"]').click());
+  await p.waitForTimeout(500);
+  check((await p.locator(".emoji-picker").count()) === 1 && (await p.locator(".emoji-picker[data-closing]").count()) === 0, "Emoji: reabrir durante a saída deixa um seletor só, aberto");
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(400);
+});
+
 const errors = [...p.errors];
 await close(p);
 
 // ---------- "Reduzir animações": nada pode rodar ----------
 for (const how of ["sistema", "app"]) {
-  p = await open(how === "sistema" ? "reduzido" : "reduzido-app", { reduced: how === "sistema" });
+  p = await open(how === "sistema" ? "reduzido" : "reduzido-app", { reduced: how === "sistema", appReduced: how === "app" });
   p.reduced = true;
   if (how === "app") await p.evaluate(() => { document.documentElement.dataset.motion = "reduced"; });
   jid = await openChat(p, "Mariana");
@@ -441,6 +684,28 @@ for (const how of ["sistema", "app"]) {
     const goneAt = await p.evaluate(() => new Promise((done) => { const t0 = performance.now(); const f = () => (document.querySelector(".viewer-shell") ? (performance.now() - t0 > 1000 ? done(null) : requestAnimationFrame(f)) : done(performance.now() - t0)); f(); }));
     check(viewer.length === 0, "visualizador: nenhuma animação ao abrir", viewer.slice(0, 5));
     check(goneAt !== null && goneAt <= 50, "visualizador: fecha na hora", goneAt);
+    // Configurações, um menu e um modal: abrem e fecham sem animação e saem na hora.
+    await p.getByLabel("Abrir configurações").click();
+    await p.waitForSelector(".drawer__panel--settings");
+    const settings = [];
+    for (let i = 0; i < 4; i++) { settings.push(...(await anims(p, ".drawer"))); await p.waitForTimeout(40); }
+    await watchExit(p, ".drawer");
+    await p.keyboard.press("Escape");
+    const sOut = await exitResult(p);
+    check(settings.length === 0, "configurações: nenhuma animação ao abrir", settings.slice(0, 5));
+    check(sOut.gone !== null && sOut.gone <= 100 && sOut.anims === 0 && !sOut.closing, "configurações: saem na hora, sem animação", sOut);
+    await p.locator(".chat-item").nth(2).click({ button: "right" });
+    await p.waitForSelector(".ctx-menu--chat");
+    await watchExit(p, ".ctx-menu--chat");
+    await p.keyboard.press("Escape");
+    const mOut = await exitResult(p);
+    check(mOut.gone !== null && mOut.gone <= 100 && mOut.anims === 0 && !mOut.closing, "menu: sai na hora, sem animação", mOut);
+    await p.getByLabel("Mensagens favoritas").click();
+    await p.waitForSelector(".modal");
+    await watchExit(p, ".modal");
+    await p.keyboard.press("Escape");
+    const dOut = await exitResult(p);
+    check(dOut.gone !== null && dOut.gone <= 100 && dOut.anims === 0 && !dOut.closing, "modal: sai na hora, sem animação", dOut);
   });
   errors.push(...p.errors);
   await close(p);

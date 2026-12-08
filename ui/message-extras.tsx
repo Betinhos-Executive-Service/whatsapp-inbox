@@ -1,3 +1,4 @@
+import { Exit } from "./exit.tsx";
 import { Check, CheckCheck, Clock, Copy, Pencil, Plus, SmilePlus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { EmojiPicker, rememberEmoji } from "./emoji.tsx";
@@ -179,15 +180,17 @@ export function ReactButton({ m, onReact, disabled }: { m: Message; onReact: (m:
           </button>
         </span>
       )}
-      {open && more && (
-        <EmojiPicker
-          onPick={(emoji) => {
-            rememberEmoji(emoji);
-            react(emoji);
-          }}
-          onClose={close}
-        />
-      )}
+      <Exit value={open && more}>
+        {() => (
+          <EmojiPicker
+            onPick={(emoji) => {
+              rememberEmoji(emoji);
+              react(emoji);
+            }}
+            onClose={close}
+          />
+        )}
+      </Exit>
     </span>
   );
 }

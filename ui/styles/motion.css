@@ -54,3 +54,24 @@
 /* O atraso dos botões de zoom não é zerado pelo "Reduzir animações": sem animação nenhuma ali. */
 :root[data-motion='reduced'] .viewer-shell[data-viewer-motion] .zoomable__controls { animation: none; }
 @media (prefers-reduced-motion: reduce) { .viewer-shell[data-viewer-motion] .zoomable__controls { animation: none; } }
+
+/* ===== Saídas ===== */
+/* Modais, gavetas, menus, seletor de emoji, painéis laterais e avisos fazem o inverso da entrada em
+ * 190 ms (ui/exit.tsx e useExit mantêm o elemento na tela até acabar; `inert` tira clique, foco
+ * e tecla). `forwards` segura o último quadro até o React desmontar. Estes seletores têm mais
+ * especificidade que os do app.css, então valem nos três estilos sem regra por estilo. */
+@keyframes motion-drawer-out { to { opacity: 0; transform: translateX(24px); } }
+@keyframes motion-picker-out { to { opacity: 0; transform: translateY(4px) scale(.95); } }
+@keyframes motion-toast-out { to { opacity: 0; transform: translateY(-10px); } }
+@keyframes motion-side-out { to { opacity: 0; transform: translateX(8px); } }
+.modal[data-closing] .modal__overlay,
+.drawer[data-closing] .drawer__overlay { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.modal[data-closing] .modal__panel,
+.drawer[data-closing] .drawer__panel--settings { animation: motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.drawer[data-closing] .drawer__panel:not(.drawer__panel--settings) { animation: motion-drawer-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.bt-menu__panel[data-closing] { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.emoji-picker[data-closing] { animation: motion-picker-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+/* O painel completo de emojis dentro do menu da mensagem não tem animação própria: sai com o menu. */
+.ctx-menu--emoji .emoji-picker[data-closing] { animation: none; }
+.notes[data-closing] { animation: motion-side-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.toast[data-closing] { animation: motion-toast-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
