@@ -246,6 +246,12 @@ jobs:
             if (-not $ok) { $erros += "O clique em $url não abriu o navegador." }
             if ($pagina -notlike '"http://127.0.0.1:*') { $erros += "O app saiu da página da conta para $pagina." }
           }
+          # Canal da ponte chamado direto, sem clique: separa "o clique não chegou" de "o app não abriu".
+          $ponte = & $js "window.__TAURI_INTERNALS__.invoke('bridge', { channel: 'app:open-url', args: 'https://example.com/link-ponte-ci' }).then(() => 'ok', (e) => 'ERRO ' + e)"
+          $okPonte = $false
+          for ($i = 0; $i -lt 15 -and -not $okPonte; $i++) { Start-Sleep -Seconds 1; $okPonte = & $abriu 'link-ponte-ci' }
+          "app:open-url direto: resposta $ponte; navegador aberto = $okPonte."
+          if (-not $okPonte) { $erros += "O canal app:open-url respondeu $ponte e não abriu o navegador." }
           Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*example.com*' -or $_.Name -like 'powershell*' } | ForEach-Object { "Processo: $($_.Name) $($_.CommandLine)" }
           New-Item -ItemType Directory -Force prova | Out-Null
           $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
