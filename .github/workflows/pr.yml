@@ -76,6 +76,13 @@ jobs:
           PLAYWRIGHT_CORE: ${{ runner.temp }}/pw
           QUADROS: relatar
         run: node .claude/skills/verificar-interface/animacoes.mjs "$PWD/prova/video" --so-medir
+      - name: Nitidez de imagem grande (antes e depois, escala 125%)
+        if: ${{ always() }}
+        env:
+          PLAYWRIGHT_CORE: ${{ runner.temp }}/pw
+        run: |
+          ANTES=1 node .claude/skills/verificar-interface/nitidez.mjs "$PWD/prova/nitidez"
+          node .claude/skills/verificar-interface/nitidez.mjs "$PWD/prova/nitidez"
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
