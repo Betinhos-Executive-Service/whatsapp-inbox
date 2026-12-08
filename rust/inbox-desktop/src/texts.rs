@@ -75,10 +75,24 @@ impl UnreadCounter {
     }
 }
 
+/// Conversa silenciada agora (`mutedUntil` no futuro; "para sempre" é um valor bem grande).
+pub fn is_muted(chat: &Value, now_ms: i64) -> bool {
+    chat["mutedUntil"].as_i64().is_some_and(|until| until > now_ms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn muted() {
+        assert!(is_muted(&json!({ "mutedUntil": 2_000 }), 1_000));
+        assert!(is_muted(&json!({ "mutedUntil": 8_640_000_000_000_000i64 }), 1_000));
+        assert!(!is_muted(&json!({ "mutedUntil": 500 }), 1_000));
+        assert!(!is_muted(&json!({ "mutedUntil": null }), 1_000));
+        assert!(!is_muted(&json!({}), 1_000));
+    }
 
     #[test]
     fn labels_and_privacy() {
