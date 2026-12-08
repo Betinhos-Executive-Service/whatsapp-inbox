@@ -259,6 +259,9 @@ fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
     let builder = with_devtools_port(WebviewBuilder::new(label(id), url))
         .initialization_script(BRIDGE)
         .background_color(Color(240, 240, 240, 255))
+        // Sem isto o Tauri pega o arquivo solto na janela (DragDropEvent, que o app não usa) e a página
+        // não recebe o `drop`: arrastar arquivo para a conversa não anexava nada no Windows.
+        .disable_drag_drop_handler()
         .on_navigation(move |u| {
             let ok = nav_allowed(u, port);
             if !ok {
