@@ -209,6 +209,52 @@ jobs:
           if ($ponte -notlike '"versão *') { $erros += "A página não consegue chamar o app: $ponte." }
           if ($erros) { throw ($erros -join ' ') }
           'Roda e teclado conferidos.'
+      - name: Clique em link abre o navegador padrão
+        shell: pwsh
+        run: |
+          # Clique real do mouse num link da conversa (target=_blank, como em ui/wa-format.tsx) e num link
+          # sem target: os dois têm de abrir o navegador padrão com o endereço (aparece na linha de comando).
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class L {
+            [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, int d, UIntPtr e);
+          }
+          '@
+          $h = (Get-Process -Name 'WhatsApp Inbox' | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1).MainWindowHandle
+          if (-not $h) { throw 'Janela do app não encontrada.' }
+          $js = { param($e) node scripts/ci/webview-eval.mjs $e }
+          $r = New-Object L+R; [L]::GetWindowRect($h, [ref]$r) | Out-Null
+          $x = [int](($r.L + $r.Rt) / 2); $y = [int](($r.T + $r.B) / 2)
+          $abriu = { param($marca) @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$marca*" }).Count -gt 0 }
+          $erros = @()
+          foreach ($caso in @(@{ marca = 'link-blank-ci'; alvo = ' target=_blank rel="noopener noreferrer"' }, @{ marca = 'link-mesma-aba-ci'; alvo = '' })) {
+            $url = "https://example.com/$($caso.marca)"
+            & $js "document.getElementById('rolagem')?.remove(); document.getElementById('campo')?.remove(); document.getElementById('link-ci')?.remove(); document.body.insertAdjacentHTML('beforeend','<a id=link-ci href=$url$($caso.alvo) style=""position:fixed;inset:0;z-index:2147483647;background:#ffd;font-size:48px"">$url</a>'); 1" | Out-Null
+            [L]::SetForegroundWindow($h) | Out-Null
+            [L]::SetCursorPos($x, $y) | Out-Null
+            Start-Sleep -Seconds 1
+            [L]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [L]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+            $ok = $false
+            for ($i = 0; $i -lt 15 -and -not $ok; $i++) { Start-Sleep -Seconds 1; $ok = & $abriu $caso.marca }
+            $pagina = & $js "location.href"
+            "$($caso.marca): navegador aberto = $ok; página do app em $pagina."
+            if (-not $ok) { $erros += "O clique em $url não abriu o navegador." }
+            if ($pagina -notlike '"http://127.0.0.1:*') { $erros += "O app saiu da página da conta para $pagina." }
+          }
+          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*example.com*' -or $_.Name -like 'powershell*' } | ForEach-Object { "Processo: $($_.Name) $($_.CommandLine)" }
+          New-Item -ItemType Directory -Force prova | Out-Null
+          $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap($tela.Width, $tela.Height)
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
+          $img.Save("$PWD\prova\link.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          & $js "document.getElementById('link-ci')?.remove(); 1" | Out-Null
+          if ($erros) { throw ($erros -join ' ') }
+          'Links conferidos: os dois abriram o navegador padrão.'
       - name: Atualizar pelo botão do app (update:install-version)
         shell: pwsh
         run: |
