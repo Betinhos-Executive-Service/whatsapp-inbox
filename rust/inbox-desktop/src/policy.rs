@@ -8,6 +8,12 @@ pub fn own_origin(url: &url::Url, port: Option<u16>) -> bool {
     port.is_some() && url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port() == port
 }
 
+/// Endereço do servidor local de QUALQUER uma das contas (`ports`): o download passa por um tratador que
+/// no Linux é compartilhado entre as páginas, então não dá para saber de qual conta ele veio.
+pub fn local_origin(url: &url::Url, ports: &[u16]) -> bool {
+    url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port().is_some_and(|p| ports.contains(&p))
+}
+
 /// Microfone e câmera (gravar áudio) sem perguntar só para a página local da própria conta; qualquer
 /// outro endereço é negado. As demais permissões seguem o padrão do WebView.
 pub fn media_permission(kind: PermissionKind, url: Option<&url::Url>, port: Option<u16>) -> PermissionResponse {
@@ -73,6 +79,18 @@ mod tests {
         assert!(!slept(t, t));
         // Leitura que andou para trás não conta.
         assert!(!slept(t, (t.0 - 10, t.1 - 10)));
+    }
+
+    #[test]
+    fn local_origin_matches_any_account_port() {
+        let ports = [4100, 4200];
+        assert!(local_origin(&u("http://127.0.0.1:4100/api/backup"), &ports));
+        assert!(local_origin(&u("http://127.0.0.1:4200/media/x"), &ports));
+        assert!(!local_origin(&u("http://127.0.0.1:4300/"), &ports));
+        assert!(!local_origin(&u("http://127.0.0.1:4100/"), &[]));
+        assert!(!local_origin(&u("https://127.0.0.1:4100/"), &ports));
+        assert!(!local_origin(&u("http://localhost:4100/"), &ports));
+        assert!(!local_origin(&u("blob:http://127.0.0.1:4100/abc"), &ports));
     }
 
     #[test]
