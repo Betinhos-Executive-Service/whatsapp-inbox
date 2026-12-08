@@ -1305,7 +1305,7 @@ impl Inner {
             media_message(&spec, &file, up, ctx, false)
         };
         if let Some((remote, id)) = album {
-            associate_album(&mut message, remote, id);
+            associate_album(&mut message, remote, id, secret());
         }
         self.send_confirmed(jid, message, None).await
     }

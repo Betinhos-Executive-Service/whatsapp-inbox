@@ -2184,10 +2184,9 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       // A resposta (citação) vai só no primeiro.
       // Figurinha não leva legenda (o WhatsApp ignora): o texto vai no primeiro anexo que não é figurinha.
       const captionAt = attachments.findIndex((a) => !a.sticker);
-      // Álbum desligado: o WhatsApp não confirma o cabeçalho do álbum (timeout de 20 s) e as fotos não
-      // saem. Até corrigir, cada foto/vídeo vai um a um, como antes da v0.0.119.
-      const ALBUM_ENABLED = false;
-      const album = viewOnce || !ALBUM_ENABLED ? [] : attachments.filter((a) => !a.voice && !a.sticker && canViewOnce(a));
+      // 2+ fotos/vídeos vão como álbum (uma bolha no celular). Religado em 08/12/2026 no servidor Rust:
+      // cabeçalho confirmado em ~1,6 s e fotos agrupadas no celular (PR #188).
+      const album = viewOnce ? [] : attachments.filter((a) => !a.voice && !a.sticker && canViewOnce(a));
       if (album.length >= 2) {
         const files = await Promise.all(album.map((a) => fileToOutgoing(a.file, a === attachments[captionAt] && text ? text : undefined)));
         onChat(await api.sendAlbum(chat.jid, files, album[0] === attachments[0] ? mediaQuotedId : undefined));
