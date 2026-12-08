@@ -24,3 +24,10 @@
 @keyframes motion-pop-in { from { opacity: 0; transform: scale(.92); } }
 @keyframes motion-pop-out { to { opacity: 0; transform: scale(.96); } }
 @keyframes motion-bounce { from { transform: scale(.6); } }
+
+/* ===== Conversa ===== */
+/* Entrada e quique de balão, tique e subida das linhas são feitos por script (ui/motion.ts). */
+.messages__jump[data-closing] .jump-end { animation: motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.jump-end .count { animation: motion-bounce var(--bt-motion-spring) var(--bt-ease-spring); }
+.bubble { transform-origin: 0 100%; }
+.bubble--me { transform-origin: 100% 100%; }

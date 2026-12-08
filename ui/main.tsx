@@ -98,6 +98,7 @@ const SettingsDrawer = lazy(() => import("./settings.tsx").then((m) => ({ defaul
 import { UpdateDialog } from "./update.tsx";
 import { ForwardDialog } from "./forward.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
+import { animate, DUR, EASE_OUT, EASE_SPRING, freshTail, useLinger } from "./motion.ts";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
 import { WaInline, WaLive, WaText } from "./wa-format.tsx";
 import { firstLink, toggleWa } from "./wa-text.ts";
@@ -1561,6 +1562,17 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   // Botão "ir para o fim" e quantas mensagens chegaram abaixo enquanto se lia acima.
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const [newBelow, setNewBelow] = useState(0);
+  const [jumpShown, jumpClosing] = useLinger(messages && awayFromBottom ? true : null);
+  // Animação da conversa (ver o useLayoutEffect de rolagem): só o que chegou ao vivo no fim anima.
+  // Hora do último evento ao vivo (mensagem recebida ou envio): vale por 1 s, para um evento repetido
+  // que não muda a lista não deixar a marca ligada para uma releitura posterior.
+  const liveTail = useRef(0);
+  const shownIds = useRef<string[]>([]);
+  const shownHeight = useRef(0);
+  const tailAnims = useRef<Animation[]>([]);
+  const ackPops = useRef(new Set<string>());
+  const opened = useRef(false);
+  useEffect(() => () => tailAnims.current.forEach((a) => a.cancel()), []);
 
   /** Recarrega a lista em volta de uma mensagem antiga (busca, citação) e rola até ela. */
   const openAround = useCallback(
@@ -1686,6 +1698,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       const el = scroller.current;
       stickToBottom.current = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
       if (!stickToBottom.current && !m.fromMe) setNewBelow((n) => n + 1);
+      liveTail.current = performance.now();
       const late = m.fromMe ? claimed.current.get(m.id) : undefined;
       setMessages((list) => {
         if (!list || list.some((x) => x.id === m.id)) return list;
@@ -1701,6 +1714,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     const onUpdate = (e: Event) => {
       const m = (e as CustomEvent<Message>).detail;
       if (m.chatJid !== chat.jid) return;
+      const before = messagesRef.current?.find((x) => x.id === m.id);
+      if (before && m.ack !== null && (before.ack ?? 0) < m.ack && !m.deleted) ackPops.current.add(m.id);
       setMessages((list) => {
         const old = list?.find((x) => x.id === m.id);
         if (!list || !old) return list;
@@ -1770,6 +1785,9 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !messages) return;
+    const live = performance.now() - liveTail.current < 1000;
+    liveTail.current = 0;
+    let stuck = false;
     if (pendingFocus.current) {
       const id = pendingFocus.current;
       pendingFocus.current = null;
@@ -1785,8 +1803,56 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       keepOffset.current = null;
     } else if (stickToBottom.current) {
       el.scrollTop = el.scrollHeight;
+      stuck = true;
     }
+    const ids = messages.map((m) => m.id);
+    const grew = el.scrollHeight - shownHeight.current;
+    const fresh = live && stuck ? freshTail(shownIds.current, ids) : [];
+    shownIds.current = ids;
+    shownHeight.current = el.scrollHeight;
+    if (!opened.current) {
+      // Abrir a conversa: o conjunto entra junto, uma vez; nenhum balão anima sozinho.
+      opened.current = true;
+      animate(el, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: EASE_OUT });
+    } else if (fresh.length) {
+      enterTail(el, fresh, grew);
+    }
+    for (const id of ackPops.current) {
+      const ack = el.querySelector(`[data-message-id="${CSS.escape(id)}"] .bubble__ack`);
+      animate(ack, [{ transform: "scale(.6)" }, { transform: "none" }], { duration: DUR.spring, easing: EASE_SPRING });
+    }
+    ackPops.current.clear();
   }, [messages]);
+
+  /** Balão novo no fim: cresce do canto dele e as linhas visíveis sobem deslizando o que a lista cresceu. */
+  const enterTail = (el: HTMLElement, fresh: string[], grew: number) => {
+    const rows = el.querySelectorAll<HTMLElement>(".message-row");
+    const top = el.getBoundingClientRect().top;
+    // Chegou com a subida anterior em andamento: parte de onde as linhas estão agora, sem salto nem fila.
+    let carry = 0;
+    const last = tailAnims.current.find((a) => a.playState === "running" && a.effect instanceof KeyframeEffect && (a.effect.target as HTMLElement | null)?.classList.contains("message-row"));
+    const lastTarget = last && ((last.effect as KeyframeEffect).target as HTMLElement | null);
+    if (lastTarget?.isConnected) carry = new DOMMatrixReadOnly(getComputedStyle(lastTarget).transform).m42;
+    tailAnims.current.forEach((a) => a.cancel());
+    tailAnims.current = [];
+    const h = Math.min(160, Math.max(0, grew) + carry);
+    const freshSet = new Set(fresh);
+    const opts = { duration: DUR.enter, easing: EASE_OUT };
+    for (let i = rows.length - 1, n = 0; i >= 0 && n < 25; i--, n++) {
+      const row = rows[i]!;
+      if (row.getBoundingClientRect().bottom < top - h) break;
+      if (h > 0) {
+        const a = animate(row, [{ transform: `translateY(${h}px)` }, { transform: "none" }], opts);
+        if (a) tailAnims.current.push(a);
+      }
+      const id = row.dataset.messageId;
+      if (!id || !freshSet.has(id)) continue;
+      const bubble = row.querySelector<HTMLElement>(".bubble");
+      // Cresce do canto de baixo do lado dele (transform-origin em motion.css).
+      const a = animate(bubble, [{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }], opts);
+      if (a) tailAnims.current.push(a);
+    }
+  };
 
   // Abrir lê a conversa; com ela aberta, só mensagem nova lê de novo. Marcada como não lida no celular enquanto
   // aberta, fica marcada (ler na hora desfaria a marca no celular). Sem a pessoa olhando (janela atrás, em outra tela
@@ -1983,6 +2049,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     }
     if (reading.current) return notify("error", "Aguarde: o anexo ainda está sendo lido.");
     stickToBottom.current = true;
+    liveTail.current = performance.now();
     const quotedId = replyTo?.id;
     // Resposta em particular: a citada é do grupo; anexo e voz saem sem a citação.
     const quotedChat = replyTo && replyFrom ? replyFrom.jid : undefined;
@@ -2880,8 +2947,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
             autoTranslate={chat.autoTranslate}
           />
         )}
-        {messages && awayFromBottom && (
-          <div className="messages__jump">
+        {jumpShown && (
+          <div className="messages__jump" data-closing={jumpClosing || undefined}>
             <button
               type="button"
               className="jump-end"
@@ -2890,7 +2957,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
               onClick={() => void jumpToEnd()}
             >
               <ChevronDown size={20} aria-hidden />
-              {newBelow > 0 && <span className="count">{newBelow > 99 ? "99+" : newBelow}</span>}
+              {newBelow > 0 && <span key={newBelow} className="count">{newBelow > 99 ? "99+" : newBelow}</span>}
             </button>
           </div>
         )}
