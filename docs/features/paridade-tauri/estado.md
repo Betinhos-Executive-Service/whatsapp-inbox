@@ -1,13 +1,13 @@
 # Paridade do app Tauri com o Electron
 
 - Nível: 2 (vários comportamentos no desktop, servidor Rust e WhatsApp; remove uma função)
-- Etapa: 6 de 7 Revisar
-- Próximo passo: CI dos ajustes da revisão, qualidade-antes-do-pr, verificacao-manter e print das Configurações · sozinho
+- Etapa: 7 de 7 Entregar
+- Próximo passo: merge do #180 com CI verde (ok do Renan em 08/12) e QA do Renan no app Windows · Renan
 - Branch e PR: t3/paridade-tauri (de origin/main) · #180
 - Protótipo: sem protótipo
 - Go: 08/12/2026 por Renan (card)
 - PROD: ainda não
-- Atualizado: 08/12/2026 11:25
+- Atualizado: 08/12/2026 11:57
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -43,5 +43,12 @@
 - Aprovar com ajustes; corrigidos: download sem "Salvar como" da 2ª conta no Linux (WebContext compartilhado), arquivo existente apagado em falha (`.part`), diálogo sem janela-pai, aviso de sistema virando toast, conta nova sem broadcast, volta da suspensão por relógio de parede (agora relógios de boot × acordado), XML com caractere de controle, laço de reconexão a cada 30 s na suspensão da conta, registro MCP antigo `--mcp-server` visto como atual.
 - Ficou: pasta `avatars/` sem limpeza; corrida estreita toast × leitura; caminho com acento no `src` do toast sem prova no Windows.
 
+## Qualidade (qualidade-antes-do-pr, 08/12/2026)
+- Simplificação em 2 passadas (6de771b; 2ª sem mudanças). `/code-review high --fix`: 4 de 7 corrigidos (7c281bd): envio pelo toast com prazo de 120 s, suspensão limpa no vencimento e ao desvincular, foto do toast em `.part`, falha do `copy_settings` no log.
+- Ficaram (nits): texto do ban sem contagem regressiva; permissão de mídia pela página, não pelo frame (Tauri não expõe); volta da suspensão do PC reconecta mesmo com ban em curso.
+- Prints da interface (sessão cloud, seed fictício): sem botão Claude na conversa e nas Configurações; branch `prova-prints`, `pr180/`.
+
 ## Retro
--
+- Funcionou: provas reais no runner Windows (getUserMedia, diálogo "Salvar como", DoDragDrop, servidor local para links) pegaram o que teste unitário não pegaria.
+- Falhou: um ajuste da revisão (`local_ports`) quebrou o build (E0716) e só o CI viu, porque não se compila local. Ajuste em Rust que mexe em empréstimo de lock deve ir num commit pequeno, empurrado sozinho, para o CI apontar logo.
+- Falhou: o #182 corrigiu em paralelo o mesmo ponto (silenciadas) na main. Mudança já em andamento num PR aberto vale anotar no PR para outras sessões não refazerem.
