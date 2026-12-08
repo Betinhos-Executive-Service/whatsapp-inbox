@@ -1223,6 +1223,27 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
             }
             Ok(Value::Null)
         }
+        // Link da conversa (target=_blank, Ctrl+clique, botão do meio): a ponte intercepta o clique e abre por aqui.
+        "app:open-url" => {
+            // O ShellExecute do Windows roda na thread da janela (COM já iniciado), não na do comando assíncrono.
+            let url = args.as_str().unwrap_or("").to_string();
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err("Só links http ou https abrem no navegador.".into());
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            let a = app.clone();
+            app.run_on_main_thread(move || {
+                let _ = tx.send(a.opener().open_url(url, None::<&str>).map_err(|e| e.to_string()));
+            })
+            .map_err(|e| e.to_string())?;
+            blocking(Box::new(move || {
+                rx.recv_timeout(std::time::Duration::from_secs(15))
+                    .map_err(|_| "O app não respondeu ao abrir o link.".to_string())?
+                    .map_err(|e| format!("O navegador padrão não abriu o link. {e}"))?;
+                Ok(Value::Null)
+            }))
+            .await
+        }
         "shortcut" => {
             switch_by_index(&app, args.as_u64().unwrap_or(0) as usize);
             Ok(Value::Null)
@@ -1551,7 +1572,10 @@ fn main() {
             show_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        // Sem o script de cliques do plugin: ele cancelava todo link target=_blank e chamava
+        // plugin:opener|open_url, que as páginas das contas (origem remota) não têm permissão de usar,
+        // e o clique não fazia nada. A ponte (bridge.js → app:open-url) trata esses cliques.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         // Posição, tamanho e maximizado voltam como estavam (inclusive depois de atualizar). Sem VISIBLE:
         // quem decide se a janela aparece ao abrir continua sendo o app (início com o Windows abre na bandeja).
         // Só a janela principal: as do popup de atualização têm rótulo novo a cada vez e acumulariam no arquivo.
