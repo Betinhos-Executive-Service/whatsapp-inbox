@@ -1440,23 +1440,22 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
 }
 
 /// Volta da suspensão (o `powerMonitor.on("resume")` do Electron): cada conta reconecta já, sem esperar
-/// o WhatsApp notar sozinho a conexão morta. Uma thread confere o relógio a cada 5 s; um salto bem maior
-/// que isso só acontece com o computador dormindo. Vale igual no Windows (S3 e Modern Standby) e no Linux,
-/// sem depender de mensagem de energia na janela.
+/// o WhatsApp notar sozinho a conexão morta. Uma thread lê a cada 5 s dois relógios, um que conta o sono
+/// e outro que não (`platform::sleep_clocks`); a diferença crescer é a suspensão. A hora de parede fica
+/// de fora de propósito: NTP ou mudança manual da hora daria falso positivo e reconectaria tudo. Vale
+/// igual no Windows (S3 e Modern Standby) e no Linux, sem depender de mensagem de energia na janela.
 fn watch_resume(app: AppHandle) {
-    std::thread::spawn(move || {
-        let mut last = now_ms();
-        loop {
-            std::thread::sleep(Duration::from_millis(policy::RESUME_TICK_MS));
-            let now = now_ms();
-            if policy::slept(last, now) {
-                let states: Vec<Shared> = ctx(&app).insts.lock().unwrap().values().filter_map(|i| i.state.clone()).collect();
-                for state in states {
-                    state.wa.wake(None); // None = "O computador voltou da suspensão." no diagnóstico
-                }
+    let Some(mut last) = platform::sleep_clocks() else { return };
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(policy::RESUME_TICK_MS));
+        let Some(now) = platform::sleep_clocks() else { continue };
+        if policy::slept(last, now) {
+            let states: Vec<Shared> = ctx(&app).insts.lock().unwrap().values().filter_map(|i| i.state.clone()).collect();
+            for state in states {
+                state.wa.wake(None); // None = "O computador voltou da suspensão." no diagnóstico
             }
-            last = now;
         }
+        last = now;
     });
 }
 

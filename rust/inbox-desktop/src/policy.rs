@@ -17,14 +17,18 @@ pub fn media_permission(kind: PermissionKind, url: Option<&url::Url>, port: Opti
     if url.is_some_and(|u| own_origin(u, port)) { PermissionResponse::Allow } else { PermissionResponse::Deny }
 }
 
-/// Intervalo em que a thread confere o relógio, e a folga acima dele que só a suspensão explica.
+/// Intervalo em que a thread confere os relógios, e a folga acima dele que só a suspensão explica.
 pub const RESUME_TICK_MS: u64 = 5_000;
 const RESUME_GAP_MS: u64 = 30_000;
 
-/// Voltou da suspensão: o relógio andou bem mais que o intervalo em que a thread dormiu (com o
-/// computador dormindo ela não roda). Relógio acertado para trás não conta.
-pub fn slept(last_ms: u64, now_ms: u64) -> bool {
-    now_ms.saturating_sub(last_ms) > RESUME_TICK_MS + RESUME_GAP_MS
+/// Voltou da suspensão: entre duas leituras, o relógio que conta o sono (`boot`) andou bem mais que o que
+/// não conta (`awake`). Cada leitura é `(boot_ms, awake_ms)` de `platform::sleep_clocks`. Não usa a hora
+/// de parede: acerto de NTP ou mudança manual da hora não pode reconectar todas as contas. Thread
+/// atrasada anda nos dois relógios por igual e não conta.
+pub fn slept(last: (u64, u64), now: (u64, u64)) -> bool {
+    let boot = now.0.saturating_sub(last.0);
+    let awake = now.1.saturating_sub(last.1);
+    boot.saturating_sub(awake) > RESUME_GAP_MS
 }
 
 #[cfg(test)]
@@ -55,13 +59,20 @@ mod tests {
     }
 
     #[test]
-    fn resume_is_a_big_clock_jump() {
-        let t = 1_700_000_000_000;
-        assert!(!slept(t, t + RESUME_TICK_MS));
-        assert!(!slept(t, t + RESUME_TICK_MS + 20_000)); // thread atrasada, não suspensão
-        assert!(slept(t, t + 40_000));
-        assert!(slept(t, t + 8 * 3_600_000)); // a noite toda
-        assert!(!slept(t, t - 3_600_000)); // relógio acertado para trás
+    fn resume_is_sleep_clock_gap() {
+        let t = (1_000_000, 500_000);
+        // Passo normal e thread atrasada: os dois relógios andam juntos.
+        assert!(!slept(t, (t.0 + RESUME_TICK_MS, t.1 + RESUME_TICK_MS)));
+        assert!(!slept(t, (t.0 + 60_000, t.1 + 60_000)));
+        // Dormiu 40 s, 8 h: só o relógio do boot anda.
+        assert!(slept(t, (t.0 + 45_000, t.1 + RESUME_TICK_MS)));
+        assert!(slept(t, (t.0 + 8 * 3_600_000, t.1 + RESUME_TICK_MS)));
+        // Dormiu pouco (abaixo da folga): não reconecta.
+        assert!(!slept(t, (t.0 + 20_000, t.1 + RESUME_TICK_MS)));
+        // Hora de parede mudada não aparece aqui: relógios sem salto não disparam.
+        assert!(!slept(t, t));
+        // Leitura que andou para trás não conta.
+        assert!(!slept(t, (t.0 - 10, t.1 - 10)));
     }
 
     #[test]
