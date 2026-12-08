@@ -8,6 +8,12 @@ pub fn own_origin(url: &url::Url, port: Option<u16>) -> bool {
     port.is_some() && url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port() == port
 }
 
+/// Endereço do servidor local de QUALQUER uma das contas (`ports`): o download passa por um tratador que
+/// no Linux é compartilhado entre as páginas, então não dá para saber de qual conta ele veio.
+pub fn local_origin(url: &url::Url, ports: &[u16]) -> bool {
+    url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port().is_some_and(|p| ports.contains(&p))
+}
+
 /// Microfone e câmera (gravar áudio) sem perguntar só para a página local da própria conta; qualquer
 /// outro endereço é negado. As demais permissões seguem o padrão do WebView.
 pub fn media_permission(kind: PermissionKind, url: Option<&url::Url>, port: Option<u16>) -> PermissionResponse {
@@ -17,14 +23,18 @@ pub fn media_permission(kind: PermissionKind, url: Option<&url::Url>, port: Opti
     if url.is_some_and(|u| own_origin(u, port)) { PermissionResponse::Allow } else { PermissionResponse::Deny }
 }
 
-/// Intervalo em que a thread confere o relógio, e a folga acima dele que só a suspensão explica.
+/// Intervalo em que a thread confere os relógios, e a folga acima dele que só a suspensão explica.
 pub const RESUME_TICK_MS: u64 = 5_000;
 const RESUME_GAP_MS: u64 = 30_000;
 
-/// Voltou da suspensão: o relógio andou bem mais que o intervalo em que a thread dormiu (com o
-/// computador dormindo ela não roda). Relógio acertado para trás não conta.
-pub fn slept(last_ms: u64, now_ms: u64) -> bool {
-    now_ms.saturating_sub(last_ms) > RESUME_TICK_MS + RESUME_GAP_MS
+/// Voltou da suspensão: entre duas leituras, o relógio que conta o sono (`boot`) andou bem mais que o que
+/// não conta (`awake`). Cada leitura é `(boot_ms, awake_ms)` de `platform::sleep_clocks`. Não usa a hora
+/// de parede: acerto de NTP ou mudança manual da hora não pode reconectar todas as contas. Thread
+/// atrasada anda nos dois relógios por igual e não conta.
+pub fn slept(last: (u64, u64), now: (u64, u64)) -> bool {
+    let boot = now.0.saturating_sub(last.0);
+    let awake = now.1.saturating_sub(last.1);
+    boot.saturating_sub(awake) > RESUME_GAP_MS
 }
 
 #[cfg(test)]
@@ -55,13 +65,32 @@ mod tests {
     }
 
     #[test]
-    fn resume_is_a_big_clock_jump() {
-        let t = 1_700_000_000_000;
-        assert!(!slept(t, t + RESUME_TICK_MS));
-        assert!(!slept(t, t + RESUME_TICK_MS + 20_000)); // thread atrasada, não suspensão
-        assert!(slept(t, t + 40_000));
-        assert!(slept(t, t + 8 * 3_600_000)); // a noite toda
-        assert!(!slept(t, t - 3_600_000)); // relógio acertado para trás
+    fn resume_is_sleep_clock_gap() {
+        let t = (1_000_000, 500_000);
+        // Passo normal e thread atrasada: os dois relógios andam juntos.
+        assert!(!slept(t, (t.0 + RESUME_TICK_MS, t.1 + RESUME_TICK_MS)));
+        assert!(!slept(t, (t.0 + 60_000, t.1 + 60_000)));
+        // Dormiu 40 s, 8 h: só o relógio do boot anda.
+        assert!(slept(t, (t.0 + 45_000, t.1 + RESUME_TICK_MS)));
+        assert!(slept(t, (t.0 + 8 * 3_600_000, t.1 + RESUME_TICK_MS)));
+        // Dormiu pouco (abaixo da folga): não reconecta.
+        assert!(!slept(t, (t.0 + 20_000, t.1 + RESUME_TICK_MS)));
+        // Hora de parede mudada não aparece aqui: relógios sem salto não disparam.
+        assert!(!slept(t, t));
+        // Leitura que andou para trás não conta.
+        assert!(!slept(t, (t.0 - 10, t.1 - 10)));
+    }
+
+    #[test]
+    fn local_origin_matches_any_account_port() {
+        let ports = [4100, 4200];
+        assert!(local_origin(&u("http://127.0.0.1:4100/api/backup"), &ports));
+        assert!(local_origin(&u("http://127.0.0.1:4200/media/x"), &ports));
+        assert!(!local_origin(&u("http://127.0.0.1:4300/"), &ports));
+        assert!(!local_origin(&u("http://127.0.0.1:4100/"), &[]));
+        assert!(!local_origin(&u("https://127.0.0.1:4100/"), &ports));
+        assert!(!local_origin(&u("http://localhost:4100/"), &ports));
+        assert!(!local_origin(&u("blob:http://127.0.0.1:4100/abc"), &ports));
     }
 
     #[test]

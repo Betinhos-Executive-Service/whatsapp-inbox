@@ -278,7 +278,7 @@ fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
         // Gravar áudio: sem isto o WebView2 pergunta a cada vez; site externo nunca recebe a permissão.
         .on_permission_request(move |wv, kind| policy::media_permission(kind, wv.url().ok().as_ref(), port))
         .on_download(move |_, event| match event {
-            DownloadEvent::Requested { url, destination } => save_as(&a3, &url, destination, port),
+            DownloadEvent::Requested { url, destination } => save_as(&a3, &url, destination),
             _ => true,
         });
     let webview = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(100.0, 100.0));
@@ -299,16 +299,29 @@ fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
     layout(app);
 }
 
+/// Portas dos servidores locais das contas que estão no ar.
+fn local_ports(app: &AppHandle) -> Vec<u16> {
+    let insts = ctx(app).insts.lock().unwrap();
+    insts.values().filter_map(|i| i.origin.as_deref()).filter_map(|o| url::Url::parse(o).ok()?.port()).collect()
+}
+
 /// Download da página da conta (mídia, foto, backup): o WebView gravaria direto em Downloads. Aqui ele é
 /// cancelado e o "Salvar como" pergunta onde gravar; cancelar o diálogo cancela o download. O diálogo
 /// é o assíncrono, que não trava a janela (este tratador roda nela), e o arquivo vem de novo do servidor
 /// local na thread do diálogo. Outros endereços (blob:, data:) seguem o padrão do WebView.
-fn save_as(app: &AppHandle, url: &url::Url, dest: &Path, port: Option<u16>) -> bool {
-    if !policy::own_origin(url, port) {
+/// A origem é conferida contra as portas de TODAS as contas ativas, não a da página que registrou o
+/// tratador: no WebKitGTK todas as páginas dividem um WebContext e o primeiro tratador registrado (o da
+/// primeira conta) é quem decide por todas, então a porta capturada serviria só para a conta 1.
+fn save_as(app: &AppHandle, url: &url::Url, dest: &Path) -> bool {
+    if !policy::local_origin(url, &local_ports(app)) {
         return true;
     }
     let name = files::safe_file_name(&dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let mut d = app.dialog().file().set_title("Salvar como").set_file_name(&name);
+    // Com a janela como pai o diálogo não abre atrás dela nem solto (vários, se baixar de novo).
+    if let Some(w) = app.get_window("main") {
+        d = d.set_parent(&w);
+    }
     if let Some(dir) = dest.parent().filter(|p| p.is_dir()).map(Path::to_path_buf).or_else(|| app.path().download_dir().ok()) {
         d = d.set_directory(dir);
     }
@@ -316,21 +329,33 @@ fn save_as(app: &AppHandle, url: &url::Url, dest: &Path, port: Option<u16>) -> b
     d.save_file(move |picked| {
         let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return };
         if let Err(e) = download_to(&url, &path) {
-            let _ = std::fs::remove_file(&path);
             a.dialog().message(format!("Não foi possível salvar o arquivo.\n\n{e}")).title(PRODUCT).kind(MessageDialogKind::Error).show(|_| {});
         }
     });
     false
 }
 
+/// Baixa para `<destino>.part` e só no fim troca pelo destino: falha em qualquer ponto (HTTP ≠ 200,
+/// conexão recusada, disco cheio) apaga só o `.part` e nunca o arquivo que a pessoa escolheu sobrescrever.
 fn download_to(url: &str, path: &Path) -> anyhow::Result<()> {
-    let mut res = platform::http(Duration::from_secs(600)).get(url).call()?;
-    if res.status().as_u16() != 200 {
-        anyhow::bail!("HTTP {}", res.status().as_u16());
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let result = (|| -> anyhow::Result<()> {
+        let mut res = platform::http(Duration::from_secs(600)).get(url).call()?;
+        if res.status().as_u16() != 200 {
+            anyhow::bail!("HTTP {}", res.status().as_u16());
+        }
+        let mut file = std::fs::File::create(&part)?;
+        std::io::copy(&mut res.body_mut().as_reader(), &mut file)?;
+        file.sync_all()?;
+        std::fs::rename(&part, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
     }
-    let mut file = std::fs::File::create(path)?;
-    std::io::copy(&mut res.body_mut().as_reader(), &mut file)?;
-    Ok(())
+    result
 }
 
 async fn start_instance(app: AppHandle, account: Account) {
@@ -539,8 +564,15 @@ async fn add_new_account(app: AppHandle) {
 }
 
 /// Configurações (não as conversas) da conta de origem para a nova: tudo menos o que é do número, mais etiquetas e respostas rápidas.
+/// Quando isto roda o servidor da conta nova já subiu (`start_instance` terminou), então não basta
+/// gravar no banco: como o `importSettings` do Node, manda o broadcast "state" para a página que já
+/// estiver conectada mostrar as prefs copiadas. As prefs em si o servidor lê do banco a cada uso
+/// (`prefs::read`), e `apply_prefs` (tema, iniciar com o sistema) só vale para a conta principal, que a
+/// nova nunca é; por isso não há mais nada a aplicar.
 fn copy_settings(src: &Shared, dst: &Shared) {
-    let _ = inbox_server::prefs::copy_settings(&src.store, &dst.store);
+    if inbox_server::prefs::copy_settings(&src.store, &dst.store).is_ok() {
+        dst.broadcast("state", &dst.public_state());
+    }
 }
 
 fn rename_current(app: &AppHandle, id: &str, name: &str) {
@@ -1213,6 +1245,9 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
             let a = app.clone();
             let picked = tauri::async_runtime::spawn_blocking(move || {
                 let mut d = a.dialog().file().set_title("Exportar conversa").set_file_name(&name).add_filter(if zip { "Arquivo zip" } else { "Texto" }, if zip { &["zip"] } else { &["txt"] });
+                if let Some(w) = a.get_window("main") {
+                    d = d.set_parent(&w);
+                }
                 if let Ok(dir) = a.path().download_dir() {
                     d = d.set_directory(dir);
                 }
@@ -1440,23 +1475,22 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
 }
 
 /// Volta da suspensão (o `powerMonitor.on("resume")` do Electron): cada conta reconecta já, sem esperar
-/// o WhatsApp notar sozinho a conexão morta. Uma thread confere o relógio a cada 5 s; um salto bem maior
-/// que isso só acontece com o computador dormindo. Vale igual no Windows (S3 e Modern Standby) e no Linux,
-/// sem depender de mensagem de energia na janela.
+/// o WhatsApp notar sozinho a conexão morta. Uma thread lê a cada 5 s dois relógios, um que conta o sono
+/// e outro que não (`platform::sleep_clocks`); a diferença crescer é a suspensão. A hora de parede fica
+/// de fora de propósito: NTP ou mudança manual da hora daria falso positivo e reconectaria tudo. Vale
+/// igual no Windows (S3 e Modern Standby) e no Linux, sem depender de mensagem de energia na janela.
 fn watch_resume(app: AppHandle) {
-    std::thread::spawn(move || {
-        let mut last = now_ms();
-        loop {
-            std::thread::sleep(Duration::from_millis(policy::RESUME_TICK_MS));
-            let now = now_ms();
-            if policy::slept(last, now) {
-                let states: Vec<Shared> = ctx(&app).insts.lock().unwrap().values().filter_map(|i| i.state.clone()).collect();
-                for state in states {
-                    state.wa.wake(None); // None = "O computador voltou da suspensão." no diagnóstico
-                }
+    let Some(mut last) = platform::sleep_clocks() else { return };
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(policy::RESUME_TICK_MS));
+        let Some(now) = platform::sleep_clocks() else { continue };
+        if policy::slept(last, now) {
+            let states: Vec<Shared> = ctx(&app).insts.lock().unwrap().values().filter_map(|i| i.state.clone()).collect();
+            for state in states {
+                state.wa.wake(None); // None = "O computador voltou da suspensão." no diagnóstico
             }
-            last = now;
         }
+        last = now;
     });
 }
 

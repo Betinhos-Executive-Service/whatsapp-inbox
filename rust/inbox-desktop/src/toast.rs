@@ -160,8 +160,11 @@ fn action_of(arguments: &str, reply: Option<String>) -> Action {
     }
 }
 
+/// Também descarta o que o XML 1.0 não admite (controles exceto \t \n \r, U+FFFE e U+FFFF): um `\u{0}` ou
+/// `\u{1b}` no texto de uma mensagem faz o `LoadXml` falhar e o toast some.
 #[cfg(any(windows, test))]
 fn escape(s: &str) -> String {
+    let s: String = s.chars().filter(|c| !matches!(c, '\0'..='\x08' | '\x0b' | '\x0c' | '\x0e'..='\x1f' | '\u{fffe}' | '\u{ffff}')).collect();
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
@@ -193,6 +196,13 @@ fn xml(t: &Toast) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escape_drops_xml_invalid_controls() {
+        assert_eq!(escape("a\u{0}b\u{1b}c\u{8}d\u{b}e\u{c}f\u{1f}g\u{fffe}h"), "abcdefgh");
+        assert_eq!(escape("a\tb\nc\rd"), "a\tb\nc\rd");
+        assert_eq!(escape("<a & \"b\">\u{7}"), "&lt;a &amp; &quot;b&quot;&gt;");
+    }
 
     fn toast() -> Toast {
         Toast {
