@@ -547,7 +547,19 @@ fn prefs_partial(v: &Value) -> V<serde_json::Map<String, Value>> {
     if let Some(t) = o.opt_enum("theme", &["system", "light", "dark"])? {
         out.insert("theme".into(), Value::String(t));
     }
-    for k in ["useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona", "useClaudeAgent"] {
+    let styles: [(&str, &[&str]); 5] = [
+        ("uiStyle", &["classic", "minimal", "glass"]),
+        ("accent", &["blue", "green", "purple", "orange", "graphite"]),
+        ("textSize", &["small", "normal", "large"]),
+        ("density", &["comfortable", "compact"]),
+        ("corners", &["rounded", "square"]),
+    ];
+    for (k, allowed) in styles {
+        if let Some(t) = o.opt_enum(k, allowed)? {
+            out.insert(k.into(), Value::String(t));
+        }
+    }
+    for k in ["reduceMotion", "useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona", "useClaudeAgent"] {
         if let Some(b) = o.opt_bool(k)? {
             out.insert(k.into(), Value::Bool(b));
         }
@@ -609,5 +621,15 @@ mod tests {
         assert_eq!(base64_lenient("aGk="), b"hi");
         assert_eq!(pin(&json!({"id":"a","seconds":5})).err().unwrap().message, "Invalid input");
         assert_eq!(open_chat(&json!({})).err().unwrap().message, "Invalid input");
+    }
+
+    #[test]
+    fn prefs_de_aparencia_passam_e_invalidas_falham() {
+        let ok = prefs_partial(&json!({"uiStyle":"glass","accent":"graphite","textSize":"small","density":"compact","corners":"square","reduceMotion":true})).unwrap();
+        assert_eq!(ok["uiStyle"], "glass");
+        assert_eq!(ok["reduceMotion"], true);
+        assert_eq!(ok.len(), 6);
+        assert!(prefs_partial(&json!({"uiStyle":"neon"})).is_err());
+        assert!(prefs_partial(&json!({"density":"x"})).is_err());
     }
 }
