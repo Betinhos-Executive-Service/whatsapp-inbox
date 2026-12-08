@@ -150,6 +150,24 @@ pub fn group_stub(action: &G, actor: Option<&str>) -> Option<(i32, Vec<String>)>
     })
 }
 
+/// Foto de grupo trocada ou apagada. Não vem como aviso de grupo (`w:gp2`): o WhatsApp manda
+/// `<notification type="picture">` e a biblioteca entrega `PictureUpdate` com o grupo e quem trocou. Vira o stub
+/// GROUP_CHANGE_ICON que o Baileys montava (autor no participante, id da foto no parâmetro), e a ingestão
+/// apaga a foto guardada e grava "X mudou a foto do grupo". O `PictureUpdate` não traz o id da notificação:
+/// o aviso usa o id da foto (ou a hora, quando a foto foi apagada), então a mesma notificação reentregue não duplica.
+pub fn picture_stub(group: &str, author: Option<String>, picture_id: Option<&str>, at_secs: i64) -> WaMsg<'static> {
+    let picture_id = picture_id.filter(|p| !p.is_empty());
+    WaMsg {
+        remote_jid: group.to_owned(),
+        id: format!("icon-{}", picture_id.map_or_else(|| at_secs.to_string(), str::to_owned)),
+        participant: author,
+        timestamp: at_secs,
+        stub_type: Some(stub::ICON),
+        stub_params: picture_id.map(str::to_owned).into_iter().collect(),
+        ..Default::default()
+    }
+}
+
 /// Id do aviso: o da notificação; várias ações na mesma notificação ganham sufixo.
 pub fn stub_id(notification_id: Option<&str>, index: u32, group: &str, at_secs: i64) -> String {
     let base = match notification_id {
@@ -236,5 +254,17 @@ mod tests {
         assert_eq!(stub_id(Some("N1"), 0, "1-2@g.us", 9), "N1");
         assert_eq!(stub_id(Some("N1"), 2, "1-2@g.us", 9), "N1-2");
         assert_eq!(stub_id(None, 0, "1-2@g.us", 9), "1-2-9");
+    }
+
+    #[test]
+    fn foto_do_grupo_vira_aviso() {
+        let m = picture_stub("1-2@g.us", Some("7@lid".into()), Some("1733650000"), 9);
+        assert_eq!((m.remote_jid.as_str(), m.id.as_str(), m.participant.as_deref()), ("1-2@g.us", "icon-1733650000", Some("7@lid")));
+        assert_eq!((m.stub_type, m.stub_params.clone(), m.timestamp, m.from_me), (Some(stub::ICON), vec!["1733650000".to_string()], 9, false));
+        assert!(m.message.is_none());
+        // Foto apagada: sem id da foto, o aviso usa a hora e fica sem parâmetro (como o Baileys).
+        let removed = picture_stub("1-2@g.us", None, None, 9);
+        assert_eq!((removed.id.as_str(), removed.stub_params.len(), removed.participant), ("icon-9", 0, None));
+        assert_eq!(picture_stub("1-2@g.us", None, Some(""), 9).id, "icon-9");
     }
 }
