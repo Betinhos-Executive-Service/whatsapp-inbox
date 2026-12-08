@@ -1026,8 +1026,7 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
             }
             Ok(Value::Null)
         }
-        // Link da conversa (target=_blank): no Windows o WebView2 não entrega o pedido de nova janela
-        // ao `on_new_window`, e o clique não fazia nada. A ponte intercepta o clique e abre por aqui.
+        // Link da conversa (target=_blank, Ctrl+clique, botão do meio): a ponte intercepta o clique e abre por aqui.
         "app:open-url" => {
             // O ShellExecute do Windows roda na thread da janela (COM já iniciado), não na do comando assíncrono.
             let url = args.as_str().unwrap_or("").to_string();
@@ -1348,7 +1347,10 @@ fn main() {
             show_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        // Sem o script de cliques do plugin: ele cancelava todo link target=_blank e chamava
+        // plugin:opener|open_url, que as páginas das contas (origem remota) não têm permissão de usar,
+        // e o clique não fazia nada. A ponte (bridge.js → app:open-url) trata esses cliques.
+        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .invoke_handler(tauri::generate_handler![bridge])
         .setup(|app| setup(app.handle()).map_err(Into::into));
     let app = builder.build(tauri::generate_context!()).expect("falha ao iniciar o app");

@@ -53,7 +53,7 @@
   };
   Object.defineProperty(window, "desktop", { value: Object.freeze(desktop), enumerable: true });
   // Links externos (target=_blank, Ctrl+clique, botão do meio) abrem no navegador padrão pelo app.
-  // No Windows o pedido de nova janela do WebView2 não chega ao Rust e o clique não fazia nada.
+  // Substitui o script de cliques do tauri-plugin-opener (desligado em main.rs), que não tem permissão nas contas.
   const openLink = (e) => {
     if (e.defaultPrevented || (e.type === "click" && e.button !== 0) || (e.type === "auxclick" && e.button !== 1)) return;
     const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
