@@ -1,11 +1,11 @@
 # Paridade do app Tauri com o Electron
 
 - Nível: 2 (vários comportamentos no desktop, servidor Rust e WhatsApp; remove uma função)
-- Etapa: 4 de 7 Go
-- Próximo passo: card do Go · com Renan
+- Etapa: 5 de 7 Construir
+- Próximo passo: T1–T6 em subagentes · sozinho
 - Branch e PR: t3/paridade-tauri (de origin/main) · ainda não
 - Protótipo: sem protótipo
-- Go: pendente
+- Go: 08/12/2026 por Renan (card)
 - PROD: ainda não
 - Atualizado: 08/12/2026 10:20
 
