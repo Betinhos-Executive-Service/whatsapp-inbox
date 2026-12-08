@@ -368,6 +368,11 @@ async fn start_instance(app: AppHandle, account: Account) {
             if c.registry.lock().unwrap().accounts.first().map(|a| a.id.as_str()) == Some(id.as_str()) {
                 let info = inbox_server::mcp::McpInfo { port: state.port, token: state.token.clone(), account: id.clone(), pid: std::process::id() };
                 let _ = inbox_server::mcp::write_file(&c.user_data.join("mcp.json"), &info);
+                // Registro do Claude Code apontando para outro exe (ex.: pasta do Electron apagada): refaz, fora da janela.
+                let (entry, dir) = (inbox_server::mcp::McpEntry::for_current_exe(&c.user_data.join("mcp.json")), PathBuf::from(&account.data_dir));
+                tauri::async_runtime::spawn(async move {
+                    inbox_server::mcp::refresh_if_stale(entry.as_ref(), &dir).await;
+                });
                 apply_prefs(&app, &Value::Object(inbox_server::prefs::read(&state.store)));
             }
             let (app2, id2) = (app.clone(), id.clone());

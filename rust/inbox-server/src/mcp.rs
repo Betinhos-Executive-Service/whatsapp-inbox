@@ -25,9 +25,27 @@ impl McpEntry {
     /// O executável atual em modo MCP, apontando para o `mcp.json` dado. No AppImage o executável
     /// atual fica em `/tmp/.mount_*`, que some ao fechar: vale o próprio AppImage (`APPIMAGE`).
     pub fn for_current_exe(file: &Path) -> Option<Self> {
-        let exe = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).or_else(|| std::env::current_exe().ok())?;
+        let exe = exe_path(std::env::var_os("APPIMAGE"), std::env::current_exe().ok())?;
         Some(Self { command: exe.to_string_lossy().into_owned(), args: vec![MCP_ARG.into()], env: vec![("INBOX_MCP_FILE".into(), file.to_string_lossy().into_owned())] })
     }
+}
+
+/// Caminho que o Claude Code deve abrir: `APPIMAGE` (não vazio) vence o executável atual. Função pura, sem ler o ambiente.
+pub fn exe_path(appimage: Option<std::ffi::OsString>, current: Option<PathBuf>) -> Option<PathBuf> {
+    appimage.filter(|v| !v.is_empty()).map(PathBuf::from).or(current)
+}
+
+/// Há registro do servidor, mas apontando para outro comando (Electron apagado, AppImage movido): deve ser refeito.
+/// Sem registro nenhum, a pessoa nunca registrou: não registra sozinho.
+pub fn is_stale(output: &str, ok: bool, command: &str) -> bool {
+    is_registered(output, ok, None) && !is_registered(output, ok, Some(command))
+}
+
+/// Ao abrir o app: refaz o registro se estiver desatualizado. `true` quando refez.
+pub async fn refresh_if_stale(entry: Option<&McpEntry>, cwd: &Path) -> bool {
+    let (Some(entry), Some(bin)) = (entry, find_claude_bin()) else { return false };
+    let Ok(out) = ProcessRunner.run(&bin, &get_args(), "", cwd, TIMEOUT_MS).await else { return false };
+    is_stale(&out, true, &entry.command) && register(Some(entry), cwd).await.is_ok()
 }
 
 /// Nome antes de `-e`: a opção é variádica e engoliria o nome; `--` encerra as opções.
@@ -198,6 +216,27 @@ mod tests {
         assert!(!is_registered(antigo, true, Some("/home/r/Applications/WhatsApp-Inbox.AppImage")));
         let c = display_command(&entry(), "claude");
         assert!(c.starts_with("claude mcp add --scope user whatsapp-inbox -e \"INBOX_MCP_FILE=C:\\a b\\mcp.json\" -- \"C:\\Program Files"));
+    }
+
+    #[test]
+    fn registro_desatualizado() {
+        let atual = "/home/r/App.AppImage";
+        let antigo = "whatsapp-inbox:\n  Command: C:\\Users\\r\\AppData\\Local\\Programs\\whatsapp-inbox\\WhatsApp Inbox.exe\n  Args: x";
+        assert!(is_stale(antigo, true, atual));
+        assert!(!is_stale(&format!("whatsapp-inbox:\n  Command: {atual}\n  Args: mcp"), true, atual));
+        // Nunca registrado (ou claude falhou): não refaz sozinho.
+        assert!(!is_stale("No MCP server found", true, atual));
+        assert!(!is_stale("", false, atual));
+        assert!(!is_registered(antigo, true, Some(atual)));
+    }
+
+    #[test]
+    fn caminho_com_e_sem_appimage() {
+        let cur = Some(PathBuf::from("/tmp/.mount_x/app"));
+        assert_eq!(exe_path(Some("/home/r/A.AppImage".into()), cur.clone()), Some(PathBuf::from("/home/r/A.AppImage")));
+        assert_eq!(exe_path(None, cur.clone()), cur);
+        assert_eq!(exe_path(Some("".into()), cur.clone()), cur);
+        assert_eq!(exe_path(None, None), None);
     }
 
     #[test]
