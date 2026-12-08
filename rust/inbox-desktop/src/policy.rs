@@ -1,4 +1,5 @@
-//! Regras das páginas das contas (permissão de mídia, downloads): funções puras, para testar.
+//! Regras das páginas das contas (permissão de mídia, downloads) e da volta da suspensão: funções
+//! puras, para testar.
 
 use tauri::webview::{PermissionKind, PermissionResponse};
 
@@ -14,6 +15,16 @@ pub fn media_permission(kind: PermissionKind, url: Option<&url::Url>, port: Opti
         return PermissionResponse::Default;
     }
     if url.is_some_and(|u| own_origin(u, port)) { PermissionResponse::Allow } else { PermissionResponse::Deny }
+}
+
+/// Intervalo em que a thread confere o relógio, e a folga acima dele que só a suspensão explica.
+pub const RESUME_TICK_MS: u64 = 5_000;
+const RESUME_GAP_MS: u64 = 30_000;
+
+/// Voltou da suspensão: o relógio andou bem mais que o intervalo em que a thread dormiu (com o
+/// computador dormindo ela não roda). Relógio acertado para trás não conta.
+pub fn slept(last_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(last_ms) > RESUME_TICK_MS + RESUME_GAP_MS
 }
 
 #[cfg(test)]
@@ -41,6 +52,16 @@ mod tests {
         // O resto fica com o WebView.
         assert_eq!(media_permission(PermissionKind::Geolocation, Some(&own), Some(4100)), PermissionResponse::Default);
         assert_eq!(media_permission(PermissionKind::Notifications, Some(&u("https://example.com/")), Some(4100)), PermissionResponse::Default);
+    }
+
+    #[test]
+    fn resume_is_a_big_clock_jump() {
+        let t = 1_700_000_000_000;
+        assert!(!slept(t, t + RESUME_TICK_MS));
+        assert!(!slept(t, t + RESUME_TICK_MS + 20_000)); // thread atrasada, não suspensão
+        assert!(slept(t, t + 40_000));
+        assert!(slept(t, t + 8 * 3_600_000)); // a noite toda
+        assert!(!slept(t, t - 3_600_000)); // relógio acertado para trás
     }
 
     #[test]

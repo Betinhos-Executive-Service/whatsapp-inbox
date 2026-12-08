@@ -1327,6 +1327,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
     register_platform(&c);
     create_window(app)?;
     create_tray(app)?;
+    watch_resume(app.clone());
     let app = app.clone();
     // Contas sobem em tarefas do runtime: nada bloqueia o laço de eventos da janela.
     tauri::async_runtime::spawn(async move {
@@ -1365,6 +1366,27 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         u.spawn_loop();
     });
     Ok(())
+}
+
+/// Volta da suspensão (o `powerMonitor.on("resume")` do Electron): cada conta reconecta já, sem esperar
+/// o WhatsApp notar sozinho a conexão morta. Uma thread confere o relógio a cada 5 s; um salto bem maior
+/// que isso só acontece com o computador dormindo. Vale igual no Windows (S3 e Modern Standby) e no Linux,
+/// sem depender de mensagem de energia na janela.
+fn watch_resume(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last = now_ms();
+        loop {
+            std::thread::sleep(Duration::from_millis(policy::RESUME_TICK_MS));
+            let now = now_ms();
+            if policy::slept(last, now) {
+                let states: Vec<Shared> = ctx(&app).insts.lock().unwrap().values().filter_map(|i| i.state.clone()).collect();
+                for state in states {
+                    state.wa.wake(None); // None = "O computador voltou da suspensão." no diagnóstico
+                }
+            }
+            last = now;
+        }
+    });
 }
 
 fn main() {
