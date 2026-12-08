@@ -652,6 +652,120 @@ await exitScene("Seletor de emoji", async (check) => {
   await p.waitForTimeout(400);
 });
 
+// ---------- microinterações (cenário 9) ----------
+// Só animam na troca feita com a tela aberta; nada aqui pode rodar ao abrir a conversa ou a tela.
+const update = (p, m) => p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:update", { detail: m })), m);
+const script = (list) => list.filter((x) => !x.css);
+await p.route("**/star", (r) => r.fulfill({ json: { message: null, synced: true } }));
+await p.locator(".chat-item", { hasText: "Mariana" }).first().click();
+await p.waitForSelector(".message-row");
+await p.waitForTimeout(900);
+jid = (await p.evaluate(() => fetch("/api/chats").then((x) => x.json()))).find((c) => c.name.startsWith("Mariana")).jid;
+
+await scene(p, "9 microinterações · enviar e microfone", async (check) => {
+  const field = p.locator("textarea").first();
+  check((await anims(p, ".composer")).length === 0, "conversa aberta: nada animando no campo de resposta");
+  await p.evaluate(() => window.__mark("digitar a primeira letra"));
+  await field.pressSequentially("O");
+  await p.waitForTimeout(50);
+  const a = script(await anims(p, ".composer"));
+  check(a.some((x) => /^button/.test(x.el) && x.props.includes("transform")), "primeira letra: o botão Enviar entra com quique", a);
+  check(a.every((x) => x.props.every((k) => ALLOWED.includes(k))), "só transform, opacity e clip-path", a);
+  check((await p.locator(".composer button[type=submit]").count()) === 1 && (await p.locator(".composer__mic").count()) === 0, "um botão só no fim (enviar no lugar do microfone)");
+  await p.waitForTimeout(450);
+  await p.evaluate(() => window.__mark("continuar digitando"));
+  await field.pressSequentially("k, confirmado", { delay: 25 });
+  check(script(await anims(p, ".composer")).length === 0, "continuar digitando não anima o botão de novo (sem piscar por tecla)");
+  await p.evaluate(() => window.__mark("apagar tudo"));
+  await field.fill("");
+  await p.waitForTimeout(40);
+  const b = script(await anims(p, ".composer"));
+  check(b.some((x) => /^button/.test(x.el) && x.ms <= 160), "campo vazio: o microfone volta em até 160 ms", b);
+  await p.waitForTimeout(300);
+  check((await anims(p, ".composer")).length === 0, "nenhuma animação sobrando");
+});
+
+await scene(p, "9 microinterações · reação, favorita e fixada", async (check) => {
+  const m = message(jid, `REACT-${seq}`, "Pode reagir a esta mensagem.");
+  await p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:message", { detail: m })), m);
+  await p.waitForTimeout(700);
+  await p.evaluate(() => window.__mark("reação nova"));
+  const one = { ...m, reactions: [{ emoji: "👍", fromMe: false, name: "Mariana" }] };
+  await update(p, one);
+  await p.waitForTimeout(60);
+  const a = script(await anims(p, ".reactions"));
+  check(a.length === 1 && a[0].props.includes("transform"), "a reação nova quica", a);
+  await p.waitForTimeout(600);
+  check((await anims(p, ".reactions")).length === 0, "reação: nenhuma animação sobrando");
+  await update(p, { ...one, reactions: [...one.reactions, { emoji: "❤️", fromMe: true, name: "Você" }] });
+  await p.waitForTimeout(60);
+  const b = script(await anims(p, ".reactions"));
+  check(b.length === 1, "segunda reação: só a nova quica, a que já estava fica parada", b);
+  await p.waitForTimeout(600);
+
+  await p.evaluate(() => window.__mark("favoritar"));
+  await p.locator(".bubble", { hasText: "Pode reagir a esta mensagem." }).click({ button: "right" });
+  await p.getByRole("menuitem", { name: "Favoritar" }).click();
+  await p.waitForSelector(".bubble__star");
+  await p.waitForTimeout(40);
+  const c = script(await anims(p, ".bubble__star"));
+  check(c.length === 1 && c[0].props.includes("transform"), "a estrela da mensagem favoritada quica", c);
+  await p.waitForTimeout(700);
+  await swallowToast(p);
+
+  await p.evaluate(() => window.__mark("fixar conversa"));
+  const chats = await p.evaluate(() => fetch("/api/chats").then((x) => x.json()));
+  const shown = await p.locator(".chat-item").allInnerTexts();
+  const target = chats.find((c) => !c.pinnedAt && c.jid !== jid && shown.some((t) => t.includes(c.name)));
+  const flags = await p.locator(".chat-item__flag").count();
+  await p.evaluate((chat) => window.__sse.chat(chat), { ...target, pinnedAt: Date.now() });
+  await p.waitForTimeout(60);
+  const d = script(await anims(p, ".chat-item__flag"));
+  check((await p.locator(".chat-item__flag").count()) === flags + 1 && d.length === 1, "o alfinete da conversa fixada agora quica (os outros não)", { d, antes: flags, depois: await p.locator(".chat-item__flag").count(), alvo: target?.name });
+  await p.waitForTimeout(700);
+  await p.evaluate((chat) => window.__sse.chat(chat), target);
+  await p.waitForTimeout(500);
+});
+
+await scene(p, "9 microinterações · aba, selo de conexão e anexo", async (check) => {
+  await p.getByLabel("Abrir configurações").click();
+  await p.waitForSelector(".drawer__panel--settings");
+  await settle(p, 500);
+  check(script(await anims(p, ".drawer__body")).length === 0, "abrir as Configurações não anima o conteúdo da aba em separado");
+  await p.evaluate(() => window.__mark("trocar de aba"));
+  await p.getByRole("tab", { name: "Aparência" }).click();
+  await p.waitForTimeout(40);
+  const a = script(await anims(p, ".drawer__body"));
+  check(a.some((x) => /drawer__body/.test(x.el) && x.props.includes("opacity") && x.ms <= 220), "trocar de aba: o conteúdo entra em até 220 ms", a);
+  await p.waitForTimeout(350);
+  await p.keyboard.press("Escape");
+  await settle(p, 450);
+
+  await p.evaluate(() => window.__mark("selo de conexão"));
+  const { connection } = await p.evaluate(() => fetch("/api/state").then((x) => x.json()));
+  check((await anims(p, ".pill")).length === 0, "selo de conexão parado enquanto nada muda");
+  await p.evaluate((c) => window.__sse.connection(c), { ...connection, status: "reconectando" });
+  await p.waitForTimeout(50);
+  const b = script(await anims(p, ".pill"));
+  check(b.length >= 1 && b.every((x) => x.props.every((k) => ALLOWED.includes(k))), "o selo dá um toque quando o estado da conexão muda", b);
+  await p.waitForTimeout(350);
+  await p.evaluate((c) => window.__sse.connection(c), { ...connection, status: "conectado" });
+  await p.waitForTimeout(400);
+
+  await p.evaluate(() => window.__mark("anexo na bandeja"));
+  await p.locator(".composer input[type=file]").setInputFiles({ name: "voucher.png", mimeType: "image/png", buffer: PNGS["IMG-PAISAGEM"] });
+  await p.waitForSelector(".attachment");
+  const c = await anims(p, ".attachment");
+  check(c.some((x) => x.css && x.nome === "motion-pop-in"), "o anexo entra na bandeja animado", c);
+  await p.waitForTimeout(350);
+  await p.locator(".attachment button").last().click();
+  await p.waitForTimeout(300);
+  check((await p.locator(".attachment").count()) === 0, "anexo tirado da bandeja (nada foi enviado)");
+  // Barra de gravação e telas vazias: só a regra (gravar exige microfone, que o roteiro não usa).
+  const rules = await p.evaluate(() => ["recording", "empty"].map((cls) => { const el = document.body.appendChild(Object.assign(document.createElement("div"), { className: cls })); const n = getComputedStyle(el).animationName; el.remove(); return n; }));
+  check(rules.every((n) => n === "motion-fade-in"), "barra de gravação e telas vazias entram com esmaecer", rules);
+});
+
 const errors = [...p.errors];
 await close(p);
 
@@ -672,7 +786,17 @@ for (const how of ["sistema", "app"]) {
     const m = message(target.jid, `LIST-${seq}`, "Outra conversa, animações reduzidas.");
     await p.evaluate(({ m, chat }) => window.__sse.message({ message: m, chat }), { m, chat: { ...target, lastAt: m.at, lastText: m.text, unread: 1 } });
     await watch();
-    check(seen.length === 0, "nenhuma animação roda", seen.slice(0, 5));
+    await p.locator("textarea").first().pressSequentially("Oi");
+    await watch();
+    await p.locator("textarea").first().fill("");
+    await watch();
+    const r = message(jid, `REACT-${seq}`, "Reação com animações reduzidas.");
+    await p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:message", { detail: m })), r);
+    await p.waitForTimeout(100);
+    await p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:update", { detail: m })), { ...r, reactions: [{ emoji: "👍", fromMe: false, name: "Mariana" }] });
+    await watch();
+    check((await p.locator(".reaction").count()) >= 1, "a reação aparece mesmo sem animação");
+    check(seen.length === 0, "nenhuma animação roda (mensagem, lista, botão de enviar e reação)", seen.slice(0, 5));
     check(await atBottom(p), "a conversa termina rolada no fim");
     // Visualizador: abre e fecha sem animação nenhuma, e fecha na hora.
     await openWithMedia(p, "Carlos");
@@ -689,10 +813,12 @@ for (const how of ["sistema", "app"]) {
     await p.waitForSelector(".drawer__panel--settings");
     const settings = [];
     for (let i = 0; i < 4; i++) { settings.push(...(await anims(p, ".drawer"))); await p.waitForTimeout(40); }
+    await p.getByRole("tab", { name: "Aparência" }).click();
+    for (let i = 0; i < 3; i++) { settings.push(...(await anims(p, ".drawer"))); await p.waitForTimeout(40); }
     await watchExit(p, ".drawer");
     await p.keyboard.press("Escape");
     const sOut = await exitResult(p);
-    check(settings.length === 0, "configurações: nenhuma animação ao abrir", settings.slice(0, 5));
+    check(settings.length === 0, "configurações: nenhuma animação ao abrir nem ao trocar de aba", settings.slice(0, 5));
     check(sOut.gone !== null && sOut.gone <= 100 && sOut.anims === 0 && !sOut.closing, "configurações: saem na hora, sem animação", sOut);
     await p.locator(".chat-item").nth(2).click({ button: "right" });
     await p.waitForSelector(".ctx-menu--chat");

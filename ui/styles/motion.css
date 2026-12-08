@@ -75,3 +75,13 @@
 .ctx-menu--emoji .emoji-picker[data-closing] { animation: none; }
 .notes[data-closing] { animation: motion-side-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
 .toast[data-closing] { animation: motion-toast-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+
+/* ===== Microinterações ===== */
+/* Troca enviar/microfone, reação, estrela, alfinete, aba das Configurações e selo de conexão são
+ * feitos por script (usePulse em ui/motion.ts): só animam na troca, nunca ao abrir a tela. Aqui
+ * fica o que anima ao aparecer. */
+.attachment { animation: motion-pop-in var(--bt-motion-enter) var(--bt-ease-out); }
+.recording { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out); }
+.empty { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out); }
+.reaction { transition: transform var(--bt-duration-fast) var(--bt-ease-out); }
+.reaction:active { transform: scale(.94); }

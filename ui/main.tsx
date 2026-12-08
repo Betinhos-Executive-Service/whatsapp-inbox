@@ -99,7 +99,7 @@ import { UpdateDialog } from "./update.tsx";
 import { ForwardDialog } from "./forward.tsx";
 import { exitAttrs, Exit } from "./exit.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
-import { animate, DUR, EASE_OUT, EASE_SPRING, flipMoves, freshTail, motionOff, useLinger } from "./motion.ts";
+import { animate, DUR, EASE_OUT, EASE_SPRING, flipMoves, freshTail, motionOff, POP_IN, SWAP_IN, useLinger, usePulse } from "./motion.ts";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
 import { WaInline, WaLive, WaText } from "./wa-format.tsx";
 import { firstLink, toggleWa } from "./wa-text.ts";
@@ -234,9 +234,12 @@ function useSyncDone(connection: Connection): number | null {
 
 function ConnectionPill({ connection, online }: { connection: Connection; online: boolean }) {
   const syncDone = useSyncDone(connection);
+  const sync = syncBadge(connection, syncDone);
+  // O selo dá um toque quando o estado muda (o texto "Recebendo 12 mensagens" contando não conta).
+  const pill = usePulse<HTMLSpanElement>(!online ? "off" : sync ? `sync-${sync.tone}` : connection.status, SWAP_IN, { duration: DUR.enter, easing: EASE_OUT });
   if (!online) {
     return (
-      <span className="pill pill--danger">
+      <span ref={pill} className="pill pill--danger">
         <WifiOff size={14} aria-hidden /> App desligado
       </span>
     );
@@ -248,10 +251,9 @@ function ConnectionPill({ connection, online }: { connection: Connection; online
     reconectando: ["warning", "Reconectando"],
     desconectado: ["danger", "Desconectado"],
   };
-  const sync = syncBadge(connection, syncDone);
   if (sync) {
     return (
-      <span className={`pill pill--${sync.tone}`} role="status" title={sync.title}>
+      <span ref={pill} className={`pill pill--${sync.tone}`} role="status" title={sync.title}>
         {sync.icon === "spin" ? <LoaderCircle className="spin" size={14} aria-hidden /> : <Check size={14} aria-hidden />} {sync.label}
       </span>
     );
@@ -259,7 +261,7 @@ function ConnectionPill({ connection, online }: { connection: Connection; online
   const [tone, label] = map[connection.status];
   const busy = connection.status === "reconectando" || connection.status === "iniciando";
   return (
-    <span className={`pill pill--${tone}`} role="status">
+    <span ref={pill} className={`pill pill--${tone}`} role="status">
       {busy ? <LoaderCircle className="spin" size={14} aria-hidden /> : <span className="pill__dot" aria-hidden />} {label}
     </span>
   );
@@ -383,6 +385,8 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
     lastUnread.current = chat.unread;
     if (chat.unread > 0) animate(countEl.current, [{ transform: "scale(.6)" }, { transform: "none" }], { duration: DUR.spring, easing: EASE_SPRING });
   }, [chat.unread]);
+  // O alfinete quica quando a conversa acaba de ser fixada.
+  const pinEl = usePulse<SVGSVGElement>(!!chat.pinnedAt, POP_IN, { duration: DUR.spring, easing: EASE_SPRING });
   return (
     <li className="chat-row" data-drop-jid={chat.jid}>
       <button
@@ -417,7 +421,7 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
               priority && <span className="sr-only">Prioridade {PRIORITY_TEXT[priority]}.</span>
             )}
             {isMuted(chat) && <BellOff className="chat-item__flag" size={14} aria-label="Silenciada" />}
-            {chat.pinnedAt && <Pin className="chat-item__flag" size={14} aria-label="Fixada" />}
+            {chat.pinnedAt && <Pin ref={pinEl} className="chat-item__flag" size={14} aria-label="Fixada" />}
             <span className={`chat-item__time${chat.unread || chat.markedUnread ? " chat-item__time--unread" : ""}`}>{listTime(chat.lastAt)}</span>
           </span>
           <span className="chat-item__row">
@@ -1507,6 +1511,14 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     if (!fileDrag) setDragging(false);
   }, [fileDrag]);
   const recorder = useRecorder((text) => notify("error", text));
+  // O botão do fim troca entre microfone e enviar quando o campo ganha ou perde conteúdo (não a
+  // cada tecla): enviar entra com um quique curto, o microfone só reaparece.
+  const showSend = !!(recorder.recording || draft.trim() || attachments.length || sending);
+  const actionEl = usePulse<HTMLButtonElement>(
+    showSend,
+    showSend ? [{ transform: "scale(.8)" }, { transform: "none" }] : [{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "none" }],
+    showSend ? { duration: DUR.move, easing: EASE_SPRING } : { duration: 160, easing: EASE_OUT },
+  );
   // Anexos ainda sendo lidos: enviar antes mandaria a legenda sozinha, sem o arquivo.
   const reading = useRef(0);
   const mounted = useRef(true);
@@ -2549,6 +2561,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     async (m: Message) => {
       const starred = !m.starred;
       setMessages((list) => list && list.map((x) => (x.id === m.id ? { ...x, starred } : x)));
+      // A estrela quica só quando é marcada agora; as que já vêm com a conversa ficam paradas.
+      if (starred) requestAnimationFrame(() => animate(document.querySelector(`[data-message-id="${CSS.escape(m.id)}"] .bubble__star`), POP_IN, { duration: DUR.spring, easing: EASE_SPRING }));
       try {
         const { message, synced } = await api.star(chat.jid, m.id, starred);
         if (message) setMessages((list) => list && list.map((x) => (x.id === message.id ? message : x)));
@@ -3400,8 +3414,9 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         </div>
           </>
         )}
-        {recorder.recording || draft.trim() || attachments.length || sending ? (
+        {showSend ? (
           <Button
+            ref={actionEl}
             variant="primary"
             type={recorder.recording ? "button" : "submit"}
             onClick={recorder.recording ? () => void sendVoice() : undefined}
@@ -3412,7 +3427,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
             <span className="composer__label">Enviar</span>
           </Button>
         ) : (
-          <Button variant="primary" className="composer__mic" disabled={!connected} aria-label="Gravar mensagem de voz" title="Gravar mensagem de voz" icon={<Mic size={18} aria-hidden />} onClick={() => void recorder.start()} />
+          <Button ref={actionEl} variant="primary" className="composer__mic" disabled={!connected} aria-label="Gravar mensagem de voz" title="Gravar mensagem de voz" icon={<Mic size={18} aria-hidden />} onClick={() => void recorder.start()} />
         )}
       </form>
       {chat.aiUsage.calls > 0 && (

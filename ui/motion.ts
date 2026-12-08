@@ -2,7 +2,7 @@
 // "Reduzir animações" (data-motion e prefers-reduced-motion) zera transições e keyframes, mas
 // não alcança `element.animate`. Só `transform`, `opacity` e `clip-path` são animados (ficam no
 // compositor e não refazem o layout).
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 // Mesmos valores de `ui/styles/motion.css` (tests/motion.test.ts confere).
 export const DUR = { enter: 260, exit: 190, move: 320, spring: 450 } as const;
@@ -132,4 +132,25 @@ export function useLinger<T>(value: T | null | undefined | false, ms: number = D
   }, [live, held, ms, off]);
   if (live !== null) return [live, false];
   return off ? [null, false] : [held, held !== null];
+}
+
+/** Entrada curta de quem troca de conteúdo no mesmo lugar (aba, selo, botão). */
+export const SWAP_IN: Keyframe[] = [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }];
+/** Quique de detalhe pequeno que acabou de aparecer (reação, estrela, alfinete, botão de enviar). */
+export const POP_IN: Keyframe[] = [{ opacity: 0, transform: "scale(.4)" }, { opacity: 1, offset: 0.4 }, { transform: "none" }];
+
+/**
+ * Anima o elemento quando `key` muda, nunca na primeira vez que ele aparece: abrir a tela não
+ * mexe em nada, só a troca feita com ela aberta. Roda antes da pintura, então o conteúdo novo
+ * não pisca inteiro antes de animar.
+ */
+export function usePulse<E extends Element>(key: unknown, keyframes: Keyframe[], options: KeyframeAnimationOptions): RefObject<E | null> {
+  const el = useRef<E>(null);
+  const last = useRef(key);
+  useLayoutEffect(() => {
+    if (last.current === key) return;
+    last.current = key;
+    animate(el.current, keyframes, options);
+  });
+  return el;
 }

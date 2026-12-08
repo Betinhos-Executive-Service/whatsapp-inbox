@@ -1,4 +1,4 @@
-import { useLinger } from "./motion.ts";
+import { DUR, EASE_OUT, SWAP_IN, useLinger, usePulse } from "./motion.ts";
 import { exitAttrs } from "./exit.tsx";
 import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -576,6 +576,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   // Fechou: o painel fica na tela só até a saída terminar, sem receber clique nem tecla.
   const [shown, closing] = useLinger(open);
   const [tab, setTab] = useState<Tab>("geral");
+  // O conteúdo da aba entra subindo de leve ao trocar de aba (abrir as Configurações já anima a gaveta).
+  const tabBody = usePulse<HTMLDivElement>(tab, SWAP_IN, { duration: 200, easing: EASE_OUT });
   const [labels, setLabels] = useState<Label[]>(state.labels);
   const [aiText, setAiText] = useState("");
   const [savedAiText, setSavedAiText] = useState("");
@@ -793,7 +795,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
           ))}
         </div>
 
-        <div className="drawer__body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        <div ref={tabBody} className="drawer__body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
           {error && (
             <p className="alert alert--danger" role="alert">
               {error}

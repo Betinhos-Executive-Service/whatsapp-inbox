@@ -1,4 +1,5 @@
 import { Exit } from "./exit.tsx";
+import { animate, DUR, EASE_SPRING, POP_IN } from "./motion.ts";
 import { Check, CheckCheck, Clock, Copy, Pencil, Plus, SmilePlus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { EmojiPicker, rememberEmoji } from "./emoji.tsx";
@@ -35,6 +36,18 @@ const joinNames = (names: string[]) => (names.length <= 1 ? (names[0] ?? "") : `
  */
 export function ReactionList({ m, onReact }: { m: Message; onReact: (m: Message, emoji: string) => void }) {
   const [open, setOpen] = useState(false);
+  // Reação que chega com a conversa aberta quica; as que já vêm com a mensagem ficam paradas.
+  const list = useRef<HTMLUListElement>(null);
+  const seen = useRef<string | null>(null);
+  const emojis = [...new Set(m.reactions.map((r) => r.emoji))].join("\n");
+  useEffect(() => {
+    const before = seen.current?.split("\n");
+    seen.current = emojis;
+    if (!before) return;
+    for (const el of list.current?.querySelectorAll<HTMLElement>("[data-emoji]") ?? []) {
+      if (!before.includes(el.dataset.emoji!)) animate(el, POP_IN, { duration: DUR.spring, easing: EASE_SPRING });
+    }
+  }, [emojis]);
   if (!m.reactions.length) return null;
   const groups = new Map<string, { names: string[]; mine: boolean }>();
   for (const r of m.reactions) {
@@ -49,9 +62,9 @@ export function ReactionList({ m, onReact }: { m: Message; onReact: (m: Message,
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
       onKeyDown={(e) => e.key === "Escape" && setOpen(false)}
     >
-      <ul className="reactions" aria-label="Reações">
+      <ul ref={list} className="reactions" aria-label="Reações">
         {[...groups].map(([emoji, g]) => (
-          <li key={emoji}>
+          <li key={emoji} data-emoji={emoji}>
             <button
               type="button"
               className={`reaction${g.mine ? " reaction--mine" : ""}`}

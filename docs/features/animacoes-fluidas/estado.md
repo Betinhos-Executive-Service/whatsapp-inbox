@@ -2,12 +2,12 @@
 
 - Nível: 2 (várias telas, pedido amplo)
 - Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 7, microinterações · sozinho
+- Próximo passo: tarefa 8, prova no CI · sozinho
 - Branch e PR: t3/animacoes-fluidas-microinteracoes (da `main`) · ainda não
 - Protótipo: B Fluida com quique nos detalhes, escolhido em 08/12/2026 (`prototipos/b-fluida.html`; o quique vem do `c-expressiva.html`)
 - Go: 08/12/2026 06:53 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 08/12/2026 07:09
+- Atualizado: 08/12/2026 08:23
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -43,7 +43,7 @@ Falta:
 | 4 | Lista: linha desliza ao reordenar, contador com quique, esqueleto ao carregar (`ui/main.tsx`, `ui/chat-list.ts`) · Sonnet | 1, 2 | 5 | roteiro + teste puro dos deslocamentos | 4 | provado 08/12/2026 07:15: cenas 5 e 5b ok (máx 17 ms, p95 17 ms), contador quica, troca de aba e busca não animam, reduzido sem animação; esqueleto só com esmaecer, não exercitado no roteiro |
 | 5 | Visualizador: imagem cresce da miniatura e volta; galeria e foto de perfil (`ui/media.tsx`, `ui/zoomable-image.tsx`, `ui/gallery.tsx`) · Opus | 1, 2 | 7 | roteiro com mídia simulada + caso de borda do visualizador na `verificar-interface` | 4 | provado 08/12/2026 07:48: cena 7 ok em 12 rodadas seguidas (máx 17 ms, p95 17 ms); voo sai da miniatura e volta a ela, álbum sem distorcer, Esc no meio sem salto, foco volta, reduzido sem animação; vídeo só pelo plano B, sem vídeo real no teste |
 | 6 | Saídas: modais, Configurações, Notas, Perfil, menus, seletor de emoji e avisos (`ui/dialogs.tsx`, `ui/settings.tsx`, `ui/notes.tsx`, `ui/profile.tsx`, `ui/message-menu.tsx`, `ui/organize.tsx`, `ui/emoji.tsx`, `Toasts`) · Sonnet | 1, 2 | 8 | roteiro: sai animado, sem clique durante a saída, foco volta; `envio-falhas.mjs` passa | 4 | provado 08/12/2026 08:12: cena 8 ok em 3 rodadas (Configurações, Notas, Perfil, modal de favoritas, menus da conversa e da mensagem, emoji, avisos); saída roda nos três estilos; reduzido fecha na hora; `envio-falhas.mjs` roda igual. Sem cena própria: demais modais (mesmo mecanismo), painel de contatos, mídias da conversa |
-| 7 | Microinterações: enviar ↔ microfone, bandeja de anexos, reação, tique, estrela, seleção, abas de Configurações, estados vazios · Sonnet | 1, 2 | 9 | roteiro + prints | 4 | não provado |
+| 7 | Microinterações: enviar ↔ microfone, bandeja de anexos, reação, tique, estrela, seleção, abas de Configurações, estados vazios · Sonnet | 1, 2 | 9 | roteiro + prints | 4 | provado 08/12/2026 08:23: cena 9 ok em 3 rodadas (Enviar entra com quique na primeira letra e não pisca por tecla, microfone volta em até 160 ms; reação nova quica e a antiga fica parada; estrela e alfinete quicam só quando marcados agora; aba das Configurações em 200 ms; selo de conexão; anexo na bandeja), cena 10 cobre botão, reação e aba com animações reduzidas, `envio-falhas.mjs` até o fim, 333 testes. Tique já vinha da tarefa 3 e a barra de seleção já tinha entrada: sem mudança. Barra de gravação e telas vazias: só a regra de estilo conferida (gravar exige microfone) |
 | 8 | Prova no CI: job no `pr.yml` que roda o roteiro e guarda vídeo e medidas; passo novo na `verificar-interface` · Sonnet | 2 a 7 | 10, 11, 12 | job verde no PR, artefato com vídeo | 4 | não provado |
 
 Tarefas em sequência neste worktree (todas mexem em `ui/main.tsx` e no mesmo servidor de teste). Dependências instaladas aqui com Node 26 do nvm, sem baixar o Electron, porque animação só se acerta vendo rodar.
@@ -51,6 +51,9 @@ Tarefas em sequência neste worktree (todas mexem em `ui/main.tsx` e no mesmo se
 ## Pendências e fora de escopo
 - Prova no app instalado (Windows) e no AppImage (WebKitGTK): com o Renan, pelo instalador do PR.
 - Indicador "digitando", sons e View Transitions: fora de escopo.
+- Abrir o seletor de emoji custa ~60 ms de script num quadro (já era assim antes desta feature): não é animação; fica para um trabalho de desempenho.
+- Abrir conversa longa custa um quadro de ~70 ms na montagem (já era assim): idem.
+- Avisos que sobram não deslizam para o lugar do que saiu; saída da bandeja de anexos e da barra de gravação sem animação.
 
 ## Retro
 -
