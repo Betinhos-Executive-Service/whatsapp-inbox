@@ -26,7 +26,6 @@ static DEFAULTS: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::
         "useAiClassify": true,
         "usePriority": true,
         "usePersona": true,
-        "useClaudeAgent": true,
     });
     v.as_object().cloned().unwrap()
 });

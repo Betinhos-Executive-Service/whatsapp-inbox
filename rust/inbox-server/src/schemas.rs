@@ -502,10 +502,6 @@ pub fn ai_instructions(v: &Value) -> V<Option<String>> {
     }
 }
 
-pub fn agent_step(v: &Value) -> V<String> {
-    object(v)?.enumv("step", &["analisar", "agendar"])
-}
-
 pub fn draft(v: &Value) -> V<String> {
     Ok(object(v)?.opt_str("text", s().max(10000))?.unwrap_or_default())
 }
@@ -559,7 +555,7 @@ fn prefs_partial(v: &Value) -> V<serde_json::Map<String, Value>> {
             out.insert(k.into(), Value::String(t));
         }
     }
-    for k in ["reduceMotion", "useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona", "useClaudeAgent"] {
+    for k in ["reduceMotion", "useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona"] {
         if let Some(b) = o.opt_bool(k)? {
             out.insert(k.into(), Value::Bool(b));
         }

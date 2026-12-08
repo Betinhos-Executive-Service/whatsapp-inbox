@@ -30,9 +30,6 @@ impl AiHost for Host {
     async fn read_media(&self, _jid: &str, _id: &str) -> anyhow::Result<(Vec<u8>, String)> {
         anyhow::bail!("sem mídia no teste")
     }
-    async fn ensure_mcp(&self, _bin: &std::path::Path) -> anyhow::Result<()> {
-        Ok(())
-    }
 }
 
 fn pasta(nome: &str) -> std::path::PathBuf {
@@ -57,7 +54,7 @@ fn ai_com_conversa(nome: &str, prefs: AiPrefs) -> (Arc<Ai>, Arc<Host>, std::path
     (Arc::new(ai), host, dir)
 }
 
-const LIGADO: AiPrefs = AiPrefs { use_ai_classify: true, use_claude_agent: true, use_persona: true };
+const LIGADO: AiPrefs = AiPrefs { use_ai_classify: true, use_persona: true };
 
 fn resposta_jev(etiqueta: &str) -> Reply {
     reply_from(&json!({ "status": 200, "body": { "answers": {
