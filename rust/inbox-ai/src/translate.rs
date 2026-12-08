@@ -49,8 +49,8 @@ const MIN_WORDS_UNCERTAIN: usize = 6;
 
 // Palavras comuns por idioma (as mesmas de `lang.ts`). Ficam de fora as que se repetem em mais de um idioma.
 const STOPWORDS: [(&str, &str); 6] = [
-    ("pt", "não você voce está estou obrigado obrigada bom boa tudo bem pra então também já são tem vou preciso gostaria com uma mais os dia tarde noite seu sua meu minha nosso hoje amanhã aqui ele ela isso esse essa foi ser só até às ao dos das em olá oi pode podem posso poderia confirmar confirma confirmo horário horas hora qual quais quanto quando onde sim favor desculpe desculpa chegada saída reserva motorista carro viagem voo endereço combinado certo perfeito ótimo claro ainda ficou fica estava estamos estão temos tenho"),
-    ("en", "the and you your is are was we they have has with for this that what will would please thank thanks hello hi need can could from not be to of it my our at tomorrow today pickup airport flight hotel when where how just but if on good morning evening do does did am here there time confirm confirmed booking driver car trip arrive arrival address yes no thanks okay sure great about after before"),
+    ("pt", "não você voce está estou obrigado obrigada bom boa tudo bem pra então também já são tem vou preciso gostaria com uma mais os dia tarde noite seu sua meu minha nosso hoje amanhã aqui ele ela isso esse essa foi ser só até às ao dos das em olá oi pode podem posso poderia confirmar confirma confirmo horário horas hora qual quais quanto quando onde sim favor desculpe desculpa chegada saída reserva motorista carro viagem voo endereço combinado certo perfeito ótimo claro ainda ficou fica estava estamos estão temos tenho do na nas pelo pela sairá depois agora"),
+    ("en", "the and you your is are was we they have has with for this that what will would please thank thanks hello hi need can could from not be to of it my our at tomorrow today pickup airport flight when where how just but if on good morning evening does did am here there time confirm confirmed booking driver car trip arrive arrival address yes thanks okay sure great about after before"),
     ("es", "el los las y pero muy más hola gracias buenos buenas días necesito quiero puedo estoy mañana hoy aquí usted tengo tiene hay por favor su mi nos está están cuando donde cómo también sí claro vale perfecto reserva conductor viaje vuelo dirección hora llegada puede pueden podría confirmar"),
     ("fr", "les des une et est je vous nous pas pour dans avec cette mais bonjour merci plaît besoin voudrais demain suis sont très aussi où comment votre notre mon mes ça il elle oui d'accord réservation chauffeur voiture voyage vol adresse heure arrivée pouvez confirmer"),
     ("it", "il lo gli che non per sono è ho ha ciao grazie buongiorno buonasera prego vorrei bisogno domani oggi molto anche come quando dove questo questa mio mia nostro vostro più già sì va bene perfetto prenotazione autista macchina viaggio volo indirizzo ora arrivo può confermare"),
@@ -285,6 +285,9 @@ mod tests {
         assert_eq!(detect_language("Bonjour, je voudrais une voiture demain pour aller à l'aéroport, merci"), Some("fr"));
         assert_eq!(detect_language("Ciao, vorrei una macchina domani per l'aeroporto, grazie"), Some("it"));
         assert_eq!(detect_language("Guten Morgen, ich brauche morgen ein Auto zum Flughafen, bitte"), Some("de"));
+        // Português de agenda com nomes estrangeiros: "do", "no" e "hotel" não contam como inglês.
+        assert_eq!(detect_language("Joaquin agenda: 7h sairá do hotel, Said e Sarah no carro do motorista, depois do check-in vai para o evento"), Some("pt"));
+        assert_eq!(detect_language("Do you need the driver at the hotel tomorrow?"), Some("en"));
         assert_eq!(detect_language("Здравствуйте, мне нужна машина завтра"), Some("ru"));
         assert_eq!(detect_language("你好，我明天需要一辆去机场的车"), Some("zh"));
         assert_eq!(detect_language("こんにちは、明日空港まで車が必要です"), Some("ja"));

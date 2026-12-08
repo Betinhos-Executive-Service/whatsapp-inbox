@@ -61,12 +61,42 @@ export function useTranslateConfig(): TranslateConfig | null {
 
 /** Mensagens curtas ou sem letras (emoji, link, número) nunca são traduzidas. */
 const worthTranslating = (m: Message) => !m.fromMe && !m.deleted && !m.media && m.kind === "text" && (m.text.match(/\p{L}/gu)?.length ?? 0) >= MIN_LETTERS;
-/** Pedidas pelo botão nesta sessão: aparecem mesmo com a tradução automática desligada. */
+/** Pedidas pelo botão ou pelo menu nesta sessão: aparecem mesmo com a tradução automática desligada. */
 const requested = new Set<string>();
-/** O botão pediu e a IA disse que já estava no idioma padrão: o botão some. */
+/** Pedida e a IA disse que já estava no idioma padrão. */
 const notNeeded = new Set<string>();
+/** Pedidos em andamento e os que falharam (mensagem do erro). */
+const busy = new Set<string>();
+const failed = new Map<string, string>();
 /** Recebida há pouco com a automática ligada: a tradução ainda pode estar a caminho, sem botão. */
 const PENDING_MS = 60_000;
+
+/** Menu da mensagem: oferece "Traduzir" para qualquer recebida de texto ainda sem tradução à vista, sem depender da detecção local. */
+export function canTranslateNow(m: Message): boolean {
+  const key = `${m.chatJid}|${m.id}`;
+  return !!config && worthTranslating(m) && !busy.has(key) && !(requested.has(key) && translations.has(key));
+}
+
+/** Pede a tradução ao servidor; o balão mostra o andamento e o resultado. */
+export async function translateNow(m: Message): Promise<void> {
+  const key = `${m.chatJid}|${m.id}`;
+  if (busy.has(key)) return;
+  busy.add(key);
+  failed.delete(key);
+  notNeeded.delete(key);
+  requested.add(key);
+  notify();
+  try {
+    const r = await api.translateMessage(m.chatJid, m.id);
+    if (r.text) translations.set(key, r);
+    else notNeeded.add(key);
+  } catch (e) {
+    failed.set(key, e instanceof Error ? e.message : String(e));
+  } finally {
+    busy.delete(key);
+    notify();
+  }
+}
 
 /** `auto`: exceção da conversa (`chat.autoTranslate`); null segue a opção geral. */
 export function Translation({ m, auto }: { m: Message; auto: "on" | "off" | null }) {
@@ -75,8 +105,6 @@ export function Translation({ m, auto }: { m: Message; auto: "on" | "off" | null
   const autoOn = auto !== "off" && (auto === "on" || !!cfg?.auto);
   const key = `${m.chatJid}|${m.id}`;
   const [, setTick] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!eligible) return;
     const fn = () => setTick((n) => n + 1);
@@ -88,7 +116,8 @@ export function Translation({ m, auto }: { m: Message; auto: "on" | "off" | null
   }, [eligible, cfg?.lang, m.chatJid]);
   if (!eligible || !cfg) return null;
   const found = translations.get(key);
-  if (found && (autoOn || requested.has(key))) {
+  const asked = requested.has(key);
+  if (found && (autoOn || asked)) {
     const name = cfg.languages[found.from];
     return (
       <div className="translation" lang={cfg.lang}>
@@ -99,29 +128,18 @@ export function Translation({ m, auto }: { m: Message; auto: "on" | "off" | null
       </div>
     );
   }
+  const target = cfg.languages[cfg.lang] ?? cfg.lang;
+  // Pedida pelo menu mesmo sem detecção: mostra o retorno ali no balão.
+  if (asked && notNeeded.has(key)) return <span className="translation__label">Já está em {target}</span>;
   // Botão sob demanda: recebida em outro idioma (pela mesma detecção do servidor) que ainda não tem tradução.
   const detected = detectLanguage(m.text);
-  if (!detected || detected === cfg.lang || notNeeded.has(key) || (autoOn && !found && Date.now() - m.at < PENDING_MS)) return null;
-  const run = async () => {
-    setBusy(true);
-    setError(null);
-    requested.add(key);
-    try {
-      const r = await api.translateMessage(m.chatJid, m.id);
-      if (r.text) translations.set(key, r);
-      else notNeeded.add(key);
-      notify();
-    } catch (e) {
-      requested.delete(key);
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const name = cfg.languages[detected] ?? detected.toUpperCase();
+  const error = failed.get(key);
+  const working = busy.has(key);
+  if (!asked && (!detected || detected === cfg.lang || notNeeded.has(key) || (autoOn && !found && Date.now() - m.at < PENDING_MS))) return null;
+  const name = detected && detected !== cfg.lang ? (cfg.languages[detected] ?? detected.toUpperCase()) : null;
   return (
-    <button type="button" className={`translation__action${error ? " translation__action--error" : ""}`} disabled={busy} title={error ?? `Traduzir do ${name} para ${cfg.languages[cfg.lang] ?? cfg.lang}`} onClick={() => void run()}>
-      {busy ? "Traduzindo…" : error ? "Não traduziu · tentar de novo" : `Traduzir · ${name}`}
+    <button type="button" className={`translation__action${error ? " translation__action--error" : ""}`} disabled={working} title={error ?? `Traduzir ${name ? `do ${name} ` : ""}para ${target}`} onClick={() => void translateNow(m)}>
+      {working ? "Traduzindo…" : error ? "Não traduziu · tentar de novo" : name ? `Traduzir · ${name}` : "Traduzir"}
     </button>
   );
 }

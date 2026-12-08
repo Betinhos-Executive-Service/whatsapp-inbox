@@ -1,5 +1,5 @@
 import { exitAttrs, useClosing } from "./exit.tsx";
-import { Brush, CheckSquare, ChevronLeft, Copy, Download, Eye, Forward, ImageIcon, Info, MessageCircleReply, Pencil, Pin, PinOff, Plus, Reply, Star, StarOff, Sticker, Trash2, UserRound } from "lucide-react";
+import { Brush, Languages, CheckSquare, ChevronLeft, Copy, Download, Eye, Forward, ImageIcon, Info, MessageCircleReply, Pencil, Pin, PinOff, Plus, Reply, Star, StarOff, Sticker, Trash2, UserRound } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { mediaUrl, type Message } from "./api.ts";
 import { EmojiPicker, rememberEmoji } from "./emoji.tsx";
@@ -36,6 +36,8 @@ export type MessageMenuActions = {
   onInfo: (m: Message) => void;
   /** Imagem vira figurinha na bandeja de anexos desta conversa. */
   onSticker: (m: Message) => void;
+  /** Pede a tradução para o idioma padrão (recebidas de texto). */
+  onTranslate: (m: Message) => void;
 };
 
 /** Prazos que o WhatsApp oferece para fixar. */
@@ -49,7 +51,7 @@ const PIN_TIMES = [
 type Item = { id: string; label: string; icon: ReactNode; danger?: boolean; disabled?: boolean; href?: string; keep?: boolean; sub?: boolean; run?: () => void };
 
 /** Menu de contexto da mensagem, com as ações do WhatsApp. Fecha com Esc, clique fora ou rolagem. */
-export function MessageMenu({ at, canAct, hasText, album, author, pinned, canPrivateReply, actions, onClose }: {
+export function MessageMenu({ at, canAct, hasText, canTranslate, album, author, pinned, canPrivateReply, actions, onClose }: {
   /** Mensagem já fixada na conversa. */
   pinned: boolean;
   canPrivateReply: boolean;
@@ -58,6 +60,8 @@ export function MessageMenu({ at, canAct, hasText, album, author, pinned, canPri
   canAct: boolean;
   /** Tem texto ou legenda para copiar. */
   hasText: boolean;
+  /** Recebida de texto que dá para traduzir agora (servidor com tradução, ainda sem tradução à vista). */
+  canTranslate: boolean;
   /** Álbum a que a mídia pertence, para copiar tudo de uma vez. */
   album: Message[] | null;
   /** Autor em grupo (mensagem de outra pessoa). */
@@ -88,6 +92,7 @@ export function MessageMenu({ at, canAct, hasText, album, author, pinned, canPri
         ...(call ? [] : [{ id: "reply", label: "Responder", icon: <Reply size={16} aria-hidden />, disabled: !canAct, run: () => actions.onReply(m) }]),
         ...(canPrivateReply ? [{ id: "private", label: "Responder em particular", icon: <MessageCircleReply size={16} aria-hidden />, disabled: !canAct, run: () => actions.onPrivateReply(m) }] : []),
         ...(hasText ? [{ id: "copy", label: "Copiar", icon: <Copy size={16} aria-hidden />, run: () => actions.onCopy(m) }] : []),
+        ...(canTranslate ? [{ id: "translate", label: "Traduzir", icon: <Languages size={16} aria-hidden />, run: () => actions.onTranslate(m) }] : []),
         ...(m.media && canCopyMedia(m)
           ? [{ id: "copy-media", label: image ? "Copiar imagem" : "Copiar arquivo", icon: image ? <ImageIcon size={16} aria-hidden /> : <Copy size={16} aria-hidden />, run: () => actions.onCopyMedia(m) }]
           : []),

@@ -104,7 +104,7 @@ import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from
 import { WaInline, WaLive, WaText } from "./wa-format.tsx";
 import { firstLink, toggleWa } from "./wa-text.ts";
 import { LinkCard } from "./link-preview.tsx";
-import { publishTranslateConfig, Translation, useTranslateConfig } from "./translation.tsx";
+import { canTranslateNow, publishTranslateConfig, Translation, translateNow, useTranslateConfig } from "./translation.tsx";
 import { ChatPeek, PEEK_DELAY } from "./hover-preview.tsx";
 import { ContactCards, ContactForm, ContactPicker, ContactsPanel, type ContactTarget } from "./contacts.tsx";
 import { SelectionBar } from "./selection.tsx";
@@ -3093,6 +3093,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
           at={at}
           canAct={connected}
           hasText={!at.message.deleted && !!captionOf(at.message, splitAuthor(at.message, chat.isGroup).body)}
+          canTranslate={canTranslateNow(at.message)}
           album={albumShown}
           author={
             chat.isGroup && !at.message.fromMe && at.message.sender
@@ -3101,7 +3102,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
           }
           pinned={chat.pins.some((p) => p.id === at.message.id && p.until > Date.now())}
           canPrivateReply={chat.isGroup && !at.message.fromMe && !!at.message.sender}
-          actions={{ onReply: reply, onReact: react, onCopy: copy, onCopyMedia: copyFile, onCopyFiles: copyFiles, onView: viewMedia, onEditImage: (m) => void editImage(m), onForward: forward, onEdit: edit, onDelete: askDelete, onAuthor: showAuthor, onStar: (m) => void star(m), onPin: (m, seconds) => void pin(m, seconds), onPrivateReply, onSelect: startSelect, onInfo: setInfoFor, onSticker: (m) => void stickerFromMessage(m) }}
+          actions={{ onReply: reply, onReact: react, onCopy: copy, onCopyMedia: copyFile, onCopyFiles: copyFiles, onView: viewMedia, onEditImage: (m) => void editImage(m), onForward: forward, onEdit: edit, onDelete: askDelete, onAuthor: showAuthor, onStar: (m) => void star(m), onPin: (m, seconds) => void pin(m, seconds), onPrivateReply, onSelect: startSelect, onInfo: setInfoFor, onSticker: (m) => void stickerFromMessage(m), onTranslate: (m) => void translateNow(m) }}
           onClose={closeMenu}
         />
         )}
