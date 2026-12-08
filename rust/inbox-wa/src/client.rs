@@ -139,6 +139,14 @@ fn err<E: std::fmt::Display>(e: E) -> anyhow::Error {
 const PROBE_INTERVAL: Duration = Duration::from_secs(600);
 /// Teto de consultas individuais num diagnóstico (participantes ou aparelhos).
 const PROBE_MAX: usize = 300;
+/// Pausa antes de repetir um envio a grupo recusado com 400 (o reenvio manual 6 s depois saía).
+const GROUP_RETRY_DELAY: Duration = Duration::from_secs(2);
+
+/// Recusa 400 do servidor num envio a grupo: passageira (o mesmo envio sai na tentativa seguinte),
+/// então vale repetir uma vez antes de devolver o texto ao rascunho.
+fn retryable_group_refusal(jid: &str, error: &str) -> bool {
+    is_group(jid) && error.contains("server error response") && error.contains("code=400")
+}
 
 /// Lista do diagnóstico: os recusados um a um, ou o aviso de que um a um todos passaram.
 fn probe_list(refused: &[String]) -> String {
@@ -1127,13 +1135,25 @@ impl Inner {
         // O ack pode chegar antes do `send` voltar: a espera fica registrada antes de enviar.
         let (tx, rx) = oneshot::channel();
         lock(&self.acks).insert(id.clone(), Waiter { tx });
-        let sent = match client.send(SendRequest::new(&to, message).with_options(opts)).await {
-            Ok(s) => s,
-            Err(e) => {
-                lock(&self.acks).remove(&id);
-                let e = err(e);
-                self.diagnose_group_refusal(jid, &e.to_string()).await;
-                return Err(e);
+        let mut retried = false;
+        let sent = loop {
+            match client.send(SendRequest::new(&to, message.clone()).with_options(opts.clone())).await {
+                Ok(s) => break s,
+                Err(e) => {
+                    let e = err(e);
+                    let text = e.to_string();
+                    self.diagnose_group_refusal(jid, &text).await;
+                    // A recusa vem antes de a mensagem sair (pedido de preparo), então repetir com o mesmo id não duplica.
+                    if !retried && retryable_group_refusal(jid, &text) {
+                        retried = true;
+                        let who = jid.split('@').next().unwrap_or(jid);
+                        self.core.diag(format!("envio ao grupo {who} recusado com 400; tentando de novo"));
+                        tokio::time::sleep(GROUP_RETRY_DELAY).await;
+                        continue;
+                    }
+                    lock(&self.acks).remove(&id);
+                    return Err(e);
+                }
             }
         };
         let remote = jid.to_owned();
@@ -2108,6 +2128,16 @@ impl WaClient for WhatsApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repete_so_recusa_400_em_grupo() {
+        let e400 = "received a server error response: code=400, text=bad-request, class=None, backoff=None";
+        assert!(retryable_group_refusal("120363343540985051@g.us", e400));
+        assert!(!retryable_group_refusal("5512996282101@s.whatsapp.net", e400));
+        let e429 = "received a server error response: code=429, text=rate-overlimit, class=None, backoff=Some(5)";
+        assert!(!retryable_group_refusal("120363343540985051@g.us", e429));
+        assert!(!retryable_group_refusal("120363343540985051@g.us", "Timed Out"));
+    }
 
     fn p(name: &str, admin: bool, me: bool) -> Participant {
         Participant { jid: format!("{name}@lid"), name: name.into(), phone: None, admin, me }
