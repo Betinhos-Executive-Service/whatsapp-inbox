@@ -597,6 +597,8 @@ async fn remove_existing(app: AppHandle, id: String) {
         c.counter.lock().unwrap().clear(&k);
         c.toasts.lock().unwrap().remove(&k);
     }
+    let gone = id.clone();
+    tauri::async_runtime::spawn_blocking(move || toast::remove(&gone, None));
     if let Some(running) = removed.and_then(|i| i.running) {
         running.shutdown().await;
     }
@@ -660,8 +662,14 @@ fn prefs_of(c: &Ctx, id: &str) -> Option<Value> {
 fn clear_chat(app: &AppHandle, id: &str, jid: &str) {
     let c = ctx(app);
     let key = format!("{id}:{jid}");
+    // Avisou desde a última leitura: os toasts dela saem também da Central de Ações (Windows).
+    let notified = c.counter.lock().unwrap().get(&key) > 0;
     c.counter.lock().unwrap().clear(&key);
     c.toasts.lock().unwrap().remove(&key);
+    if notified {
+        let (id, jid) = (id.to_string(), jid.to_string());
+        tauri::async_runtime::spawn_blocking(move || toast::remove(&id, Some(&jid)));
+    }
 }
 
 fn open_chat(app: &AppHandle, id: &str, jid: &str) {
@@ -694,11 +702,53 @@ fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: Strin
         silent: false,
         urgent: false,
         mark_read: false,
+        reply: false,
+        chat: None,
         replace: None,
     };
     tauri::async_runtime::spawn_blocking(move || {
         toast::show(t, move |_| open_chat(&app2, &id2, &jid));
     });
+}
+
+/// Foto da conversa no toast (o `chatIcon` do Electron): espera a miniatura até 1,5 s; sem foto, ou
+/// demorando, vai o ícone do app. No Windows o toast a recorta em círculo.
+async fn chat_icon(c: &Ctx, state: Option<Shared>, jid: &str) -> PathBuf {
+    let photo = match state {
+        Some(s) => tokio::time::timeout(Duration::from_millis(1500), s.photos.thumb(jid)).await.ok().flatten(),
+        None => None,
+    };
+    photo.and_then(|bytes| avatar_file(&c.user_data, &bytes)).unwrap_or_else(|| icon_path(c))
+}
+
+/// Grava a miniatura (JPEG) uma vez por conteúdo, para o toast ler do disco.
+fn avatar_file(user_data: &Path, bytes: &[u8]) -> Option<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let name: String = Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let path = user_data.join("avatars").join(format!("{name}.jpg"));
+    if !path.exists() {
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        std::fs::write(&path, bytes).ok()?;
+    }
+    Some(path)
+}
+
+/// Resposta escrita no toast: envia pela rota de envio e, enviada, marca a conversa como lida.
+fn reply_from_toast(app: &AppHandle, id: &str, chat: &Value, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let Some(origin) = ctx(app).insts.lock().unwrap().get(id).and_then(|i| i.origin.clone()) else { return };
+    let jid = urlenc(chat["jid"].as_str().unwrap_or(""));
+    match post_json(&origin, &format!("/api/chats/{jid}/send"), &json!({ "text": text })) {
+        // Enviou: falha só no marcar como lida não vira "não enviada".
+        Ok(()) => {
+            if let Err(e) = post_json(&origin, &format!("/api/chats/{jid}/read"), &json!({})) {
+                eprintln!("Falha ao marcar como lida após responder: {e}");
+            }
+        }
+        Err(e) => failure(app, id, chat, format!("Mensagem não enviada para {}", chat["name"].as_str().unwrap_or("")), format!("{e} Texto: {text}")),
+    }
 }
 
 fn notify(app: &AppHandle, id: &str, chat: &Value, message: &Value) {
@@ -734,37 +784,49 @@ fn notify(app: &AppHandle, id: &str, chat: &Value, message: &Value) {
     let t = toast::Toast {
         title: with_account(&c, id, texts::title(chat, count)),
         body: texts::body(message["text"].as_str().unwrap_or(""), message["media"]["seconds"].as_f64(), prefs["notifyPreview"] == true),
-        icon: Some(icon_path(&c)),
+        icon: None,
         silent: prefs["notifySound"] != true,
         urgent,
         mark_read: true,
-        replace: c.toasts.lock().unwrap().get(&key).copied(),
+        reply: true,
+        chat: Some((id.to_string(), jid.clone())),
+        replace: None,
     };
     let (app2, id2, chat2) = (app.clone(), id.to_string(), chat.clone());
-    tauri::async_runtime::spawn_blocking(move || {
-        let c = ctx(&app2);
-        // Conversa lida durante a espera: este toast ficou obsoleto.
-        if c.counter.lock().unwrap().get(&format!("{id2}:{}", chat2["jid"].as_str().unwrap_or(""))) != count {
-            return;
-        }
-        let (a3, i3, c3) = (app2.clone(), id2.clone(), chat2.clone());
-        let shown = toast::show(t, move |action| {
-            let jid = c3["jid"].as_str().unwrap_or("").to_string();
-            match action {
-                Action::Open => open_chat(&a3, &i3, &jid),
-                Action::MarkRead => {
-                    let origin = ctx(&a3).insts.lock().unwrap().get(&i3).and_then(|i| i.origin.clone());
-                    let body = json!({});
-                    let path = format!("/api/chats/{}/read", urlenc(&jid));
-                    if let Some(Err(e)) = origin.map(|o| post_json(&o, &path, &body)) {
-                        failure(&a3, &i3, &c3, format!("Não foi possível marcar {} como lida", c3["name"].as_str().unwrap_or("")), e.to_string());
+    let state = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone());
+    tauri::async_runtime::spawn(async move {
+        let t = toast::Toast { icon: Some(chat_icon(&ctx(&app2), state, &jid).await), ..t };
+        tauri::async_runtime::spawn_blocking(move || {
+            let c = ctx(&app2);
+            // Mensagem mais nova, ou conversa lida durante a espera: este toast ficou obsoleto.
+            if c.counter.lock().unwrap().get(&key) != count {
+                return;
+            }
+            let t = toast::Toast { replace: c.toasts.lock().unwrap().get(&key).copied(), ..t };
+            let (a3, i3, c3) = (app2.clone(), id2.clone(), chat2.clone());
+            let shown = toast::show(t, move |action| {
+                let jid = c3["jid"].as_str().unwrap_or("").to_string();
+                match action {
+                    Action::Open => open_chat(&a3, &i3, &jid),
+                    Action::MarkRead => {
+                        let origin = ctx(&a3).insts.lock().unwrap().get(&i3).and_then(|i| i.origin.clone());
+                        let body = json!({});
+                        let path = format!("/api/chats/{}/read", urlenc(&jid));
+                        if let Some(Err(e)) = origin.map(|o| post_json(&o, &path, &body)) {
+                            failure(&a3, &i3, &c3, format!("Não foi possível marcar {} como lida", c3["name"].as_str().unwrap_or("")), e.to_string());
+                        }
+                    }
+                    // Fora da thread do toast: o envio espera a confirmação do servidor.
+                    Action::Reply(text) => {
+                        let (a4, i4, c4) = (a3.clone(), i3.clone(), c3.clone());
+                        tauri::async_runtime::spawn_blocking(move || reply_from_toast(&a4, &i4, &c4, text.trim()));
                     }
                 }
+            });
+            if let Some(n) = shown {
+                c.toasts.lock().unwrap().insert(key, n);
             }
         });
-        if let Some(n) = shown {
-            c.toasts.lock().unwrap().insert(format!("{id2}:{}", chat2["jid"].as_str().unwrap_or("")), n);
-        }
     });
 }
 
@@ -780,15 +842,21 @@ fn remind(app: &AppHandle, id: &str, chat: &Value, reminder: &Value) {
     let t = toast::Toast {
         title: with_account(&c, id, format!("Lembrete: {}", chat["name"].as_str().unwrap_or(""))),
         body: text.to_string(),
-        icon: Some(icon_path(&c)),
+        icon: None,
         silent,
         urgent: false,
         mark_read: false,
+        reply: false,
+        chat: None,
         replace: None,
     };
     let (app2, id2, jid) = (app.clone(), id.to_string(), chat["jid"].as_str().unwrap_or("").to_string());
-    tauri::async_runtime::spawn_blocking(move || {
-        toast::show(t, move |_| open_chat(&app2, &id2, &jid));
+    let state = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone());
+    tauri::async_runtime::spawn(async move {
+        let t = toast::Toast { icon: Some(chat_icon(&ctx(&app2), state, &jid).await), ..t };
+        tauri::async_runtime::spawn_blocking(move || {
+            toast::show(t, move |_| open_chat(&app2, &id2, &jid));
+        });
     });
 }
 
@@ -1236,6 +1304,8 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
                     silent: true,
                     urgent: false,
                     mark_read: false,
+                    reply: false,
+                    chat: None,
                     replace: None,
                 };
                 tauri::async_runtime::spawn_blocking(move || {
