@@ -212,8 +212,15 @@ jobs:
       - name: Clique em link abre o navegador padrão
         shell: pwsh
         run: |
-          # Clique real do mouse num link da conversa (target=_blank, como em ui/wa-format.tsx) e num link
-          # sem target: os dois têm de abrir o navegador padrão com o endereço (aparece na linha de comando).
+          # Clique real do mouse num link da conversa (target=_blank, como em ui/wa-format.tsx), num link sem target
+          # e no canal app:open-url direto. A prova é o navegador padrão pedir a página a um servidor local:
+          # o processo do Edge não serve, porque com o Edge aberto o novo processo só repassa o link e fecha.
+          New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
+          Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' HideFirstRunExperience 1 -Type DWord
+          $log = "$env:RUNNER_TEMP\links-pedidos.txt"; Set-Content $log ''
+          $srv = "$env:RUNNER_TEMP\links-servidor.cjs"
+          Set-Content $srv "require('http').createServer((q, s) => { require('fs').appendFileSync(process.argv[2], q.url + '\n'); s.end('ok ' + q.url); }).listen(38777, '127.0.0.1');"
+          $servidor = Start-Process node -ArgumentList "`"$srv`"", "`"$log`"" -WindowStyle Hidden -PassThru
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           Add-Type @'
           using System; using System.Runtime.InteropServices;
@@ -230,37 +237,41 @@ jobs:
           $js = { param($e) node scripts/ci/webview-eval.mjs $e }
           $r = New-Object L+R; [L]::GetWindowRect($h, [ref]$r) | Out-Null
           $x = [int](($r.L + $r.Rt) / 2); $y = [int](($r.T + $r.B) / 2)
-          $abriu = { param($marca) @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*$marca*" }).Count -gt 0 }
+          # localhost é outra origem que 127.0.0.1: o app trata como link externo.
+          $base = 'http://localhost:38777'
+          $abriu = { param($marca) (Get-Content $log -Raw) -match [regex]::Escape("/$marca") }
+          $espera = { param($marca) $ok = $false; for ($i = 0; $i -lt 20 -and -not $ok; $i++) { Start-Sleep -Seconds 1; $ok = & $abriu $marca }; $ok }
           $erros = @()
+          # Canal da ponte chamado direto, sem clique: separa "o clique não chegou" de "o app não abriu".
+          $ponte = & $js "window.__TAURI_INTERNALS__.invoke('bridge', { channel: 'app:open-url', args: '$base/link-ponte-ci' }).then(() => 'ok', (e) => 'ERRO ' + e)"
+          $okPonte = & $espera 'link-ponte-ci'
+          "app:open-url direto: resposta $ponte; navegador pediu a página = $okPonte."
+          if (-not $okPonte) { $erros += "O canal app:open-url respondeu $ponte e o navegador não abriu o link." }
           foreach ($caso in @(@{ marca = 'link-blank-ci'; alvo = ' target=_blank rel="noopener noreferrer"' }, @{ marca = 'link-mesma-aba-ci'; alvo = '' })) {
-            $url = "https://example.com/$($caso.marca)"
-            & $js "document.getElementById('rolagem')?.remove(); document.getElementById('campo')?.remove(); document.getElementById('link-ci')?.remove(); document.body.insertAdjacentHTML('beforeend','<a id=link-ci href=$url$($caso.alvo) style=""position:fixed;inset:0;z-index:2147483647;background:#ffd;font-size:48px"">$url</a>'); 1" | Out-Null
+            $url = "$base/$($caso.marca)"
+            # O ouvinte do teste entra depois do da ponte: registra se ela tratou o clique (defaultPrevented).
+            & $js "document.getElementById('rolagem')?.remove(); document.getElementById('campo')?.remove(); document.getElementById('link-ci')?.remove(); window.__ciClique = 'nenhum clique'; addEventListener('click', (e) => { window.__ciClique = 'alvo ' + (e.target.id || e.target.tagName) + ', tratado pela ponte = ' + e.defaultPrevented; }, { once: true }); document.body.insertAdjacentHTML('beforeend','<a id=link-ci href=$url$($caso.alvo) style=""position:fixed;inset:0;z-index:2147483647;background:#ffd;font-size:48px"">$url</a>'); 1" | Out-Null
             [L]::SetForegroundWindow($h) | Out-Null
             [L]::SetCursorPos($x, $y) | Out-Null
             Start-Sleep -Seconds 1
             [L]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [L]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
-            $ok = $false
-            for ($i = 0; $i -lt 15 -and -not $ok; $i++) { Start-Sleep -Seconds 1; $ok = & $abriu $caso.marca }
+            $ok = & $espera $caso.marca
             $pagina = & $js "location.href"
-            "$($caso.marca): navegador aberto = $ok; página do app em $pagina."
-            if (-not $ok) { $erros += "O clique em $url não abriu o navegador." }
+            $clique = & $js "window.__ciClique"
+            "$($caso.marca): navegador pediu a página = $ok; clique: $clique; página do app em $pagina."
+            if (-not $ok) { $erros += "O clique em $url não abriu o navegador ($clique)." }
             if ($pagina -notlike '"http://127.0.0.1:*') { $erros += "O app saiu da página da conta para $pagina." }
           }
-          # Canal da ponte chamado direto, sem clique: separa "o clique não chegou" de "o app não abriu".
-          $ponte = & $js "window.__TAURI_INTERNALS__.invoke('bridge', { channel: 'app:open-url', args: 'https://example.com/link-ponte-ci' }).then(() => 'ok', (e) => 'ERRO ' + e)"
-          $okPonte = $false
-          for ($i = 0; $i -lt 15 -and -not $okPonte; $i++) { Start-Sleep -Seconds 1; $okPonte = & $abriu 'link-ponte-ci' }
-          "app:open-url direto: resposta $ponte; navegador aberto = $okPonte."
-          if (-not $okPonte) { $erros += "O canal app:open-url respondeu $ponte e não abriu o navegador." }
-          Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*example.com*' -or $_.Name -like 'powershell*' } | ForEach-Object { "Processo: $($_.Name) $($_.CommandLine)" }
+          "Pedidos recebidos pelo servidor local:"; Get-Content $log
           New-Item -ItemType Directory -Force prova | Out-Null
           $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $img = New-Object System.Drawing.Bitmap($tela.Width, $tela.Height)
           [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
           $img.Save("$PWD\prova\link.png", [System.Drawing.Imaging.ImageFormat]::Png)
           & $js "document.getElementById('link-ci')?.remove(); 1" | Out-Null
+          Stop-Process -Id $servidor.Id -ErrorAction SilentlyContinue
           if ($erros) { throw ($erros -join ' ') }
-          'Links conferidos: os dois abriram o navegador padrão.'
+          'Links conferidos: canal direto, target=_blank e link comum abriram o navegador padrão.'
       - name: Atualizar pelo botão do app (update:install-version)
         shell: pwsh
         run: |
