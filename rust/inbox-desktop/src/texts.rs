@@ -49,9 +49,11 @@ pub fn body(text: &str, seconds: Option<f64>, preview: bool) -> String {
 
 /// Só mensagem recebida, de conversa que não está arquivada nem silenciada (como o `notify` do
 /// `server/app.ts`): silenciada é `mutedUntil` (ms) no futuro; silêncio vencido volta a avisar.
+/// Aviso do sistema (`kind` "system": "X mudou a foto do grupo", "aguardando mensagem") não vira toast:
+/// o Node só avisava mensagem de gente, e o evento SSE não diz se o aviso é ao vivo.
 pub fn should_notify(chat: &Value, message: &Value, now: u64) -> bool {
     let muted = chat["mutedUntil"].as_f64().is_some_and(|until| until > now as f64);
-    message["fromMe"] != true && chat["archived"] != true && !muted
+    message["fromMe"] != true && message["kind"].as_str() != Some("system") && chat["archived"] != true && !muted
 }
 
 pub fn is_urgent(chat: &Value) -> bool {
@@ -123,5 +125,13 @@ mod tests {
         assert!(!should_notify(&json!({"mutedUntil": 8_640_000_000_000_000_i64}), &msg, now));
         assert!(!should_notify(&json!({"archived": true}), &msg, now));
         assert!(!should_notify(&json!({}), &json!({"fromMe": true}), now));
+    }
+
+    #[test]
+    fn system_notices_do_not_notify() {
+        let chat = json!({"jid": "g@g.us"});
+        assert!(!should_notify(&chat, &json!({"fromMe": false, "kind": "system", "text": "Ana mudou a foto do grupo"}), 1));
+        assert!(should_notify(&chat, &json!({"fromMe": false, "kind": "text"}), 1));
+        assert!(should_notify(&chat, &json!({"fromMe": false, "kind": "image"}), 1));
     }
 }
