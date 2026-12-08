@@ -47,6 +47,13 @@ pub fn body(text: &str, seconds: Option<f64>, preview: bool) -> String {
     if out.chars().count() > MAX { format!("{}…", out.chars().take(MAX - 1).collect::<String>()) } else { out }
 }
 
+/// Só mensagem recebida, de conversa que não está arquivada nem silenciada (como o `notify` do
+/// `server/app.ts`): silenciada é `mutedUntil` (ms) no futuro; silêncio vencido volta a avisar.
+pub fn should_notify(chat: &Value, message: &Value, now: u64) -> bool {
+    let muted = chat["mutedUntil"].as_f64().is_some_and(|until| until > now as f64);
+    message["fromMe"] != true && chat["archived"] != true && !muted
+}
+
 pub fn is_urgent(chat: &Value) -> bool {
     chat["ai"]["priority"].as_str() == Some("alta")
 }
@@ -101,5 +108,20 @@ mod tests {
         assert_eq!(c.bump("a:x"), 2);
         c.clear("a:x");
         assert_eq!(c.get("a:x"), 0);
+    }
+
+    #[test]
+    fn muted_archived_and_own_messages_do_not_notify() {
+        let now = 1_000_000;
+        let msg = json!({"fromMe": false});
+        assert!(should_notify(&json!({"jid": "a"}), &msg, now));
+        assert!(should_notify(&json!({"mutedUntil": null}), &msg, now));
+        // Silêncio vencido avisa de novo; o "muted" antigo (campo que não existe) não silencia nada.
+        assert!(should_notify(&json!({"mutedUntil": now - 1}), &msg, now));
+        assert!(should_notify(&json!({"mutedUntil": now}), &msg, now));
+        assert!(!should_notify(&json!({"mutedUntil": now + 60_000}), &msg, now));
+        assert!(!should_notify(&json!({"mutedUntil": 8_640_000_000_000_000_i64}), &msg, now));
+        assert!(!should_notify(&json!({"archived": true}), &msg, now));
+        assert!(!should_notify(&json!({}), &json!({"fromMe": true}), now));
     }
 }
