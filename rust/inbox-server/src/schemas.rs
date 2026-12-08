@@ -250,12 +250,26 @@ pub struct FileIn {
     pub mimetype: String,
     pub data: String,
     pub caption: Option<String>,
+    /// Foto e vídeo: prévia gerada pela tela (pixels, miniatura JPEG em base64, duração do vídeo).
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub thumbnail: Option<String>,
+    pub seconds: Option<f64>,
+}
+
+/// Campos de prévia de foto/vídeo, opcionais; o mesmo formato no envio solto e no álbum.
+fn preview_in(o: &Obj<'_>) -> V<(Option<u32>, Option<u32>, Option<String>, Option<f64>)> {
+    let px = || n().int().positive().max(100_000.0);
+    let width = o.opt_num("width", px())?.map(|x| x as u32);
+    let height = o.opt_num("height", px())?.map(|x| x as u32);
+    let thumbnail = o.opt_str("thumbnail", s().min(1).max(200_000))?;
+    let seconds = o.opt_num("seconds", n().positive().max(86400.0))?;
+    Ok((width, height, thumbnail, seconds))
 }
 
 pub struct SendMediaIn {
     pub file: FileIn,
     pub ptt: Option<bool>,
-    pub seconds: Option<f64>,
     pub view_once: Option<bool>,
     pub quoted_id: Option<String>,
     pub waveform: Option<Vec<u8>>,
@@ -269,7 +283,7 @@ pub fn send_media(v: &Value) -> V<SendMediaIn> {
     let data = o.str("data", s().min(1))?;
     let caption = o.opt_str("caption", s().max(4096))?;
     let ptt = o.opt_bool("ptt")?;
-    let seconds = o.opt_num("seconds", n().positive().max(86400.0))?;
+    let (width, height, thumbnail, seconds) = preview_in(&o)?;
     let view_once = o.opt_bool("viewOnce")?;
     let quoted_id = o.opt_str("quotedId", s().min(1).max(200))?;
     let waveform = match o.arr("waveform")? {
@@ -292,7 +306,7 @@ pub fn send_media(v: &Value) -> V<SendMediaIn> {
         }
     };
     let sticker = o.opt_bool("sticker")?;
-    Ok(SendMediaIn { file: FileIn { file_name, mimetype, data, caption }, ptt, seconds, view_once, quoted_id, waveform, sticker })
+    Ok(SendMediaIn { file: FileIn { file_name, mimetype, data, caption, width, height, thumbnail, seconds }, ptt, view_once, quoted_id, waveform, sticker })
 }
 
 pub fn album(v: &Value) -> V<(Vec<FileIn>, Option<String>)> {
@@ -301,11 +315,16 @@ pub fn album(v: &Value) -> V<(Vec<FileIn>, Option<String>)> {
     let mut files = Vec::new();
     for item in list {
         let f = object(item)?;
+        let (width, height, thumbnail, seconds) = preview_in(&f)?;
         files.push(FileIn {
             file_name: f.str("fileName", s().trim().min(1).max(255))?,
             mimetype: f.str("mimetype", s().trim().min(1).max(128))?,
             data: f.str("data", s().min(1))?,
             caption: f.opt_str("caption", s().max(4096))?,
+            width,
+            height,
+            thumbnail,
+            seconds,
         });
     }
     arr_len(list.len(), 2, Some("Álbum precisa de pelo menos 2 fotos ou vídeos."), 32, Some("Álbum leva no máximo 32 itens."))?;
@@ -502,10 +521,6 @@ pub fn ai_instructions(v: &Value) -> V<Option<String>> {
     }
 }
 
-pub fn agent_step(v: &Value) -> V<String> {
-    object(v)?.enumv("step", &["analisar", "agendar"])
-}
-
 pub fn draft(v: &Value) -> V<String> {
     Ok(object(v)?.opt_str("text", s().max(10000))?.unwrap_or_default())
 }
@@ -547,7 +562,19 @@ fn prefs_partial(v: &Value) -> V<serde_json::Map<String, Value>> {
     if let Some(t) = o.opt_enum("theme", &["system", "light", "dark"])? {
         out.insert("theme".into(), Value::String(t));
     }
-    for k in ["useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona", "useClaudeAgent"] {
+    let styles: [(&str, &[&str]); 5] = [
+        ("uiStyle", &["classic", "minimal", "glass"]),
+        ("accent", &["blue", "green", "purple", "orange", "graphite"]),
+        ("textSize", &["small", "normal", "large"]),
+        ("density", &["comfortable", "compact"]),
+        ("corners", &["rounded", "square"]),
+    ];
+    for (k, allowed) in styles {
+        if let Some(t) = o.opt_enum(k, allowed)? {
+            out.insert(k.into(), Value::String(t));
+        }
+    }
+    for k in ["reduceMotion", "useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona"] {
         if let Some(b) = o.opt_bool(k)? {
             out.insert(k.into(), Value::Bool(b));
         }
@@ -609,5 +636,15 @@ mod tests {
         assert_eq!(base64_lenient("aGk="), b"hi");
         assert_eq!(pin(&json!({"id":"a","seconds":5})).err().unwrap().message, "Invalid input");
         assert_eq!(open_chat(&json!({})).err().unwrap().message, "Invalid input");
+    }
+
+    #[test]
+    fn prefs_de_aparencia_passam_e_invalidas_falham() {
+        let ok = prefs_partial(&json!({"uiStyle":"glass","accent":"graphite","textSize":"small","density":"compact","corners":"square","reduceMotion":true})).unwrap();
+        assert_eq!(ok["uiStyle"], "glass");
+        assert_eq!(ok["reduceMotion"], true);
+        assert_eq!(ok.len(), 6);
+        assert!(prefs_partial(&json!({"uiStyle":"neon"})).is_err());
+        assert!(prefs_partial(&json!({"density":"x"})).is_err());
     }
 }

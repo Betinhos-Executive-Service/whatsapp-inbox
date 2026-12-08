@@ -1,12 +1,14 @@
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, LoaderCircle, Mic, Pause, Pencil, Play, RefreshCw, Reply, Sparkles, Sticker, Trash2, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, mediaUrl, type AudioSummary, type Message, type OutgoingMedia } from "./api.ts";
+import { mediaPreview } from "./media-preview.ts";
 import { desktop } from "./desktop.ts";
 import { canEditImage } from "./image-editor/model.ts";
 import { webmToOgg } from "./ogg.ts";
 import { computeWaveform } from "./waveform.ts";
 import { ChatGallery } from "./gallery.tsx";
 import { ImageReady, ZoomableImage, type ZoomableImageHandle } from "./zoomable-image.tsx";
+import { useCrispSrcSet } from "./crisp-image.ts";
 import { animate, DUR, EASE_OUT, motionOff, useExit } from "./motion.ts";
 import { useReturnFocus } from "./exit.tsx";
 import { messageBody } from "./conversation.tsx";
@@ -993,6 +995,8 @@ export function MediaView({ m, caption }: { m: Message; caption: string }) {
   const gallery = media.type === "image" || media.type === "video";
   useViewRequest(m, (image || gallery) && !failed ? openZoom : noop);
   const src = mediaUrl(m);
+  const thumbRef = useRef<HTMLImageElement>(null);
+  const crisp = useCrispSrcSet(thumbRef, src, media.type === "image");
   if (failed) {
     return (
       <p className="media-error">
@@ -1006,7 +1010,9 @@ export function MediaView({ m, caption }: { m: Message; caption: string }) {
       <>
         <button className={`media-thumb${loaded ? "" : " media-thumb--loading"}${sticker ? " media-thumb--sticker" : ""}`} onClick={() => setZoom(true)} aria-label="Ampliar imagem">
           <img
+            ref={thumbRef}
             src={src}
+            {...crisp}
             data-media-id={m.id}
             alt={caption || (sticker ? "Figurinha" : "Imagem")}
             loading="lazy"
@@ -1059,6 +1065,8 @@ export function AlbumView({ items, onMenu }: { items: Message[]; onMenu?: (m: Me
 function AlbumTile({ m, more, onOpen, onMenu }: { m: Message; more: number; onOpen: () => void; onMenu?: (m: Message, x: number, y: number) => void }) {
   const [failed, setFailed] = useState(false);
   const video = m.media?.type === "video";
+  const imgRef = useRef<HTMLImageElement>(null);
+  const crisp = useCrispSrcSet(imgRef, mediaUrl(m), !video && !failed);
   return (
     <button
       type="button"
@@ -1079,7 +1087,7 @@ function AlbumTile({ m, more, onOpen, onMenu }: { m: Message; more: number; onOp
       ) : video ? (
         <video src={mediaUrl(m)} preload="metadata" muted onError={() => setFailed(true)} />
       ) : (
-        <img src={mediaUrl(m)} data-media-id={m.id} alt="" loading="lazy" onError={() => setFailed(true)} />
+        <img ref={imgRef} src={mediaUrl(m)} {...crisp} data-media-id={m.id} alt="" loading="lazy" onError={() => setFailed(true)} />
       )}
       {video && !failed && !more && (
         <span className="profile-media__play" aria-hidden>
@@ -1115,8 +1123,10 @@ export function base64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
+/** Foto e vídeo levam a prévia (pixels, miniatura, duração); o arquivo vai inteiro, na qualidade original. */
 export async function fileToOutgoing(file: File, caption?: string, sticker = false): Promise<OutgoingMedia> {
-  return { fileName: file.name || "arquivo", mimetype: file.type || "application/octet-stream", data: base64(new Uint8Array(await file.arrayBuffer())), caption, ...(sticker ? { sticker: true } : {}) };
+  const [bytes, preview] = await Promise.all([file.arrayBuffer(), sticker ? null : mediaPreview(file)]);
+  return { fileName: file.name || "arquivo", mimetype: file.type || "application/octet-stream", data: base64(new Uint8Array(bytes)), caption, ...(sticker ? { sticker: true } : {}), ...(preview ?? {}) };
 }
 
 export const MAX_ATTACHMENT = 100 * 1024 * 1024;

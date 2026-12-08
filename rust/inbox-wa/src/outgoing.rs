@@ -140,6 +140,8 @@ pub struct Uploaded {
 pub fn media_message(spec: &FileSpec, file: &OutgoingFile, up: Uploaded, ctx: Option<wa::ContextInfo>, view_once: bool) -> wa::Message {
     let ctx = ctx.map(MessageField::some).unwrap_or_default();
     let once = view_once.then_some(true);
+    // Visualização única não leva miniatura: ela apareceria na bolha antes de abrir.
+    let thumb = if view_once { None } else { file.thumbnail.clone() };
     let mut m = wa::Message::default();
     macro_rules! common {
         ($x:ident) => {{
@@ -177,6 +179,9 @@ pub fn media_message(spec: &FileSpec, file: &OutgoingFile, up: Uploaded, ctx: Op
             common!(x);
             x.caption = spec.caption.clone();
             x.view_once = once;
+            x.width = file.width;
+            x.height = file.height;
+            x.jpeg_thumbnail = thumb.clone();
             m.image_message = MessageField::some(x);
         }
         Field::Video => {
@@ -185,6 +190,10 @@ pub fn media_message(spec: &FileSpec, file: &OutgoingFile, up: Uploaded, ctx: Op
             common!(x);
             x.caption = spec.caption.clone();
             x.view_once = once;
+            x.width = file.width;
+            x.height = file.height;
+            x.jpeg_thumbnail = thumb.clone();
+            x.seconds = file.seconds;
             m.video_message = MessageField::some(x);
         }
         Field::Document => {
@@ -329,8 +338,9 @@ pub fn album_header(images: u32, videos: u32, secret: [u8; 32]) -> wa::Message {
     m
 }
 
-/// Mídia do álbum aponta para a chave do cabeçalho (`messageAssociation`).
-pub fn associate_album(m: &mut wa::Message, parent_remote: &str, parent_id: &str) {
+/// Mídia do álbum aponta para a chave do cabeçalho (`messageAssociation`) e leva o próprio
+/// `messageSecret`, como o Baileys/WhatsApp Web; sem ele o celular mostrava as fotos soltas.
+pub fn associate_album(m: &mut wa::Message, parent_remote: &str, parent_id: &str, secret: [u8; 32]) {
     let mut key = wa::MessageKey::default();
     key.remote_jid = Some(parent_remote.to_owned());
     key.id = Some(parent_id.to_owned());
@@ -340,6 +350,9 @@ pub fn associate_album(m: &mut wa::Message, parent_remote: &str, parent_id: &str
     assoc.parent_message_key = MessageField::some(key);
     let mut info = m.message_context_info.as_option().cloned().unwrap_or_default();
     info.message_association = MessageField::some(assoc);
+    if info.message_secret.is_none() {
+        info.message_secret = Some(secret.to_vec());
+    }
     m.message_context_info = MessageField::some(info);
 }
 
@@ -494,6 +507,28 @@ mod tests {
     }
 
     #[test]
+    fn foto_e_video_levam_previa() {
+        let mut foto = file("image/jpeg");
+        (foto.width, foto.height, foto.thumbnail) = (Some(4000), Some(3000), Some(vec![0xFF, 0xD8]));
+        let m = media_message(&FileSpec::of(&foto), &foto, Uploaded::default(), None, false);
+        let i = m.image_message.as_option().unwrap();
+        assert_eq!((i.width, i.height, i.jpeg_thumbnail.as_deref()), (Some(4000), Some(3000), Some(&[0xFF, 0xD8][..])));
+        let mut video = file("video/mp4");
+        (video.width, video.height, video.thumbnail, video.seconds) = (Some(1920), Some(1080), Some(vec![1]), Some(12));
+        let m = media_message(&FileSpec::of(&video), &video, Uploaded::default(), None, false);
+        let v = m.video_message.as_option().unwrap();
+        assert_eq!((v.width, v.height, v.jpeg_thumbnail.as_deref(), v.seconds), (Some(1920), Some(1080), Some(&[1u8][..]), Some(12)));
+        // Sem prévia (MCP, encaminhar): campos vazios, como antes.
+        let sem = file("image/png");
+        let m = media_message(&FileSpec::of(&sem), &sem, Uploaded::default(), None, false);
+        let i = m.image_message.as_option().unwrap();
+        assert_eq!((i.width, i.jpeg_thumbnail.as_deref()), (None, None));
+        let m = media_message(&FileSpec::of(&foto), &foto, Uploaded::default(), None, true);
+        let i = m.image_message.as_option().unwrap();
+        assert_eq!((i.width, i.jpeg_thumbnail.as_deref()), (Some(4000), None));
+    }
+
+    #[test]
     fn citacao_segue_quoted_option() {
         // Mesma conversa: chave usa o jid de destino, não o LID cru.
         let mut c = wa::ContextInfo::default();
@@ -532,7 +567,8 @@ mod tests {
         let h = album_header(2, 1, [1; 32]);
         assert_eq!(h.album_message.as_option().unwrap().expected_image_count, Some(2));
         let mut m = text_message("x", None, None);
-        associate_album(&mut m, "a@s.whatsapp.net", "P1");
+        associate_album(&mut m, "a@s.whatsapp.net", "P1", [9; 32]);
+        assert_eq!(m.message_context_info.as_option().unwrap().message_secret.as_deref(), Some(&[9u8; 32][..]));
         let a = m.message_context_info.as_option().unwrap().message_association.as_option().unwrap();
         assert_eq!(a.association_type, Some(wa::message_association::AssociationType::MEDIA_ALBUM));
         assert_eq!(a.parent_message_key.as_option().unwrap().id.as_deref(), Some("P1"));

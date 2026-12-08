@@ -1,5 +1,6 @@
 import { Maximize, Minus, Plus } from "lucide-react";
 import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from "react";
+import { useCrispSrcSet } from "./crisp-image.ts";
 
 const MAX_ZOOM = 8;
 const CLICK_ZOOM = 2.5;
@@ -34,6 +35,8 @@ export function ZoomableImage({ src, alt = "", onError, ref }: { src: string; al
   const onReady = useContext(ImageReady);
   const imgRef = useRef<HTMLImageElement>(null);
   const announced = useRef(false);
+  // Ajustada à tela, a versão reduzida com filtro bom; com zoom, o original (a reduzida esticaria).
+  const crisp = useCrispSrcSet(imgRef, src, view.zoom === 1);
 
   const fit = natural.w && stage.w ? Math.min(1, stage.w / natural.w, stage.h / natural.h) : 0;
   const baseW = natural.w * fit;
@@ -167,10 +170,14 @@ export function ZoomableImage({ src, alt = "", onError, ref }: { src: string; al
         ref={imgRef}
         className={`zoomable__img${view.animate ? " zoomable__img--animate" : ""}`}
         src={src}
+        {...crisp}
         alt={alt}
         draggable={false}
         style={{ width: baseW || undefined, height: baseH || undefined, visibility: fit ? undefined : "hidden", transform: `translate(calc(-50% + ${shown.x}px), calc(-50% + ${shown.y}px)) scale(${view.zoom})` }}
-        onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+        onLoad={(e) => {
+          // A versão reduzida (blob) não muda o tamanho de referência: ele vem do original.
+          if (!e.currentTarget.currentSrc.startsWith("blob:")) setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight });
+        }}
         onError={onError}
       />
       {fit > 0 && (

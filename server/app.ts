@@ -14,7 +14,6 @@ import { DEFAULT_INSTRUCTIONS, type Prompt } from "./ai.ts";
 import { ClaudePlanAI, CLAUDE_API_IDS, CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_OPTIONS, findClaudeBin, isClaudeModel, parseClaudeOptions, runClaude, type ClaudeModel } from "./claude.ts";
 import { addArgs, displayCommand, getArgs, isRegistered, removeArgs, type McpEntry } from "./mcp-register.ts";
 import { renderVoucherPdf } from "./voucher.ts";
-import { AGENT_TOOLS, AGENT_WINDOW, analysisSchema, analyzePrompt, parseOutcome, scheduleSchema, schedulePrompt, type AgentStep, type Analysis, type Scheduled } from "./agent.ts";
 import { PhotoCache } from "./photos.ts";
 import { cachedAudioSummary, cachedTranscript, saveAudioSummary, saveTranscript, transcribeAudio } from "./groq.ts";
 import { PERSONA_WINDOW, type AudioSummary, type PersonaRecord } from "./ai.ts";
@@ -290,57 +289,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     // Registrar de novo por cima dá erro no Claude Code: remove antes (ignora se não existia).
     await runClaude(bin, removeArgs(), "", options.dataDir, 30_000).catch(() => undefined);
     await runClaude(bin, addArgs(options.mcpEntry), "", options.dataDir, 30_000).catch(rethrowPlain);
-  }
-
-  // ---- agente do botão Claude: analisa a conversa (só leitura) e, com o OK da pessoa, agenda
-
-  type AgentJob = {
-    jid: string;
-    step: AgentStep;
-    status: "rodando" | "pronto" | "erro";
-    startedAt: number;
-    finishedAt: number | null;
-    analysis: Analysis | null;
-    scheduled: Scheduled | null;
-    error: string | null;
-  };
-  const agentJobs = new Map<string, AgentJob>();
-  const setAgentJob = (job: AgentJob) => {
-    agentJobs.set(job.jid, job);
-    broadcast("agent", { jid: job.jid, job });
-  };
-
-  function startAgent(jid: string, step: AgentStep): AgentJob {
-    // Desligado em Configurações: o servidor também recusa (não só a tela esconde o botão), pelo app ou pelo MCP.
-    if (!readPrefs(store).useClaudeAgent) throw new Error("O botão Claude está desligado em Configurações › Geral › Funções.");
-    const chat = store.getChat(jid);
-    if (!chat) throw new Error("Conversa não encontrada.");
-    const current = agentJobs.get(jid);
-    if (current?.status === "rodando") throw new Error("O Claude já está trabalhando nesta conversa.");
-    // Agendar só com a análise que a pessoa acabou de conferir na tela.
-    const analysis = step === "agendar" && current?.step === "analisar" && current.status === "pronto" ? current.analysis : null;
-    if (step === "agendar" && (analysis?.resultado !== "pronto" && analysis?.resultado !== "ja_existia")) throw new Error("Peça ao Claude para analisar a conversa antes de agendar.");
-    const job: AgentJob = { jid, step, status: "rodando", startedAt: Date.now(), finishedAt: null, analysis, scheduled: null, error: null };
-    setAgentJob(job);
-    void (async () => {
-      try {
-        const bin = findClaudeBin();
-        if (!bin) throw new Error("Claude Code não encontrado neste PC. Instale e faça login com `claude` no terminal.");
-        // O agente lê e propõe pela conversa com o MCP deste app: registra se ainda não estiver.
-        if (!(await mcpRegistered(bin))) await registerMcp();
-        if (step === "analisar") {
-          const messages = await withTranscripts(jid, store.listMessages(jid, null, AGENT_WINDOW.messages));
-          const { text } = await claude.agent(analyzePrompt(chat, messages), AGENT_TOOLS.analisar);
-          setAgentJob({ ...job, status: "pronto", finishedAt: Date.now(), analysis: parseOutcome(analysisSchema, text) });
-        } else {
-          const { text } = await claude.agent(schedulePrompt(chat, analysis!), AGENT_TOOLS.agendar);
-          setAgentJob({ ...job, status: "pronto", finishedAt: Date.now(), scheduled: parseOutcome(scheduleSchema, text) });
-        }
-      } catch (error) {
-        setAgentJob({ ...job, status: "erro", finishedAt: Date.now(), error: error instanceof Error ? error.message : String(error) });
-      }
-    })();
-    return job;
   }
 
   // ---- Jev
@@ -890,15 +838,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         const bin = findClaudeBin();
         if (!bin) throw new Error("Claude Code não encontrado neste PC.");
         await runClaude(bin, removeArgs(), "", options.dataDir, 30_000).catch(rethrowPlain);
-      },
-    },
-    agent: {
-      list: () => [...agentJobs.values()],
-      start: startAgent,
-      dismiss: (jid) => {
-        if (agentJobs.get(jid)?.status === "rodando") throw new Error("Espere o Claude terminar.");
-        agentJobs.delete(jid);
-        broadcast("agent", { jid, job: null });
       },
     },
     ai: {

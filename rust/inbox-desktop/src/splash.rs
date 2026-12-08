@@ -59,13 +59,13 @@ pub fn hand_off_to_installer(app: &AppHandle, log: &dyn Fn(&str)) -> bool {
         return false;
     }
     let Ok(res) = app.path().resource_dir() else { return false };
-    let source = res.join("splash");
+    let source = plain_path(&res.join("splash"));
     let dir = signals();
     let shown = dir.join("exibindo");
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::remove_file(&shown);
-    // Roda a partir de uma cópia no TEMP: o PowerShell leva segundos para subir, e nesse meio-tempo o
-    // instalador já troca a pasta do app; o script lendo o splash.gif de lá morria sem mostrar nada.
+    // Roda a partir de uma cópia no TEMP (como o instalador do Electron): o PowerShell leva segundos
+    // para subir, e nesse meio-tempo o instalador já troca a pasta do app.
     for file in ["splash.ps1", "splash.gif"] {
         if let Err(e) = std::fs::copy(source.join(file), dir.join(file)) {
             log(&format!("Popup do instalador: não copiou {file}: {e}"));
@@ -105,6 +105,17 @@ pub fn hand_off_to_installer(app: &AppHandle, log: &dyn Fn(&str)) -> bool {
     false
 }
 
+/// Tira o prefixo verbatim `\\?\` do caminho de recursos do Tauri. Com ele, o `$PSScriptRoot` do
+/// splash.ps1 fica `\\?\C:\...`, o `Join-Path` do PowerShell 5.1 falha ("drive" nulo) e o popup morria
+/// antes de aparecer (medido no Windows em 08/12/2026). Caminho de rede (`\\?\UNC\...`) fica como está.
+fn plain_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
 fn signal_ready() {
     let dir = signals();
     let _ = std::fs::create_dir_all(&dir);
@@ -129,4 +140,16 @@ pub fn after_start(app: &AppHandle, user_data: &Path, version: &str, hidden: boo
         std::thread::sleep(Duration::from_millis(2000));
         let _ = win.close();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_path_tira_so_o_prefixo_verbatim_de_unidade() {
+        assert_eq!(plain_path(Path::new(r"\\?\C:\App\splash\splash.ps1")), PathBuf::from(r"C:\App\splash\splash.ps1"));
+        assert_eq!(plain_path(Path::new(r"C:\App\splash.ps1")), PathBuf::from(r"C:\App\splash.ps1"));
+        assert_eq!(plain_path(Path::new(r"\\?\UNC\srv\x.ps1")), PathBuf::from(r"\\?\UNC\srv\x.ps1"));
+    }
 }

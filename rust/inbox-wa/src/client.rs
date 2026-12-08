@@ -41,7 +41,7 @@ use whatsapp_rust::{
 };
 use whatsapp_rust::protobuf::MessageField;
 
-use crate::errors::{OFFLINE_TIMEOUT, VERSION_REJECTED, ack_error, connection_error_text, participant_error, send_error_text};
+use crate::errors::{OFFLINE_TIMEOUT, VERSION_REJECTED, ack_error, connect_failure_text, connection_error_text, participant_error, send_error_text, temp_ban_text};
 use crate::events::{self, Receipt, s};
 use crate::history::arrival_at;
 use crate::ingest::{CallEv, CallStatus, Core, GROUP_TTL_MS, PENDING, SERVER_ACK, WaMsg, muted_until_of, now_ms};
@@ -67,6 +67,19 @@ pub const MISSING_KEY: &str = "Falta a chave de sincronização do celular. Abra
 /// Espera antes da próxima tentativa: 1 s, 2 s, 4 s... até 30 s.
 pub fn retry_wait_ms(retries: u32) -> u64 {
     30_000.min(1000 * 2u64.pow(retries.saturating_sub(1).min(5)))
+}
+
+/// Teto da espera por uma suspensão (prazo absurdo ou ausente): 1 h com prazo, 10 min sem.
+const BAN_MAX_WAIT_MS: u64 = 3_600_000;
+const BAN_NO_DEADLINE_MAX_MS: u64 = 600_000;
+
+/// Espera antes de tentar de novo durante uma suspensão temporária. Com prazo (`remaining_secs`), espera
+/// até o fim dele (no máximo 1 h, mínimo a espera comum); sem prazo, backoff de 15 s até 10 min.
+pub fn ban_wait_ms(retries: u32, remaining_secs: Option<u64>) -> u64 {
+    match remaining_secs {
+        Some(s) if s > 0 => s.saturating_mul(1000).clamp(retry_wait_ms(retries), BAN_MAX_WAIT_MS),
+        _ => BAN_NO_DEADLINE_MAX_MS.min(15_000 * 2u64.pow(retries.saturating_sub(1).min(6))),
+    }
 }
 
 /// URL de download a partir do caminho que o celular devolveu.
@@ -126,6 +139,14 @@ fn err<E: std::fmt::Display>(e: E) -> anyhow::Error {
 const PROBE_INTERVAL: Duration = Duration::from_secs(600);
 /// Teto de consultas individuais num diagnóstico (participantes ou aparelhos).
 const PROBE_MAX: usize = 300;
+/// Pausa antes de repetir um envio a grupo recusado com 400 (o reenvio manual 6 s depois saía).
+const GROUP_RETRY_DELAY: Duration = Duration::from_secs(2);
+
+/// Recusa 400 do servidor num envio a grupo: passageira (o mesmo envio sai na tentativa seguinte),
+/// então vale repetir uma vez antes de devolver o texto ao rascunho.
+fn retryable_group_refusal(jid: &str, error: &str) -> bool {
+    is_group(jid) && error.contains("server error response") && error.contains("code=400")
+}
 
 /// Lista do diagnóstico: os recusados um a um, ou o aviso de que um a um todos passaram.
 fn probe_list(refused: &[String]) -> String {
@@ -192,6 +213,10 @@ struct Inner {
     retries: AtomicU32,
     rejections: AtomicU32,
     logged_out: AtomicBool,
+    /// Suspensão temporária em curso: o texto fica na tela entre as tentativas e a espera segue o prazo.
+    banned: AtomicBool,
+    /// Fim da suspensão (ms desde a época); 0 quando o WhatsApp não informou prazo.
+    ban_until_ms: AtomicI64,
     /// Muda a cada conexão aberta: tarefas agendadas de uma conexão velha não rodam.
     conn: AtomicU64,
     opened_at: AtomicI64,
@@ -247,6 +272,8 @@ impl WhatsApp {
             retries: AtomicU32::new(0),
             rejections: AtomicU32::new(0),
             logged_out: AtomicBool::new(false),
+            banned: AtomicBool::new(false),
+            ban_until_ms: AtomicI64::new(0),
             conn: AtomicU64::new(0),
             opened_at: AtomicI64::new(0),
             last_offline_at: AtomicI64::new(0),
@@ -319,10 +346,13 @@ impl Inner {
                 break;
             }
             let retries = self.retries.load(Ordering::SeqCst);
+            let banned = self.banned.load(Ordering::SeqCst);
             self.set_state(|s| {
                 s.status = if retries > 0 { ConnectionStatus::Reconectando } else { ConnectionStatus::Iniciando };
                 s.qr = None;
-                s.error = None;
+                if !banned {
+                    s.error = None;
+                }
             });
             self.core.diag(if retries > 0 { format!("reconectando (tentativa {retries})") } else { "iniciando conexão".into() });
             if let Err(e) = self.clone().run_once().await {
@@ -339,6 +369,8 @@ impl Inner {
                 if self.stopped.load(Ordering::SeqCst) {
                     break;
                 }
+                // Sessão nova: a suspensão era da sessão apagada e não pode segurar o erro nem a espera.
+                self.banned.store(false, Ordering::SeqCst);
                 self.retries.store(0, Ordering::SeqCst);
                 self.set_state(|s| {
                     s.status = ConnectionStatus::Desconectado;
@@ -395,13 +427,28 @@ impl Inner {
     /// Próxima tentativa em 1 s, 2 s, 4 s... (até 30 s); "Reconectar agora" corta a espera.
     async fn retry_later(&self, error: Option<String>) {
         let retries = self.retries.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut banned = self.banned.load(Ordering::SeqCst);
+        // Prazo da suspensão vencido: volta a valer o erro real e a espera comum (até 30 s), não a de até 10 min.
+        let until = self.ban_until_ms.load(Ordering::SeqCst);
+        if banned && until > 0 && until <= now_ms() {
+            self.banned.store(false, Ordering::SeqCst);
+            banned = false;
+        }
         self.set_state(|s| {
             s.status = ConnectionStatus::Reconectando;
-            s.error = error;
+            if !banned || s.error.is_none() {
+                s.error = error;
+            }
             s.syncing = Some(false);
         });
+        let wait = if banned {
+            let remaining = (until > 0).then(|| (until - now_ms()).max(0) as u64 / 1000);
+            ban_wait_ms(retries, remaining)
+        } else {
+            retry_wait_ms(retries)
+        };
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_millis(retry_wait_ms(retries))) => {}
+            _ = tokio::time::sleep(Duration::from_millis(wait)) => {}
             _ = self.wake.notified() => {}
         }
     }
@@ -430,6 +477,7 @@ impl Inner {
         let now = now_ms();
         self.offline_count.store(0, Ordering::SeqCst);
         self.opened_at.store(now, Ordering::SeqCst);
+        self.banned.store(false, Ordering::SeqCst);
         self.last_offline_at.store(now, Ordering::SeqCst);
         self.set_state(|s| {
             s.status = ConnectionStatus::Conectado;
@@ -682,8 +730,21 @@ impl Inner {
                 self.core.diag("conexão substituída por outra sessão (440)");
                 self.set_state(|s| s.error = connection_error_text(Some(440), None));
             }
-            Event::TemporaryBan(b) => self.core.diag(format!("conta suspensa temporariamente pelo WhatsApp: {b:?}")),
-            Event::ConnectFailure(f) => self.core.diag(format!("o WhatsApp recusou a conexão: {f:?}")),
+            // Suspensão e recusa iam só para o log. 500/503 a biblioteca reconecta sozinha; nos demais ela desiste,
+            // o `bot.run()` volta e o `supervise` tenta de novo com espera crescente, mantendo este texto na tela.
+            Event::TemporaryBan(b) => {
+                self.core.diag(format!("conta suspensa temporariamente pelo WhatsApp: {b:?}"));
+                let secs = b.expire.as_secs();
+                let text = temp_ban_text(b.code.code(), secs);
+                self.ban_until_ms.store(if secs > 0 { now_ms() + secs as i64 * 1000 } else { 0 }, Ordering::SeqCst);
+                self.banned.store(true, Ordering::SeqCst);
+                self.set_state(|s| s.error = Some(text));
+            }
+            Event::ConnectFailure(f) => {
+                self.core.diag(format!("o WhatsApp recusou a conexão: {f:?}"));
+                let text = connect_failure_text(f.reason.code());
+                self.set_state(|s| s.error = Some(text));
+            }
             Event::OfflineSyncCompleted(_) => self.end_sync(conn, SyncEnd::Notice),
             Event::Messages(batch) => {
                 let offline = batch.origin == BatchOrigin::OfflineDrain;
@@ -719,7 +780,17 @@ impl Inner {
                     self.core.emit(WaEvent::Presence(PresenceEvent { jid, state, last_seen }));
                 }
             }
-            Event::PictureUpdate(p) => self.core.apply_contact(&s(&p.jid), None, None, None, None, true)?,
+            Event::PictureUpdate(p) => {
+                let jid = s(&p.jid);
+                if is_group(&jid) {
+                    // Grupo: o `apply_contact` ignora grupos; o aviso apaga a foto guardada e entra na conversa.
+                    let mut m = events::picture_stub(&jid, p.author.as_ref().map(s), p.picture_id.as_deref(), p.timestamp.as_secs());
+                    m.from_me = self.core.is_me(m.participant.as_deref());
+                    self.core.ingest(&m, true, false)?;
+                } else {
+                    self.core.apply_contact(&jid, None, None, None, None, true)?;
+                }
+            }
             Event::ContactUpdate(c) => {
                 let a = &c.action;
                 let name = [&a.full_name, &a.first_name, &a.username].into_iter().find_map(|n| n.clone().filter(|n| !n.is_empty()));
@@ -1064,13 +1135,25 @@ impl Inner {
         // O ack pode chegar antes do `send` voltar: a espera fica registrada antes de enviar.
         let (tx, rx) = oneshot::channel();
         lock(&self.acks).insert(id.clone(), Waiter { tx });
-        let sent = match client.send(SendRequest::new(&to, message).with_options(opts)).await {
-            Ok(s) => s,
-            Err(e) => {
-                lock(&self.acks).remove(&id);
-                let e = err(e);
-                self.diagnose_group_refusal(jid, &e.to_string()).await;
-                return Err(e);
+        let mut retried = false;
+        let sent = loop {
+            match client.send(SendRequest::new(&to, message.clone()).with_options(opts.clone())).await {
+                Ok(s) => break s,
+                Err(e) => {
+                    let e = err(e);
+                    let text = e.to_string();
+                    self.diagnose_group_refusal(jid, &text).await;
+                    // A recusa vem antes de a mensagem sair (pedido de preparo), então repetir com o mesmo id não duplica.
+                    if !retried && retryable_group_refusal(jid, &text) {
+                        retried = true;
+                        let who = jid.split('@').next().unwrap_or(jid);
+                        self.core.diag(format!("envio ao grupo {who} recusado com 400; tentando de novo"));
+                        tokio::time::sleep(GROUP_RETRY_DELAY).await;
+                        continue;
+                    }
+                    lock(&self.acks).remove(&id);
+                    return Err(e);
+                }
             }
         };
         let remote = jid.to_owned();
@@ -1222,7 +1305,7 @@ impl Inner {
             media_message(&spec, &file, up, ctx, false)
         };
         if let Some((remote, id)) = album {
-            associate_album(&mut message, remote, id);
+            associate_album(&mut message, remote, id, secret());
         }
         self.send_confirmed(jid, message, None).await
     }
@@ -2046,6 +2129,16 @@ impl WaClient for WhatsApp {
 mod tests {
     use super::*;
 
+    #[test]
+    fn repete_so_recusa_400_em_grupo() {
+        let e400 = "received a server error response: code=400, text=bad-request, class=None, backoff=None";
+        assert!(retryable_group_refusal("120363343540985051@g.us", e400));
+        assert!(!retryable_group_refusal("5512996282101@s.whatsapp.net", e400));
+        let e429 = "received a server error response: code=429, text=rate-overlimit, class=None, backoff=Some(5)";
+        assert!(!retryable_group_refusal("120363343540985051@g.us", e429));
+        assert!(!retryable_group_refusal("120363343540985051@g.us", "Timed Out"));
+    }
+
     fn p(name: &str, admin: bool, me: bool) -> Participant {
         Participant { jid: format!("{name}@lid"), name: name.into(), phone: None, admin, me }
     }
@@ -2055,6 +2148,19 @@ mod tests {
         let waits: Vec<u64> = (1..=8).map(retry_wait_ms).collect();
         assert_eq!(waits, vec![1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
         assert_eq!(retry_wait_ms(0), 1000);
+    }
+
+    #[test]
+    fn espera_da_suspensao() {
+        // Com prazo: espera o prazo, sem tentar a cada 30 s.
+        assert_eq!(ban_wait_ms(1, Some(7200 * 24)), 3_600_000);
+        assert_eq!(ban_wait_ms(5, Some(1800)), 1_800_000);
+        // Prazo curto nunca fica abaixo da espera comum.
+        assert_eq!(ban_wait_ms(6, Some(5)), 30_000);
+        // Sem prazo (ou zero): backoff de 15 s até 10 min.
+        let waits: Vec<u64> = (1..=9).map(|n| ban_wait_ms(n, None)).collect();
+        assert_eq!(waits, vec![15_000, 30_000, 60_000, 120_000, 240_000, 480_000, 600_000, 600_000, 600_000]);
+        assert_eq!(ban_wait_ms(1, Some(0)), 15_000);
     }
 
     #[test]

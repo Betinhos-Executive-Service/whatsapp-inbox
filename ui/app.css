@@ -27,6 +27,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+/* a janela nunca rola: só os painéis internos (lista, conversa) têm rolagem própria */
+html, body { overflow: clip; overscroll-behavior: none; }
 body {
   margin: 0;
   font-family: var(--bt-font-family-sans);
@@ -253,7 +255,7 @@ ul, ol { margin: 0; padding: 0; }
   grid-template-columns: var(--inbox-list-w, 360px) minmax(0, 1fr);
   grid-template-areas: "list chat";
   height: 100dvh;
-  overflow: hidden;
+  overflow: clip;
 }
 .list-pane {
   grid-area: list;
@@ -1190,7 +1192,7 @@ body.is-resizing iframe, body.is-resizing video { pointer-events: none; }
   .chat-pane__actions { border-left: 0; padding-left: 0; }
 }
 @container chat-header (max-width: 980px) {
-  .segmented--status .segmented__item span, .claude-agent-button__label { display: none; }
+  .segmented--status .segmented__item span { display: none; }
   .segmented--status .segmented__item { padding: 0 var(--bt-space-2); }
 }
 @container chat-header (max-width: 760px) {
@@ -1316,17 +1318,6 @@ body.is-resizing iframe, body.is-resizing video { pointer-events: none; }
 @media (max-width: 560px) {
   .pending-bar__actions { flex-basis: 100%; margin-left: 0; justify-content: flex-end; }
 }
-
-/* ---- botão Claude: resumo do agendamento acima do campo (mesma superfície do rascunho proposto) */
-.agent-bar { align-items: flex-start; }
-.agent-bar__icon { flex: 0 0 auto; display: inline-flex; padding-top: var(--bt-space-0-5); color: var(--bt-color-action); }
-.agent-bar--success .agent-bar__icon { color: var(--bt-color-success); }
-.agent-bar--warning .agent-bar__icon { color: var(--bt-color-warning); }
-.agent-bar--danger .agent-bar__icon, .agent-bar--danger .quote__author { color: var(--bt-color-danger); }
-.agent-bar__body { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: var(--bt-space-1); }
-.agent-bar__body .quote__author { white-space: normal; }
-.agent-bar__text { font-size: var(--bt-font-size-13); overflow-wrap: anywhere; }
-.agent-bar__preview { max-height: 168px; overflow: auto; font-size: var(--bt-font-size-13); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---- mensagem apagada */
 .bubble__text--deleted { display: inline-flex; align-items: center; gap: var(--bt-space-1-5); font-style: italic; color: var(--bt-color-text-secondary); }
@@ -1804,8 +1795,7 @@ kbd {
 :root[data-no-ai-classify] .classify__ai-button,
 :root[data-no-ai-classify] .classify__ai--error,
 :root[data-no-priority] .chat-item__priority,
-:root[data-no-persona] .profile__section--persona,
-:root[data-no-claude-agent] .claude-agent-button {
+:root[data-no-persona] .profile__section--persona {
   display: none;
 }
 :root[data-no-priority] .chat-item:not([aria-current='true']) { border-left-color: transparent; }

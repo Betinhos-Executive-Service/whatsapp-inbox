@@ -20,7 +20,12 @@ Dados: mesma pasta do Electron (`<config>/WhatsApp Inbox`, `accounts.json` no me
 
 ## Limitações conhecidas
 
-- O servidor Rust tem todas as rotas e o WhatsApp (`inbox-wa`). O desktop usa `GET /api/media/:jid/:id?download=1` (copiar e abrir mídia) e `POST /api/chats/:jid/read` (marcar como lida no toast); as duas batem com `server/routes.rs`. Resposta pelo toast (`/send`) e avatar redondo no toast não foram portados.
+- O servidor Rust tem todas as rotas e o WhatsApp (`inbox-wa`). O desktop usa `GET /api/media/:jid/:id?download=1` (copiar e abrir mídia), `POST /api/chats/:jid/read` (marcar como lida no toast) e `POST /api/chats/:jid/send` (resposta pelo toast); todas batem com `server/routes.rs`.
+- Toast no Windows (WinRT direto, `src/toast.rs`): foto da conversa recortada em círculo, campo "Responder…", Tag = conversa e Group = conta (o novo substitui o anterior) e limpeza da Central de Ações quando a conversa é lida. Toasts de uma sessão anterior do app não são limpos ao ler (o app só sabe dos que mostrou). Resposta, ativação e limpeza não foram vistas num Windows real; o CI só compila.
+- Toast no Linux (D-Bus): foto da conversa quadrada (o servidor de notificações decide o recorte), sem resposta no toast; a mensagem seguinte substitui a anterior pelo id.
+- Microfone e câmera: liberados sem pergunta só para a página da conta (`http://127.0.0.1:<porta>`); qualquer outra origem é negada. No Linux o WebKitGTK precisa de `enable-media-stream`, ligado na criação da página; gravação de áudio no Linux real não foi testada.
+- Volta da suspensão: detectada por salto do relógio (thread que acorda a cada 5 s; salto acima de 35 s), não por `WM_POWERBROADCAST`; as contas reconectam com até 5 s de atraso.
+- Download da página: abre "Salvar como" e o app baixa de novo pela URL (só da origem da conta); downloads de outras origens seguem o padrão do WebView.
 - Servidor MCP do Claude Code: o próprio executável com o argumento `mcp` (`INBOX_MCP_FILE` aponta para o `mcp.json` da pasta de dados), sem janela nem servidor HTTP. Só verificado no Linux.
 - Menus de edição por clique direito ficam com o menu nativo do WebView.
 
