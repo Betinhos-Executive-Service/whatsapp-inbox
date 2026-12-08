@@ -8,7 +8,10 @@
 //   CHROMIUM=<executável> para usar um Chromium já instalado; INBOX_URL para outra porta.
 // Sai com código 1 se alguma conferência falhar (com --so-medir só relata: serve para gravar o "antes").
 // SEM_VIDEO=1 não grava (a gravação pesa: para medir quadros com folga, rode também sem ela).
-// Gera <saída>/animacoes.webm, <saída>/reduzido.webm, <saída>/reduzido-app.webm e <saída>/animacoes.json.
+// QUADROS=relatar: o tempo de quadro é só relatado, sem reprovar (máquina do CI, sem placa de vídeo, não
+// serve de régua de fluidez); as conferências de comportamento continuam valendo.
+// Gera <saída>/animacoes.webm, <saída>/reduzido.webm, <saída>/reduzido-app.webm, <saída>/animacoes.json
+// e <saída>/resumo.md (tabela das cenas, para o resumo do job).
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
@@ -24,6 +27,7 @@ mkdirSync(out, { recursive: true });
 // Limites do cenário 11 da spec (docs/features/animacoes-fluidas/spec.md).
 const FRAME_MAX = 50;
 const FRAME_P95 = 20;
+const framesStrict = process.env.QUADROS !== "relatar";
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
 const results = [];
@@ -259,7 +263,7 @@ async function scene(p, name, fn, { info = false } = {}) {
   const sample = await p.evaluate(() => window.__framesStop());
   const frames = sample.list.sort((a, b) => a - b);
   const stat = { n: frames.length, max: Math.round(frames.at(-1) ?? 0), p95: Math.round(frames[Math.floor(frames.length * 0.95)] ?? 0), ...(sample.lentos.length ? { lentos: sample.lentos } : {}) };
-  if (!p.reduced && !info) {
+  if (!p.reduced && !info && framesStrict) {
     check(stat.max <= FRAME_MAX, `nenhum quadro acima de ${FRAME_MAX} ms`, stat.max);
     check(stat.p95 <= FRAME_P95, `95% dos quadros em até ${FRAME_P95} ms`, stat.p95);
   }
@@ -840,6 +844,11 @@ for (const how of ["sistema", "app"]) {
 results.push({ cena: "console", conferencias: [{ ok: errors.length === 0, text: "sem erros no console", extra: errors }] });
 if (errors.length) { failed++; console.log(`FALHOU console · ${errors.join(" | ")}`); }
 writeFileSync(`${out}/animacoes.json`, JSON.stringify(results, null, 2));
+const lines = results.map((r) => {
+  const bad = (r.conferencias ?? []).filter((c) => !c.ok).map((c) => c.text);
+  return `| ${r.cena} | ${r.erro || bad.length ? `FALHOU: ${[r.erro, ...bad].filter(Boolean).join("; ").replaceAll("|", "/")}` : "ok"} | ${r.quadros ? `${r.quadros.max} ms` : ""} | ${r.quadros ? `${r.quadros.p95} ms` : ""} |`;
+});
+writeFileSync(`${out}/resumo.md`, [`### Animações: ${failed ? `${failed} conferência(s) falharam` : "tudo certo"}`, "", `Quadros ${framesStrict ? `com limite (máx ${FRAME_MAX} ms, p95 ${FRAME_P95} ms)` : "só relatados"}${process.env.SEM_VIDEO ? ", sem gravar vídeo" : ", gravando vídeo"}.`, "", "| Cena | Resultado | Quadro mais longo | p95 |", "|---|---|---|---|", ...lines, ""].join("\n"));
 await browser.close();
 console.log(failed ? `${failed} conferência(s) falharam${measureOnly ? " (só medindo)" : ""}.` : "Tudo certo.");
 process.exit(failed && !measureOnly ? 1 : 0);
