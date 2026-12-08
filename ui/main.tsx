@@ -3576,9 +3576,7 @@ function App() {
   useEffect(() => {
     reload();
     const es = new EventSource("/api/events");
-    es.onopen = () => {
-      setOnline(true);
-    };
+    es.onopen = () => setOnline(true);
     es.onerror = () => setOnline(false);
     es.addEventListener("state", (e) => setState(JSON.parse((e as MessageEvent).data)));
     es.addEventListener("connection", (e) => {

@@ -5,7 +5,7 @@ use tauri::webview::{PermissionKind, PermissionResponse};
 
 /// Endereço do servidor local desta conta (`http://127.0.0.1:<porta>`). Página de erro (sem porta) não conta.
 pub fn own_origin(url: &url::Url, port: Option<u16>) -> bool {
-    port.is_some() && url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port() == port
+    port.is_some_and(|p| local_origin(url, &[p]))
 }
 
 /// Endereço do servidor local de QUALQUER uma das contas (`ports`): o download passa por um tratador que
