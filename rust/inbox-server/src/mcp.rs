@@ -22,9 +22,10 @@ pub struct McpEntry {
 }
 
 impl McpEntry {
-    /// O executável atual em modo MCP, apontando para o `mcp.json` dado.
+    /// O executável atual em modo MCP, apontando para o `mcp.json` dado. No AppImage o executável
+    /// atual fica em `/tmp/.mount_*`, que some ao fechar: vale o próprio AppImage (`APPIMAGE`).
     pub fn for_current_exe(file: &Path) -> Option<Self> {
-        let exe = std::env::current_exe().ok()?;
+        let exe = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from).or_else(|| std::env::current_exe().ok())?;
         Some(Self { command: exe.to_string_lossy().into_owned(), args: vec![MCP_ARG.into()], env: vec![("INBOX_MCP_FILE".into(), file.to_string_lossy().into_owned())] })
     }
 }
@@ -51,9 +52,11 @@ pub fn get_args() -> Vec<String> {
 }
 
 /// `claude mcp get` sai com erro (ou diz que não achou) quando o servidor não está registrado.
-pub fn is_registered(output: &str, ok: bool) -> bool {
+/// Com `command`, só vale o registro que aponta para este executável: um registro antigo (Node,
+/// Electron, worktree apagado, AppImage em outro lugar) conta como não registrado e é refeito.
+pub fn is_registered(output: &str, ok: bool, command: Option<&str>) -> bool {
     let lower = output.to_lowercase();
-    ok && !["not found", "não encontrado", "no mcp server"].iter().any(|m| lower.contains(m))
+    ok && !["not found", "não encontrado", "no mcp server"].iter().any(|m| lower.contains(m)) && command.is_none_or(|c| output.contains(c))
 }
 
 fn quote(s: &str) -> String {
@@ -85,9 +88,9 @@ fn plain(e: anyhow::Error) -> anyhow::Error {
 }
 
 /// `mcpRegistered`: `claude mcp get` sai com erro quando o servidor não existe, e isso vale "não registrado".
-pub async fn registered(bin: &Path, cwd: &Path) -> bool {
+pub async fn registered(bin: &Path, entry: Option<&McpEntry>, cwd: &Path) -> bool {
     match ProcessRunner.run(bin, &get_args(), "", cwd, TIMEOUT_MS).await {
-        Ok(out) => is_registered(&out, true),
+        Ok(out) => is_registered(&out, true, entry.map(|e| e.command.as_str())),
         Err(_) => false,
     }
 }
@@ -109,7 +112,7 @@ pub async fn unregister(cwd: &Path) -> Result<()> {
 pub async fn status(entry: Option<&McpEntry>, file: &Path, cwd: &Path) -> Value {
     let bin = find_claude_bin();
     let is_reg = match &bin {
-        Some(b) => registered(b, cwd).await,
+        Some(b) => registered(b, entry, cwd).await,
         None => false,
     };
     let command = entry.map(|e| display_command(e, &bin.as_ref().map_or_else(|| "claude".to_string(), |b| b.to_string_lossy().into_owned())));
@@ -185,9 +188,14 @@ mod tests {
 
     #[test]
     fn registrado_e_comando() {
-        assert!(is_registered("whatsapp-inbox:\n Type: stdio", true));
-        assert!(!is_registered("No MCP server found", true));
-        assert!(!is_registered("x", false));
+        assert!(is_registered("whatsapp-inbox:\n Type: stdio", true, None));
+        assert!(!is_registered("No MCP server found", true, None));
+        assert!(!is_registered("x", false, None));
+        // Registro que aponta para outro executável (ex.: o Node de um worktree apagado) não vale.
+        let atual = "whatsapp-inbox:\n  Type: stdio\n  Command: /home/r/Applications/WhatsApp-Inbox.AppImage\n  Args: mcp";
+        let antigo = "whatsapp-inbox:\n  Type: stdio\n  Command: /usr/bin/node\n  Args: /tmp/x/server/mcp-main.ts";
+        assert!(is_registered(atual, true, Some("/home/r/Applications/WhatsApp-Inbox.AppImage")));
+        assert!(!is_registered(antigo, true, Some("/home/r/Applications/WhatsApp-Inbox.AppImage")));
         let c = display_command(&entry(), "claude");
         assert!(c.starts_with("claude mcp add --scope user whatsapp-inbox -e \"INBOX_MCP_FILE=C:\\a b\\mcp.json\" -- \"C:\\Program Files"));
     }
