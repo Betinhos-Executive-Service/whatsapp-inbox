@@ -19,7 +19,7 @@ description: "Verifica os instaladores do app Tauri e a migração Electron → 
    - roda o Tauri com `--updated /S --force-run` e espera: a pasta `Programs\whatsapp-inbox` some, o exe novo fica em `%LOCALAPPDATA%\WhatsApp Inbox`, o marcador continua, o `Run` do Electron some, há 1 desinstalador "WhatsApp Inbox*", todos os atalhos apontam para o exe novo e o app abre;
    - depois, a atualização Tauri → Tauri (`/S /R --updated --force-run`) deixa exatamente 1 processo do app.
    - "Janela reabre na mesma posição e tamanho" move e redimensiona a janela (SetWindowPos), encerra o app à força e exige que ele reabra com o mesmo retângulo (±2 px); mostra o `%APPDATA%\br.com.betinhos.whatsapp-inbox\.window-state.json` do plugin window-state;
-   - por fim, o passo "Atualizar pelo botão do app" pede `update:install-version` pela ponte (o mesmo caminho do "Atualizar agora"): o app tem de fechar sem travar, instalar a v0.0.173 e reabrir. Se falhar, o passo mostra o fim do `atualizacao.log` e eventos 1000 (travamento) do Windows.
+   - por fim, o passo "Atualizar pelo botão do app" pede `update:install-version` pela ponte (o mesmo caminho do "Atualizar agora"): o app tem de fechar sem travar, instalar a v0.0.173 e reabrir; e, em toda amostra (0,5 s) com o app fechado, o popup do instalador (`splash.ps1` num powershell) tem de estar vivo. Guarda `prova/durante-atualizacao.png` e o `splash.log` (`abrindo` → `exibindo`; erro do script aparece como `erro: ...`). Se falhar, o passo mostra o fim do `atualizacao.log` e eventos 1000 (travamento) do Windows.
 3. Job `linux`: `pnpm exe:tauri` gera `WhatsApp-Inbox.AppImage`, e o sha512 do `latest-linux.yml` confere.
 4. Baixe o artefato `prova-migracao-windows` (`depois-migracao.png` e logs) e mostre o print.
 
