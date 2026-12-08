@@ -222,11 +222,30 @@ await scene(p, "5 mensagem em outra conversa", async (check) => {
   await p.waitForTimeout(80);
   const after = await names();
   check(after.indexOf(target.name) < before.indexOf(target.name), "a conversa subiu na lista", { de: before.indexOf(target.name), para: after.indexOf(target.name) });
-  const a = await anims(p, ".chat-list");
+  // Só as linhas `li.chat-row` (as transições de hover de background-color e opacity em app.css são antigas e legítimas).
+  const rowAnims = async () => (await anims(p, ".chat-list")).filter((x) => x.el.startsWith("li.chat-row"));
+  const a = await rowAnims();
   check(a.some((x) => x.props.includes("transform")), "as linhas deslizam até o lugar novo", a);
   check(a.every((x) => x.props.every((k) => ["transform", "opacity", "clipPath"].includes(k))), "só transform, opacity e clip-path", a);
+  const count = (await anims(p, ".chat-list")).filter((x) => x.el.startsWith("span.count"));
+  check(count.some((x) => x.props.includes("transform") && x.ms >= 400), "o contador de não lidas quica ao mudar", count);
   await p.waitForTimeout(800);
-  check((await anims(p, ".chat-list")).length === 0, "nenhuma animação sobrando");
+  check((await rowAnims()).length === 0, "nenhuma animação sobrando");
+});
+
+await scene(p, "5b trocar de aba e buscar não anima a lista", async (check) => {
+  const rowAnims = async () => (await anims(p, ".chat-list")).filter((x) => x.el.startsWith("li.chat-row"));
+  const seen = [];
+  const watch = async () => { for (let i = 0; i < 6; i++) { seen.push(...(await rowAnims())); await p.waitForTimeout(40); } };
+  await p.locator("[role=tab]").nth(1).click();
+  await watch();
+  await p.locator("[role=tab]").nth(0).click();
+  await watch();
+  await p.getByLabel("Buscar conversa").fill("Ma");
+  await watch();
+  await p.getByLabel("Buscar conversa").fill("");
+  await watch();
+  check(seen.length === 0, "nenhuma linha anima ao trocar de aba ou buscar", seen.slice(0, 5));
 });
 
 const errors = [...p.errors];

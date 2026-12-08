@@ -2,7 +2,7 @@
 
 - Nível: 2 (várias telas, pedido amplo)
 - Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 4, lista · sozinho
+- Próximo passo: tarefa 5, visualizador · sozinho
 - Branch e PR: t3/animacoes-fluidas-microinteracoes (da `main`) · ainda não
 - Protótipo: B Fluida com quique nos detalhes, escolhido em 08/12/2026 (`prototipos/b-fluida.html`; o quique vem do `c-expressiva.html`)
 - Go: 08/12/2026 06:53 por Renan (clique no card)
@@ -40,7 +40,7 @@ Falta:
 | 1 | Base de movimento: `ui/motion.ts` (ponto único do `element.animate`, saída com espera, funções puras de "quem anima"), tokens de mola e saída, `ui/styles/motion.css`, `tests/motion.test.ts` · sessão principal | - | 10 | `node --test tests/motion.test.ts` | 4 | provado 08/12/2026 06:56: 10 testes passam, tipos ok |
 | 2 | Roteiro de prova `.claude/skills/verificar-interface/animacoes.mjs` (Chromium sem janela, eventos simulados, vídeo, tempo de quadro) e vídeo de antes · Sonnet | 1 | 11 | roteiro roda no código de antes e grava `.verificacao/2026-12-08-animacoes/antes/animacoes.webm` | 4 | provado 08/12/2026 07:01: no antes só falham as 4 conferências de "anima"; quadros em 17 ms |
 | 3 | Conversa: balão de enviar e receber, subida das anteriores, rajada, entrada ao abrir, botão "ir ao fim" (`ui/main.tsx`, `ui/styles/motion.css`) · Opus | 1, 2 | 1, 2, 3, 4, 6 | roteiro: animações presentes, rolagem no fim, quadros | 4 | provado 08/12/2026 07:09: cenas 1, 2, 3, 4, 4b e 6 ok, quadros máx 33 ms e p95 17 ms; reduzido sem nenhuma animação |
-| 4 | Lista: linha desliza ao reordenar, contador com quique, esqueleto ao carregar (`ui/main.tsx`, `ui/chat-list.ts`) · Sonnet | 1, 2 | 5 | roteiro + teste puro dos deslocamentos | 4 | não provado |
+| 4 | Lista: linha desliza ao reordenar, contador com quique, esqueleto ao carregar (`ui/main.tsx`, `ui/chat-list.ts`) · Sonnet | 1, 2 | 5 | roteiro + teste puro dos deslocamentos | 4 | provado 08/12/2026 07:15: cenas 5 e 5b ok (máx 17 ms, p95 17 ms), contador quica, troca de aba e busca não animam, reduzido sem animação; esqueleto só com esmaecer, não exercitado no roteiro |
 | 5 | Visualizador: imagem cresce da miniatura e volta; galeria e foto de perfil (`ui/media.tsx`, `ui/zoomable-image.tsx`, `ui/gallery.tsx`) · Opus | 1, 2 | 7 | roteiro com mídia simulada + caso de borda do visualizador na `verificar-interface` | 4 | não provado |
 | 6 | Saídas: modais, Configurações, Notas, Perfil, menus, seletor de emoji e avisos (`ui/dialogs.tsx`, `ui/settings.tsx`, `ui/notes.tsx`, `ui/profile.tsx`, `ui/message-menu.tsx`, `ui/organize.tsx`, `ui/emoji.tsx`, `Toasts`) · Sonnet | 1, 2 | 8 | roteiro: sai animado, sem clique durante a saída, foco volta; `envio-falhas.mjs` passa | 4 | não provado |
 | 7 | Microinterações: enviar ↔ microfone, bandeja de anexos, reação, tique, estrela, seleção, abas de Configurações, estados vazios · Sonnet | 1, 2 | 9 | roteiro + prints | 4 | não provado |

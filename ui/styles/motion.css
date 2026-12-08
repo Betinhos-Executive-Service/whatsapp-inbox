@@ -31,3 +31,8 @@
 .jump-end .count { animation: motion-bounce var(--bt-motion-spring) var(--bt-ease-spring); }
 .bubble { transform-origin: 0 100%; }
 .bubble--me { transform-origin: 100% 100%; }
+
+/* ===== Lista ===== */
+/* O deslize das linhas e o quique do contador são feitos por script (ui/motion.ts); a linha que
+ * se move fica por cima das vizinhas só enquanto anima. */
+.chat-row[data-moving] { position: relative; z-index: 1; }

@@ -98,7 +98,7 @@ const SettingsDrawer = lazy(() => import("./settings.tsx").then((m) => ({ defaul
 import { UpdateDialog } from "./update.tsx";
 import { ForwardDialog } from "./forward.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
-import { animate, DUR, EASE_OUT, EASE_SPRING, freshTail, useLinger } from "./motion.ts";
+import { animate, DUR, EASE_OUT, EASE_SPRING, flipMoves, freshTail, useLinger } from "./motion.ts";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
 import { WaInline, WaLive, WaText } from "./wa-format.tsx";
 import { firstLink, toggleWa } from "./wa-text.ts";
@@ -357,6 +357,14 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
   const showDraft = !!draft && !selected;
   // Anexos deixados nesta conversa (ao trocar de conversa com a bandeja cheia).
   const pendingFiles = useTrayCount(chat.jid);
+  // O número de não lidas quica quando muda numa linha já montada (montar a linha não anima).
+  const countEl = useRef<HTMLSpanElement>(null);
+  const lastUnread = useRef(chat.unread);
+  useEffect(() => {
+    if (lastUnread.current === chat.unread) return;
+    lastUnread.current = chat.unread;
+    if (chat.unread > 0) animate(countEl.current, [{ transform: "scale(.6)" }, { transform: "none" }], { duration: DUR.spring, easing: EASE_SPRING });
+  }, [chat.unread]);
   return (
     <li className="chat-row" data-drop-jid={chat.jid}>
       <button
@@ -410,7 +418,7 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
               </span>
             )}
             {chat.unread > 0 ? (
-              <span className="count" aria-label={`${chat.unread} não lidas`}>
+              <span ref={countEl} className="count" aria-label={`${chat.unread} não lidas`}>
                 {chat.unread > 99 ? "99+" : chat.unread}
               </span>
             ) : (
@@ -570,6 +578,70 @@ function ChatList(props: {
   // A digitação responde na hora; o filtro de milhares de conversas vem logo depois.
   const deferredQuery = useDeferredValue(query);
   const [limit, setLimit] = useState(PAGE);
+  // Deslize da lista (FLIP): a cada commit compara o topo de cada linha com o do anterior.
+  const scroller = useRef<HTMLDivElement>(null);
+  const rowTops = useRef(new Map<string, number>());
+  const rowAnims = useRef(new Map<string, Animation>());
+  const rowMode = useRef("");
+  const wasLoaded = useRef(props.loaded);
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    const list = box?.querySelector<HTMLElement>("ul.chat-list:not([aria-busy])");
+    const next = new Map<string, number>();
+    const rows = new Map<string, HTMLElement>();
+    list?.querySelectorAll<HTMLElement>(":scope > .chat-row").forEach((row) => {
+      const key = row.dataset.dropJid;
+      if (!key) return;
+      // offsetTop ignora a transformação em curso; todas as linhas têm o mesmo ancestral.
+      next.set(key, row.offsetParent === list ? row.offsetTop : row.offsetTop - list!.offsetTop);
+      rows.set(key, row);
+    });
+    // Troca de aba, filtro, ordem, busca ou "mostrar mais" muda a lista de propósito: só guarda as posições.
+    const mode = `${tab}|${showArchived}|${onlyUnread}|${label}|${order}|${deferredQuery}|${limit}`;
+    const sameMode = rowMode.current === mode;
+    rowMode.current = mode;
+    const prev = rowTops.current;
+    rowTops.current = next;
+    if (!sameMode) rowAnims.current.forEach((a) => a.cancel());
+    if (!sameMode || !box || !list || !prev.size || !next.size) return;
+    const first = rows.values().next().value as HTMLElement;
+    // Janela visível em coordenadas da lista (a lista em si nunca recebe transformação).
+    const shown = box.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    const view = { top: shown, bottom: shown + box.clientHeight };
+    for (const { key, dy } of flipMoves(prev, next, view, first.offsetHeight)) {
+      const row = rows.get(key)!;
+      const old = rowAnims.current.get(key);
+      let carry = 0;
+      if (old && old.playState === "running") carry = new DOMMatrixReadOnly(getComputedStyle(row).transform).m42;
+      old?.cancel();
+      const a = animate(row, [{ transform: `translateY(${dy + carry}px)` }, { transform: "none" }], { duration: DUR.move, easing: EASE_OUT });
+      if (!a) {
+        rowAnims.current.delete(key);
+        continue;
+      }
+      rowAnims.current.set(key, a);
+      row.dataset.moving = "";
+      const done = () => {
+        if (rowAnims.current.get(key) !== a) return;
+        rowAnims.current.delete(key);
+        delete row.dataset.moving;
+      };
+      a.onfinish = done;
+      a.oncancel = done;
+    }
+  });
+  useEffect(() => {
+    const anims = rowAnims.current;
+    return () => {
+      anims.forEach((a) => a.cancel());
+      anims.clear();
+    };
+  }, []);
+  // Ao sair do esqueleto de carregamento, a lista aparece esmaecendo.
+  useEffect(() => {
+    if (props.loaded && !wasLoaded.current) animate(scroller.current, [{ opacity: 0 }, { opacity: 1 }], { duration: DUR.enter, easing: EASE_OUT });
+    wasLoaded.current = props.loaded;
+  }, [props.loaded]);
   const [orderChoice, setOrder] = useState<"recentes" | "prioridade">(() => {
     try {
       return localStorage.getItem("inbox:order") === "prioridade" ? "prioridade" : "recentes";
@@ -790,7 +862,7 @@ function ChatList(props: {
           </div>
         )}
       </header>
-      <div className="list-pane__scroll" data-drag-scroll onScroll={peek ? () => onPeek(null) : undefined}>
+      <div ref={scroller} className="list-pane__scroll" data-drag-scroll onScroll={peek ? () => onPeek(null) : undefined}>
         {(showArchived || counts.arquivadas > 0) && (
           <button type="button" className="archived-toggle" aria-pressed={showArchived} data-spring="archived" onClick={() => setShowArchived((v) => !v)}>
             {showArchived ? <ArrowLeft size={16} aria-hidden /> : <Archive size={16} aria-hidden />}
