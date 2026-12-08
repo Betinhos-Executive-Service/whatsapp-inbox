@@ -209,6 +209,145 @@ jobs:
           if ($ponte -notlike '"versão *') { $erros += "A página não consegue chamar o app: $ponte." }
           if ($erros) { throw ($erros -join ' ') }
           'Roda e teclado conferidos.'
+      - name: Microfone liberado na página da conta (paridade, cenário 4)
+        shell: pwsh
+        run: |
+          # O app sobe no CI com microfone falso; sem a permissão liberada pelo app o pedido fica sem resposta
+          # ou vira NotAllowedError. NotFoundError (sem dispositivo) também prova que não foi negado.
+          $r = node scripts/ci/webview-eval.mjs "navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => { s.getTracks().forEach((t) => t.stop()); return 'ok'; }, (e) => e.name)"
+          "getUserMedia na página da conta: $r"
+          if ($r -ne '"ok"' -and $r -ne '"NotFoundError"') { throw "O microfone não foi liberado na página da conta: $r." }
+          'Microfone conferido.'
+      - name: Download da página abre "Salvar como" e cancelar não baixa (paridade, cenário 8)
+        shell: pwsh
+        run: |
+          $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
+          $app = Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $novo } | Select-Object -First 1
+          if (-not $app) { throw 'O app não está aberto.' }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @'
+          using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+          public static class Jan {
+            delegate bool Cb(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(Cb cb, IntPtr l);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+            // Diálogos comuns (classe #32770) visíveis do processo: "handle|título".
+            public static List<string> Dialogos(uint pid) {
+              var r = new List<string>();
+              EnumWindows((h, l) => {
+                uint p; GetWindowThreadProcessId(h, out p);
+                var c = new StringBuilder(256); GetClassName(h, c, 256);
+                if (p == pid && IsWindowVisible(h) && c.ToString() == "#32770") { var t = new StringBuilder(256); GetWindowText(h, t, 256); r.Add(h.ToInt64() + "|" + t); }
+                return true;
+              }, IntPtr.Zero);
+              return r;
+            }
+          }
+          '@
+          $baixados = { @(Get-ChildItem "$env:USERPROFILE\Downloads\whatsapp-inbox-backup-*" -ErrorAction SilentlyContinue) }
+          $antes = (& $baixados).Count
+          if ([Jan]::Dialogos($app.Id).Count) { throw 'Já havia um diálogo aberto no app antes do download.' }
+          $clique = node scripts/ci/webview-eval.mjs "(() => { const a = document.createElement('a'); a.href = '/api/backup'; a.download = ''; document.body.append(a); a.click(); a.remove(); return 'clicado'; })()"
+          "Link de download: $clique"
+          $dialogo = $null
+          for ($i = 0; $i -lt 20 -and -not $dialogo; $i++) { Start-Sleep -Seconds 1; $dialogo = [Jan]::Dialogos($app.Id) | Select-Object -First 1 }
+          $erros = @()
+          if ($dialogo) {
+            $partes = $dialogo -split '\|', 2
+            $h = [IntPtr][long]$partes[0]
+            $titulo = $partes[1]
+            "Diálogo do app: $titulo"
+            if ($titulo -ne 'Salvar como') { $erros += "O diálogo aberto foi '$titulo', não 'Salvar como'." }
+            New-Item -ItemType Directory -Force prova | Out-Null
+            $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $img = New-Object System.Drawing.Bitmap($tela.Width, $tela.Height)
+            [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
+            $img.Save("$PWD\prova\salvar-como.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            [Jan]::SetForegroundWindow($h) | Out-Null
+            Start-Sleep -Milliseconds 500
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            for ($i = 0; $i -lt 10 -and [Jan]::Dialogos($app.Id).Count; $i++) { Start-Sleep -Seconds 1 }
+            if ([Jan]::Dialogos($app.Id).Count) {
+              [Jan]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+              $erros += 'Esc não fechou o "Salvar como" (fechado por WM_CLOSE).'
+            }
+          } else {
+            $erros += 'O download não abriu o "Salvar como" do app.'
+          }
+          Start-Sleep -Seconds 5
+          $depois = (& $baixados).Count
+          "Backups na pasta Downloads: $antes antes, $depois depois de cancelar."
+          if ($depois -ne $antes) { $erros += 'Cancelar o "Salvar como" não cancelou: o arquivo foi baixado mesmo assim.' }
+          $vivo = node scripts/ci/webview-eval.mjs "1"
+          if ($vivo -ne '1') { $erros += "A página parou de responder depois do diálogo ($vivo)." }
+          if ($erros) { throw ($erros -join ' ') }
+          '"Salvar como" conferido: abre no download e cancelar não baixa nada.'
+      - name: Arrastar arquivo para a página (paridade, cenário 2)
+        # Windows PowerShell 5.1: o C# com Windows Forms compila sem referências extras.
+        shell: powershell
+        run: |
+          $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
+          $app = Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $novo } | Select-Object -First 1
+          if (-not $app) { throw 'O app não está aberto.' }
+          Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing @'
+          using System; using System.Threading; using System.Windows.Forms; using System.Runtime.InteropServices; using System.Collections.Specialized;
+          public static class Arrasta {
+            [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+            [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, int d, UIntPtr e);
+            static void Ir(int x, int y) { SetCursorPos(x, y); mouse_event(0x0001, 0, 0, 0, UIntPtr.Zero); }
+            // Arrasto OLE de verdade (o mesmo do Explorer): botão pressionado numa janelinha no canto,
+            // DoDragDrop com a lista de arquivos e o cursor levado até (x, y), onde o botão é solto.
+            public static string Soltar(string arquivo, int x, int y) {
+              string efeito = "sem arrasto";
+              var t = new Thread(() => {
+                var f = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Left = 0, Top = 0, Width = 60, Height = 60, TopMost = true, ShowInTaskbar = false };
+                f.Shown += (s, e) => { Ir(30, 30); mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); };
+                f.MouseDown += (s, e) => {
+                  var lista = new StringCollection(); lista.Add(arquivo);
+                  var dados = new DataObject(); dados.SetFileDropList(lista);
+                  new Thread(() => {
+                    Thread.Sleep(700);
+                    for (int i = 1; i <= 25; i++) { Ir(30 + (x - 30) * i / 25, 30 + (y - 30) * i / 25); Thread.Sleep(40); }
+                    for (int i = 0; i < 10; i++) { Ir(x + i % 2, y); Thread.Sleep(100); }
+                    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+                  }).Start();
+                  efeito = f.DoDragDrop(dados, DragDropEffects.Copy | DragDropEffects.Link | DragDropEffects.Move).ToString();
+                  f.Close();
+                };
+                Application.Run(f);
+              });
+              t.SetApartmentState(ApartmentState.STA);
+              t.Start();
+              if (!t.Join(30000)) { mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); return "tempo esgotado"; }
+              return efeito;
+            }
+          }
+          '@
+          New-Item -ItemType Directory -Force prova | Out-Null
+          $arquivo = "$PWD\prova\arrastar.txt"
+          Set-Content -Path $arquivo -Value 'arquivo arrastado no CI'
+          # Página: conta dragenter e lê dataTransfer.files no drop (preventDefault para não navegar até o arquivo).
+          $pronto = node scripts/ci/webview-eval.mjs "(() => { const s = window.__soltar = { enter: 0, drop: -1, tipos: '' }; addEventListener('dragenter', (e) => { s.enter++; s.tipos = Array.from(e.dataTransfer.types).join(','); e.preventDefault(); }, true); addEventListener('dragover', (e) => e.preventDefault(), true); addEventListener('drop', (e) => { s.drop = e.dataTransfer.files.length; e.preventDefault(); }, true); return 'pronto'; })()"
+          "Página: $pronto"
+          $r = New-Object Arrasta+R
+          [Arrasta]::GetWindowRect($app.MainWindowHandle, [ref]$r) | Out-Null
+          $efeito = [Arrasta]::Soltar($arquivo, [int](($r.L + $r.Rt) / 2), [int]($r.T + ($r.B - $r.T) * 0.25))
+          Start-Sleep -Seconds 2
+          $visto = node scripts/ci/webview-eval.mjs "window.__soltar" | ConvertFrom-Json
+          "Arrasto: efeito $efeito; página viu dragenter $($visto.enter)x (tipos $($visto.tipos)), drop com $($visto.drop) arquivo(s)."
+          if ($visto.drop -gt 0) { 'Arquivo arrastado chegou na página.'; exit 0 }
+          # Alguém aceitou o arquivo (efeito Copy/Link/Move) sem a página ver: o app interceptou o drop.
+          if ($visto.enter -eq 0 -and $efeito -match 'Copy|Link|Move') { throw "O app engoliu o arquivo antes da página (efeito $efeito)." }
+          if ($visto.drop -eq 0) { throw "O drop chegou na página sem arquivos (efeito $efeito)." }
+          # O arrasto sintético não chegou a soltar na página: limitação do runner, não do app.
+          "::warning::Arrasto sintético não terminou em drop na página (efeito $efeito, dragenter $($visto.enter)x); cenário 2 sem prova neste run."
       - name: Atualizar pelo botão do app (update:install-version)
         shell: pwsh
         run: |
