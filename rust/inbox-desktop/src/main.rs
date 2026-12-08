@@ -15,7 +15,7 @@ mod updates;
 mod walink;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use tauri::image::Image;
 use tauri::menu::{ContextMenu, Menu, MenuBuilder, MenuItemBuilder, CheckMenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::{NewWindowResponse, WebviewBuilder};
+use tauri::webview::{DownloadEvent, NewWindowResponse, WebviewBuilder};
 use tauri::window::{Color, WindowBuilder};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -257,7 +257,7 @@ fn with_devtools_port<R: tauri::Runtime>(b: WebviewBuilder<R>) -> WebviewBuilder
 
 fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
     let Some(window) = app.get_window("main") else { return };
-    let (a1, a2) = (app.clone(), app.clone());
+    let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
     let builder = with_devtools_port(WebviewBuilder::new(label(id), url))
         .initialization_script(BRIDGE)
         .background_color(Color(240, 240, 240, 255))
@@ -276,7 +276,11 @@ fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
             NewWindowResponse::Deny
         })
         // Gravar áudio: sem isto o WebView2 pergunta a cada vez; site externo nunca recebe a permissão.
-        .on_permission_request(move |wv, kind| policy::media_permission(kind, wv.url().ok().as_ref(), port));
+        .on_permission_request(move |wv, kind| policy::media_permission(kind, wv.url().ok().as_ref(), port))
+        .on_download(move |_, event| match event {
+            DownloadEvent::Requested { url, destination } => save_as(&a3, &url, destination, port),
+            _ => true,
+        });
     let webview = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(100.0, 100.0));
     if let Err(e) = &webview {
         eprintln!("Falha ao criar a página da conta: {e}");
@@ -293,6 +297,40 @@ fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
         });
     }
     layout(app);
+}
+
+/// Download da página da conta (mídia, foto, backup): o WebView gravaria direto em Downloads. Aqui ele é
+/// cancelado e o "Salvar como" pergunta onde gravar; cancelar o diálogo cancela o download. O diálogo
+/// é o assíncrono, que não trava a janela (este tratador roda nela), e o arquivo vem de novo do servidor
+/// local na thread do diálogo. Outros endereços (blob:, data:) seguem o padrão do WebView.
+fn save_as(app: &AppHandle, url: &url::Url, dest: &Path, port: Option<u16>) -> bool {
+    if !policy::own_origin(url, port) {
+        return true;
+    }
+    let name = files::safe_file_name(&dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    let mut d = app.dialog().file().set_title("Salvar como").set_file_name(&name);
+    if let Some(dir) = dest.parent().filter(|p| p.is_dir()).map(Path::to_path_buf).or_else(|| app.path().download_dir().ok()) {
+        d = d.set_directory(dir);
+    }
+    let (a, url) = (app.clone(), url.to_string());
+    d.save_file(move |picked| {
+        let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return };
+        if let Err(e) = download_to(&url, &path) {
+            let _ = std::fs::remove_file(&path);
+            a.dialog().message(format!("Não foi possível salvar o arquivo.\n\n{e}")).title(PRODUCT).kind(MessageDialogKind::Error).show(|_| {});
+        }
+    });
+    false
+}
+
+fn download_to(url: &str, path: &Path) -> anyhow::Result<()> {
+    let mut res = platform::http(Duration::from_secs(600)).get(url).call()?;
+    if res.status().as_u16() != 200 {
+        anyhow::bail!("HTTP {}", res.status().as_u16());
+    }
+    let mut file = std::fs::File::create(path)?;
+    std::io::copy(&mut res.body_mut().as_reader(), &mut file)?;
+    Ok(())
 }
 
 async fn start_instance(app: AppHandle, account: Account) {
