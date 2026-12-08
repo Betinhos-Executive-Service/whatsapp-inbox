@@ -1,3 +1,4 @@
+import { exitAttrs, useClosing } from "./exit.tsx";
 import { FileText, Link as LinkIcon, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type MediaFilter, type MediaGroup, type Message } from "./api.ts";
@@ -58,7 +59,8 @@ export function ChatMediaPanel({ jid, chatName, initialTab = "visual", onClose }
   /** Muda a cada busca nova: a página "mais antigos" de uma busca anterior é descartada. */
   const search = useRef(0);
   const group = jid.endsWith("@g.us");
-  useDialog(panel, close, onClose);
+  const closing = useClosing();
+  useDialog(panel, close, onClose, closing);
 
   useEffect(() => {
     const t = window.setTimeout(() => setQ(query.trim()), 250);
@@ -104,7 +106,7 @@ export function ChatMediaPanel({ jid, chatName, initialTab = "visual", onClose }
   const filtered = !!q || !!from;
 
   return (
-    <div className="modal chat-media" role="dialog" aria-modal="true" aria-label={`Mídias de ${chatName}`}>
+    <div className="modal chat-media" role="dialog" aria-modal="true" aria-label={`Mídias de ${chatName}`} {...exitAttrs(closing)}>
       <div className="modal__overlay" onClick={onClose} />
       <div ref={panel} className="modal__panel surface chat-media__panel">
         <header className="chat-media__head">

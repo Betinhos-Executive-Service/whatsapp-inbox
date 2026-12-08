@@ -1,5 +1,6 @@
-# Checagens de PR para a main: tipos e testes, e o instalador do Windows gerado de verdade (o
-# release.yml só roda depois do merge, quando um instalador quebrado já virou versão).
+# Checagens de PR para a main: tipos e testes, o roteiro das animações num navegador sem tela, e o
+# instalador do Windows gerado de verdade (o release.yml só roda depois do merge, quando um instalador
+# quebrado já virou versão).
 # Também abre o popup de atualização (installer/splash.ps1) num Windows real e guarda o print.
 # Nada aqui publica, envia mensagem nem abre o app.
 name: pr
@@ -28,6 +29,59 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+
+  # Roteiro das animações (.claude/skills/verificar-interface/animacoes.mjs) na build de produção, com o
+  # servidor sem WhatsApp e os dados fictícios do seed. Reprova por comportamento (animou o que devia, nada
+  # sobrando, "Reduzir animações" parado, sem erro no console). O tempo de quadro é só relatado: o runner
+  # não tem placa de vídeo. O vídeo e as medidas ficam no artefato "animacoes".
+  animacoes:
+    runs-on: ubuntu-24.04 # Playwright 1.56 não instala o Chromium no 26.04 (ubuntu-latest)
+    timeout-minutes: 20
+    env:
+      WA_DISABLED: 1
+      TZ: America/Sao_Paulo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Chromium do Playwright
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund playwright-core@1.56.1
+          node node_modules/playwright-core/cli.js install --with-deps chromium
+      - run: pnpm build
+      - name: Dados fictícios e servidor sem WhatsApp
+        run: |
+          node .claude/skills/verificar-interface/seed.ts data
+          node .claude/skills/verificar-interface/seed-longo.ts data
+          nohup node server/main.ts > "$RUNNER_TEMP/servidor.log" 2>&1 &
+          curl -sf -o /dev/null --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:38291/ || { cat "$RUNNER_TEMP/servidor.log"; echo "O servidor não subiu."; exit 1; }
+      - name: Conferir as animações (comportamento)
+        env:
+          PLAYWRIGHT_CORE: ${{ runner.temp }}/pw
+          SEM_VIDEO: 1
+          QUADROS: relatar
+        run: |
+          node .claude/skills/verificar-interface/animacoes.mjs "$PWD/prova/medida" || falhou=1
+          cat prova/medida/resumo.md >> "$GITHUB_STEP_SUMMARY"
+          exit ${falhou:-0}
+      - name: Gravar o vídeo
+        if: ${{ always() }}
+        env:
+          PLAYWRIGHT_CORE: ${{ runner.temp }}/pw
+          QUADROS: relatar
+        run: node .claude/skills/verificar-interface/animacoes.mjs "$PWD/prova/video" --so-medir
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: animacoes
+          path: prova/
+          retention-days: 14
 
   windows:
     runs-on: windows-latest

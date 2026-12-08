@@ -1,3 +1,4 @@
+import { exitAttrs, useClosing, useReturnFocus } from "./exit.tsx";
 import { AlarmClock, Check, LoaderCircle, StickyNote, Trash2, WandSparkles, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, type Chat, type Reminder, type Summary } from "./api.ts";
@@ -35,6 +36,9 @@ export function NotesPanel({ chat, onChat, onClose, notify }: {
   onClose: () => void;
   notify: (kind: "error" | "success", text: string) => void;
 }) {
+  const closing = useClosing();
+  const panel = useRef<HTMLElement>(null);
+  useReturnFocus(panel, closing);
   const [note, setNote] = useState(chat.note ?? "");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [reminders, setReminders] = useState<Reminder[] | null>(null);
@@ -125,7 +129,7 @@ export function NotesPanel({ chat, onChat, onClose, notify }: {
   };
 
   return (
-    <aside className="notes" aria-label="Notas e lembretes">
+    <aside ref={panel} className="notes" aria-label="Notas e lembretes" {...exitAttrs(closing)}>
       <ResizeHandle cssVar="--inbox-side-w" storageKey="inbox:side-w" initial={320} min={280} max={560} edge="start" reserve={360} label="Largura do painel lateral" />
       <header className="notes__header">
         <h3 className="heading-card notes__heading">

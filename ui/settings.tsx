@@ -1,3 +1,5 @@
+import { EASE_OUT, SWAP_IN, useLinger, usePulse } from "./motion.ts";
+import { exitAttrs } from "./exit.tsx";
 import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type QuickReply, type Theme, type UiStyle, type Accent, type TextSize, type Density, type Corners } from "./api.ts";
@@ -571,7 +573,11 @@ const NO_TRANSLATE: NonNullable<AppState["translate"]> = { lang: "pt", auto: fal
 
 export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, notify }: Props) {
   const translateCfg = state.translate ?? NO_TRANSLATE;
+  // Fechou: o painel fica na tela só até a saída terminar, sem receber clique nem tecla.
+  const [shown, closing] = useLinger(open);
   const [tab, setTab] = useState<Tab>("geral");
+  // O conteúdo da aba entra subindo de leve ao trocar de aba (abrir as Configurações já anima a gaveta).
+  const tabBody = usePulse<HTMLDivElement>(tab, SWAP_IN, { duration: 200, easing: EASE_OUT });
   const [labels, setLabels] = useState<Label[]>(state.labels);
   const [aiText, setAiText] = useState("");
   const [savedAiText, setSavedAiText] = useState("");
@@ -681,11 +687,15 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   const keyHandler = useRef(onKeyDown);
   keyHandler.current = onKeyDown;
   useEffect(() => {
-    if (!open) return;
-    const handle = (e: KeyboardEvent) => keyHandler.current(e);
+    if (!shown) return;
+    const handle = (e: KeyboardEvent) => {
+      // Esc repetido durante a saída não faz nada (nem chega ao que está por baixo).
+      if (closing) return void (e.key === "Escape" && e.preventDefault());
+      keyHandler.current(e);
+    };
     document.addEventListener("keydown", handle);
     return () => document.removeEventListener("keydown", handle);
-  }, [open]);
+  }, [shown, closing]);
 
   // Ao sair da confirmação, devolve o foco ao rodapé do painel.
   const previousConfirm = useRef(confirm);
@@ -752,12 +762,12 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
     }
   };
 
-  if (!open) return null;
+  if (!shown) return null;
   const connected = state.connection.status === "conectado";
   const desktopOnly = isDesktop ? undefined : "Disponível no app instalado.";
 
   return (
-    <div className="drawer">
+    <div className="drawer" {...exitAttrs(closing)}>
       <div className="drawer__overlay" onClick={requestClose} aria-hidden />
       <div className="drawer__panel drawer__panel--settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={panel}>
         <header className="drawer__header">
@@ -785,7 +795,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
           ))}
         </div>
 
-        <div className="drawer__body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        <div ref={tabBody} className="drawer__body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
           {error && (
             <p className="alert alert--danger" role="alert">
               {error}

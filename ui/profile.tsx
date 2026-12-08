@@ -8,6 +8,7 @@ import { AddParticipantsDialog, GroupInfoDialog } from "./dialogs.tsx";
 import { loadBitmap } from "./image-editor/render.ts";
 import { base64, PhotoViewer } from "./media.tsx";
 import { MediaSection, PersonaSection } from "./profile-sections.tsx";
+import { exitAttrs, Exit, useClosing, useReturnFocus } from "./exit.tsx";
 import { ResizeHandle } from "./resize.tsx";
 import { Button, Dialog, Menu, Select, Switch } from "./ds/index.ts";
 import { desktop } from "./desktop.ts";
@@ -107,6 +108,10 @@ export function ProfilePanel({ target, chat, connected, onClose, onChat, onConta
   const [exporting, setExporting] = useState<"closed" | "open" | "busy">("closed");
   const [exportMedia, setExportMedia] = useState(false);
   const photoInput = useRef<HTMLInputElement>(null);
+
+  const closing = useClosing();
+  const panel = useRef<HTMLElement>(null);
+  useReturnFocus(panel, closing);
 
   useEffect(() => setStack([target]), [target.jid]);
 
@@ -266,7 +271,7 @@ export function ProfilePanel({ target, chat, connected, onClose, onChat, onConta
   };
 
   return (
-    <aside className="notes profile" aria-label={`Perfil de ${current.name}`}>
+    <aside ref={panel} className="notes profile" aria-label={`Perfil de ${current.name}`} {...exitAttrs(closing)}>
       <ResizeHandle cssVar="--inbox-side-w" storageKey="inbox:side-w" initial={320} min={280} max={560} edge="start" reserve={360} label="Largura do painel lateral" />
       <header className="notes__header">
         <div className="cluster">
@@ -521,26 +526,34 @@ export function ProfilePanel({ target, chat, connected, onClose, onChat, onConta
           <Switch label="Incluir fotos, vídeos e áudios (.zip)" description="Mídias antigas podem já não estar disponíveis no WhatsApp." checked={exportMedia} disabled={exporting === "busy"} onChange={(e) => setExportMedia(e.target.checked)} />
         </div>
       </Dialog>
-      {editing && group && (
-        <GroupInfoDialog
-          field={editing}
-          current={editing === "subject" ? group.subject : (group.description ?? "")}
-          onClose={() => setEditing(null)}
-          onSave={async (value) => {
-            onChat(await api.updateGroupInfo(chat.jid, editing === "subject" ? { subject: value } : { description: value }));
-            notify("success", editing === "subject" ? "Nome do grupo atualizado." : "Descrição do grupo atualizada.");
-            reload();
-          }}
-        />
-      )}
-      {adding && group && (
-        <AddParticipantsDialog
-          groupName={group.subject}
-          exclude={group.participants.map((p) => p.jid)}
-          onClose={() => setAdding(false)}
-          onAdd={(jids) => changeParticipants("add", jids, jids.length > 1 ? `${jids.length} pessoas adicionadas.` : "Pessoa adicionada.")}
-        />
-      )}
+      <Exit value={editing && group ? editing : null}>
+        {(field) =>
+          group && (
+            <GroupInfoDialog
+              field={field}
+              current={field === "subject" ? group.subject : (group.description ?? "")}
+              onClose={() => setEditing(null)}
+              onSave={async (value) => {
+                onChat(await api.updateGroupInfo(chat.jid, field === "subject" ? { subject: value } : { description: value }));
+                notify("success", field === "subject" ? "Nome do grupo atualizado." : "Descrição do grupo atualizada.");
+                reload();
+              }}
+            />
+          )
+        }
+      </Exit>
+      <Exit value={adding && group ? true : null}>
+        {() =>
+          group && (
+            <AddParticipantsDialog
+              groupName={group.subject}
+              exclude={group.participants.map((p) => p.jid)}
+              onClose={() => setAdding(false)}
+              onAdd={(jids) => changeParticipants("add", jids, jids.length > 1 ? `${jids.length} pessoas adicionadas.` : "Pessoa adicionada.")}
+            />
+          )
+        }
+      </Exit>
       {photo && <PhotoViewer src={photo} name={current.name} onClose={() => setPhoto(null)} />}
     </aside>
   );

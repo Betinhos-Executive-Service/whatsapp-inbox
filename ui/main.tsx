@@ -97,7 +97,9 @@ import { dayLabel, formatBrl, formatBuild, formatTime, formatTokens, initials, l
 const SettingsDrawer = lazy(() => import("./settings.tsx").then((m) => ({ default: m.SettingsDrawer })));
 import { UpdateDialog } from "./update.tsx";
 import { ForwardDialog } from "./forward.tsx";
+import { exitAttrs, Exit } from "./exit.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
+import { animate, DUR, EASE_OUT, EASE_SPRING, flipMoves, freshTail, motionOff, POP_IN, SWAP_IN, useLinger, usePulse } from "./motion.ts";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
 import { WaInline, WaLive, WaText } from "./wa-format.tsx";
 import { firstLink, toggleWa } from "./wa-text.ts";
@@ -113,6 +115,7 @@ import "./ds/styles.css";
 import "./app.css";
 import "./styles/minimal.css";
 import "./styles/glass.css";
+import "./styles/motion.css";
 
 declare const __APP_VERSION__: string;
 declare const __BUILD_DATE__: string;
@@ -166,10 +169,27 @@ function useToasts() {
 }
 
 function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) => void }) {
+  // Aviso que sai fica na pilha, na mesma posição, até a saída terminar (os outros não saltam antes).
+  const [leaving, setLeaving] = useState<{ toast: Toast; index: number }[]>([]);
+  const previous = useRef<Toast[]>(toasts);
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = toasts;
+    const live = new Set(toasts.map((t) => t.id));
+    const gone = before.map((toast, index) => ({ toast, index })).filter((x) => !live.has(x.toast.id));
+    if (!gone.length || motionOff()) return;
+    setLeaving((list) => [...list, ...gone]);
+    const ids = gone.map((x) => x.toast.id);
+    window.setTimeout(() => setLeaving((list) => list.filter((x) => !ids.includes(x.toast.id))), DUR.exit);
+  }, [toasts]);
+  const rows: { toast: Toast; closing: boolean }[] = toasts.map((toast) => ({ toast, closing: false }));
+  for (const x of [...leaving].sort((a, b) => a.index - b.index)) {
+    if (!rows.some((r) => r.toast.id === x.toast.id)) rows.splice(Math.min(x.index, rows.length), 0, { toast: x.toast, closing: true });
+  }
   return (
     <div className="toasts">
-      {toasts.map((t) => (
-        <div key={t.id} className={`toast toast--${t.kind}`} role={t.kind === "error" ? "alert" : "status"}>
+      {rows.map(({ toast: t, closing }) => (
+        <div key={t.id} className={`toast toast--${t.kind}`} role={t.kind === "error" ? "alert" : "status"} {...exitAttrs(closing)}>
           {t.kind === "error" ? <TriangleAlert size={18} aria-hidden /> : <CheckCircle2 size={18} aria-hidden />}
           <span>{t.text}</span>
           {t.action && (
@@ -214,9 +234,12 @@ function useSyncDone(connection: Connection): number | null {
 
 function ConnectionPill({ connection, online }: { connection: Connection; online: boolean }) {
   const syncDone = useSyncDone(connection);
+  const sync = syncBadge(connection, syncDone);
+  // O selo dá um toque quando o estado muda (o texto "Recebendo 12 mensagens" contando não conta).
+  const pill = usePulse<HTMLSpanElement>(!online ? "off" : sync ? `sync-${sync.tone}` : connection.status, SWAP_IN, { duration: DUR.enter, easing: EASE_OUT });
   if (!online) {
     return (
-      <span className="pill pill--danger">
+      <span ref={pill} className="pill pill--danger">
         <WifiOff size={14} aria-hidden /> App desligado
       </span>
     );
@@ -228,10 +251,9 @@ function ConnectionPill({ connection, online }: { connection: Connection; online
     reconectando: ["warning", "Reconectando"],
     desconectado: ["danger", "Desconectado"],
   };
-  const sync = syncBadge(connection, syncDone);
   if (sync) {
     return (
-      <span className={`pill pill--${sync.tone}`} role="status" title={sync.title}>
+      <span ref={pill} className={`pill pill--${sync.tone}`} role="status" title={sync.title}>
         {sync.icon === "spin" ? <LoaderCircle className="spin" size={14} aria-hidden /> : <Check size={14} aria-hidden />} {sync.label}
       </span>
     );
@@ -239,7 +261,7 @@ function ConnectionPill({ connection, online }: { connection: Connection; online
   const [tone, label] = map[connection.status];
   const busy = connection.status === "reconectando" || connection.status === "iniciando";
   return (
-    <span className={`pill pill--${tone}`} role="status">
+    <span ref={pill} className={`pill pill--${tone}`} role="status">
       {busy ? <LoaderCircle className="spin" size={14} aria-hidden /> : <span className="pill__dot" aria-hidden />} {label}
     </span>
   );
@@ -355,6 +377,10 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
   const showDraft = !!draft && !selected;
   // Anexos deixados nesta conversa (ao trocar de conversa com a bandeja cheia).
   const pendingFiles = useTrayCount(chat.jid);
+  // O número de não lidas quica quando muda numa linha já montada (montar a linha não anima).
+  const countEl = usePulse<HTMLSpanElement>(chat.unread, [{ transform: "scale(.6)" }, { transform: "none" }], { duration: DUR.spring, easing: EASE_SPRING });
+  // O alfinete quica quando a conversa acaba de ser fixada.
+  const pinEl = usePulse<SVGSVGElement>(!!chat.pinnedAt, POP_IN, { duration: DUR.spring, easing: EASE_SPRING });
   return (
     <li className="chat-row" data-drop-jid={chat.jid}>
       <button
@@ -389,7 +415,7 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
               priority && <span className="sr-only">Prioridade {PRIORITY_TEXT[priority]}.</span>
             )}
             {isMuted(chat) && <BellOff className="chat-item__flag" size={14} aria-label="Silenciada" />}
-            {chat.pinnedAt && <Pin className="chat-item__flag" size={14} aria-label="Fixada" />}
+            {chat.pinnedAt && <Pin ref={pinEl} className="chat-item__flag" size={14} aria-label="Fixada" />}
             <span className={`chat-item__time${chat.unread || chat.markedUnread ? " chat-item__time--unread" : ""}`}>{listTime(chat.lastAt)}</span>
           </span>
           <span className="chat-item__row">
@@ -408,7 +434,7 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
               </span>
             )}
             {chat.unread > 0 ? (
-              <span className="count" aria-label={`${chat.unread} não lidas`}>
+              <span ref={countEl} className="count" aria-label={`${chat.unread} não lidas`}>
                 {chat.unread > 99 ? "99+" : chat.unread}
               </span>
             ) : (
@@ -568,6 +594,70 @@ function ChatList(props: {
   // A digitação responde na hora; o filtro de milhares de conversas vem logo depois.
   const deferredQuery = useDeferredValue(query);
   const [limit, setLimit] = useState(PAGE);
+  // Deslize da lista (FLIP): a cada commit compara o topo de cada linha com o do anterior.
+  const scroller = useRef<HTMLDivElement>(null);
+  const rowTops = useRef(new Map<string, number>());
+  const rowAnims = useRef(new Map<string, Animation>());
+  const rowMode = useRef("");
+  const wasLoaded = useRef(props.loaded);
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    const list = box?.querySelector<HTMLElement>("ul.chat-list:not([aria-busy])");
+    const next = new Map<string, number>();
+    const rows = new Map<string, HTMLElement>();
+    list?.querySelectorAll<HTMLElement>(":scope > .chat-row").forEach((row) => {
+      const key = row.dataset.dropJid;
+      if (!key) return;
+      // offsetTop ignora a transformação em curso; todas as linhas têm o mesmo ancestral.
+      next.set(key, row.offsetParent === list ? row.offsetTop : row.offsetTop - list!.offsetTop);
+      rows.set(key, row);
+    });
+    // Troca de aba, filtro, ordem, busca ou "mostrar mais" muda a lista de propósito: só guarda as posições.
+    const mode = `${tab}|${showArchived}|${onlyUnread}|${label}|${order}|${deferredQuery}|${limit}`;
+    const sameMode = rowMode.current === mode;
+    rowMode.current = mode;
+    const prev = rowTops.current;
+    rowTops.current = next;
+    if (!sameMode) rowAnims.current.forEach((a) => a.cancel());
+    if (!sameMode || !box || !list || !prev.size || !next.size) return;
+    const first = rows.values().next().value as HTMLElement;
+    // Janela visível em coordenadas da lista (a lista em si nunca recebe transformação).
+    const shown = box.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    const view = { top: shown, bottom: shown + box.clientHeight };
+    for (const { key, dy } of flipMoves(prev, next, view, first.offsetHeight)) {
+      const row = rows.get(key)!;
+      const old = rowAnims.current.get(key);
+      let carry = 0;
+      if (old && old.playState === "running") carry = new DOMMatrixReadOnly(getComputedStyle(row).transform).m42;
+      old?.cancel();
+      const a = animate(row, [{ transform: `translateY(${dy + carry}px)` }, { transform: "none" }], { duration: DUR.move, easing: EASE_OUT });
+      if (!a) {
+        rowAnims.current.delete(key);
+        continue;
+      }
+      rowAnims.current.set(key, a);
+      row.dataset.moving = "";
+      const done = () => {
+        if (rowAnims.current.get(key) !== a) return;
+        rowAnims.current.delete(key);
+        delete row.dataset.moving;
+      };
+      a.onfinish = done;
+      a.oncancel = done;
+    }
+  });
+  useEffect(() => {
+    const anims = rowAnims.current;
+    return () => {
+      anims.forEach((a) => a.cancel());
+      anims.clear();
+    };
+  }, []);
+  // Ao sair do esqueleto de carregamento, a lista aparece esmaecendo.
+  useEffect(() => {
+    if (props.loaded && !wasLoaded.current) animate(scroller.current, [{ opacity: 0 }, { opacity: 1 }], { duration: DUR.enter, easing: EASE_OUT });
+    wasLoaded.current = props.loaded;
+  }, [props.loaded]);
   const [orderChoice, setOrder] = useState<"recentes" | "prioridade">(() => {
     try {
       return localStorage.getItem("inbox:order") === "prioridade" ? "prioridade" : "recentes";
@@ -788,7 +878,7 @@ function ChatList(props: {
           </div>
         )}
       </header>
-      <div className="list-pane__scroll" data-drag-scroll onScroll={peek ? () => onPeek(null) : undefined}>
+      <div ref={scroller} className="list-pane__scroll" data-drag-scroll onScroll={peek ? () => onPeek(null) : undefined}>
         {(showArchived || counts.arquivadas > 0) && (
           <button type="button" className="archived-toggle" aria-pressed={showArchived} data-spring="archived" onClick={() => setShowArchived((v) => !v)}>
             {showArchived ? <ArrowLeft size={16} aria-hidden /> : <Archive size={16} aria-hidden />}
@@ -848,7 +938,12 @@ function ChatList(props: {
         {messageQuery && <MessageHits hits={hits} chats={props.byJid} loading={hitsLoading} active={props.selected && props.focusId ? `${props.selected}/${props.focusId}` : null} onOpen={(jid, id) => props.onOpenAt(jid, id, messageQuery)} />}
       </div>
       {peek && peekChat && <ChatPeek key={peek.jid} chat={peekChat} anchor={peek.rect} />}
-      {menu && menuChat && <ChatItemMenu chat={menuChat} x={menu.x} y={menu.y} onChange={(patch) => props.onPatch(menuChat.jid, patch)} onClose={closeMenu} />}
+      <Exit value={menu && menuChat ? menu : null}>
+        {(m) => {
+          const c = props.byJid.get(m.jid);
+          return c && <ChatItemMenu chat={c} x={m.x} y={m.y} onChange={(patch) => props.onPatch(m.jid, patch)} onClose={closeMenu} />;
+        }}
+      </Exit>
       {fileDrag && !props.panel && (
         <div className="drag-guide" role="status">
           <Paperclip size={14} aria-hidden />
@@ -1410,6 +1505,14 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     if (!fileDrag) setDragging(false);
   }, [fileDrag]);
   const recorder = useRecorder((text) => notify("error", text));
+  // O botão do fim troca entre microfone e enviar quando o campo ganha ou perde conteúdo (não a
+  // cada tecla): enviar entra com um quique curto, o microfone só reaparece.
+  const showSend = !!(recorder.recording || draft.trim() || attachments.length || sending);
+  const actionEl = usePulse<HTMLButtonElement>(
+    showSend,
+    showSend ? [{ transform: "scale(.8)" }, { transform: "none" }] : [{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "none" }],
+    showSend ? { duration: DUR.move, easing: EASE_SPRING } : { duration: 160, easing: EASE_OUT },
+  );
   // Anexos ainda sendo lidos: enviar antes mandaria a legenda sozinha, sem o arquivo.
   const reading = useRef(0);
   const mounted = useRef(true);
@@ -1560,6 +1663,17 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   // Botão "ir para o fim" e quantas mensagens chegaram abaixo enquanto se lia acima.
   const [awayFromBottom, setAwayFromBottom] = useState(false);
   const [newBelow, setNewBelow] = useState(0);
+  const [jumpShown, jumpClosing] = useLinger(messages && awayFromBottom ? true : null);
+  // Animação da conversa (ver o useLayoutEffect de rolagem): só o que chegou ao vivo no fim anima.
+  // Hora do último evento ao vivo (mensagem recebida ou envio): vale por 1 s, para um evento repetido
+  // que não muda a lista não deixar a marca ligada para uma releitura posterior.
+  const liveTail = useRef(0);
+  const shownIds = useRef<string[]>([]);
+  const shownHeight = useRef(0);
+  const tailAnims = useRef<Animation[]>([]);
+  const ackPops = useRef(new Map<string, number>());
+  const opened = useRef(false);
+  useEffect(() => () => tailAnims.current.forEach((a) => a.cancel()), []);
 
   /** Recarrega a lista em volta de uma mensagem antiga (busca, citação) e rola até ela. */
   const openAround = useCallback(
@@ -1685,6 +1799,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       const el = scroller.current;
       stickToBottom.current = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
       if (!stickToBottom.current && !m.fromMe) setNewBelow((n) => n + 1);
+      liveTail.current = performance.now();
       const late = m.fromMe ? claimed.current.get(m.id) : undefined;
       setMessages((list) => {
         if (!list || list.some((x) => x.id === m.id)) return list;
@@ -1700,6 +1815,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     const onUpdate = (e: Event) => {
       const m = (e as CustomEvent<Message>).detail;
       if (m.chatJid !== chat.jid) return;
+      const before = messagesRef.current?.find((x) => x.id === m.id);
+      if (before && m.ack !== null && (before.ack ?? 0) < m.ack && !m.deleted) ackPops.current.set(m.id, performance.now());
       setMessages((list) => {
         const old = list?.find((x) => x.id === m.id);
         if (!list || !old) return list;
@@ -1769,6 +1886,9 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !messages) return;
+    const live = performance.now() - liveTail.current < 1000;
+    liveTail.current = 0;
+    let stuck = false;
     if (pendingFocus.current) {
       const id = pendingFocus.current;
       pendingFocus.current = null;
@@ -1784,8 +1904,58 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       keepOffset.current = null;
     } else if (stickToBottom.current) {
       el.scrollTop = el.scrollHeight;
+      stuck = true;
     }
+    const ids = messages.map((m) => m.id);
+    const grew = el.scrollHeight - shownHeight.current;
+    const fresh = live && stuck ? freshTail(shownIds.current, ids) : [];
+    shownIds.current = ids;
+    shownHeight.current = el.scrollHeight;
+    if (!opened.current) {
+      // Abrir a conversa: o conjunto entra junto, uma vez; nenhum balão anima sozinho.
+      opened.current = true;
+      animate(el, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: EASE_OUT });
+    } else if (fresh.length) {
+      enterTail(el, fresh, grew);
+    }
+    // Só o que acabou de mudar: um registro que sobrou não quica numa renderização posterior.
+    for (const [id, at] of ackPops.current) {
+      if (performance.now() - at > 1000) continue;
+      const ack = el.querySelector(`[data-message-id="${CSS.escape(id)}"] .bubble__ack`);
+      animate(ack, [{ transform: "scale(.6)" }, { transform: "none" }], { duration: DUR.spring, easing: EASE_SPRING });
+    }
+    ackPops.current.clear();
   }, [messages]);
+
+  /** Balão novo no fim: cresce do canto dele e as linhas visíveis sobem deslizando o que a lista cresceu. */
+  const enterTail = (el: HTMLElement, fresh: string[], grew: number) => {
+    const rows = el.querySelectorAll<HTMLElement>(".message-row");
+    const top = el.getBoundingClientRect().top;
+    // Chegou com a subida anterior em andamento: parte de onde as linhas estão agora, sem salto nem fila.
+    let carry = 0;
+    const last = tailAnims.current.find((a) => a.playState === "running" && a.effect instanceof KeyframeEffect && (a.effect.target as HTMLElement | null)?.classList.contains("message-row"));
+    const lastTarget = last && ((last.effect as KeyframeEffect).target as HTMLElement | null);
+    if (lastTarget?.isConnected) carry = new DOMMatrixReadOnly(getComputedStyle(lastTarget).transform).m42;
+    tailAnims.current.forEach((a) => a.cancel());
+    tailAnims.current = [];
+    const h = Math.min(160, Math.max(0, grew) + carry);
+    const freshSet = new Set(fresh);
+    const opts = { duration: DUR.enter, easing: EASE_OUT };
+    for (let i = rows.length - 1, n = 0; i >= 0 && n < 25; i--, n++) {
+      const row = rows[i]!;
+      if (row.getBoundingClientRect().bottom < top - h) break;
+      if (h > 0) {
+        const a = animate(row, [{ transform: `translateY(${h}px)` }, { transform: "none" }], opts);
+        if (a) tailAnims.current.push(a);
+      }
+      const id = row.dataset.messageId;
+      if (!id || !freshSet.has(id)) continue;
+      const bubble = row.querySelector<HTMLElement>(".bubble");
+      // Cresce do canto de baixo do lado dele (transform-origin em motion.css).
+      const a = animate(bubble, [{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }], opts);
+      if (a) tailAnims.current.push(a);
+    }
+  };
 
   // Abrir lê a conversa; com ela aberta, só mensagem nova lê de novo. Marcada como não lida no celular enquanto
   // aberta, fica marcada (ler na hora desfaria a marca no celular). Sem a pessoa olhando (janela atrás, em outra tela
@@ -1982,6 +2152,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     }
     if (reading.current) return notify("error", "Aguarde: o anexo ainda está sendo lido.");
     stickToBottom.current = true;
+    liveTail.current = performance.now();
     const quotedId = replyTo?.id;
     // Resposta em particular: a citada é do grupo; anexo e voz saem sem a citação.
     const quotedChat = replyTo && replyFrom ? replyFrom.jid : undefined;
@@ -2386,6 +2557,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     async (m: Message) => {
       const starred = !m.starred;
       setMessages((list) => list && list.map((x) => (x.id === m.id ? { ...x, starred } : x)));
+      // A estrela quica só quando é marcada agora; as que já vêm com a conversa ficam paradas.
+      if (starred) requestAnimationFrame(() => animate(document.querySelector(`[data-message-id="${CSS.escape(m.id)}"] .bubble__star`), POP_IN, { duration: DUR.spring, easing: EASE_SPRING }));
       try {
         const { message, synced } = await api.star(chat.jid, m.id, starred);
         if (message) setMessages((list) => list && list.map((x) => (x.id === message.id ? message : x)));
@@ -2462,6 +2635,10 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     return null;
   }, [menuAt, messages]);
   const closeMenu = useCallback(() => setMenuAt(null), []);
+  // Durante a saída o menu ainda se desenha: guarda o álbum para a lista de itens não mudar.
+  const albumKept = useRef<Message[] | null>(null);
+  if (menuAt) albumKept.current = menuAlbum;
+  const albumShown = menuAt ? menuAlbum : albumKept.current;
   const edit = useCallback((m: Message) => {
     setReplyTo(null);
     setEditing(m);
@@ -2879,8 +3056,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
             autoTranslate={chat.autoTranslate}
           />
         )}
-        {messages && awayFromBottom && (
-          <div className="messages__jump">
+        {jumpShown && (
+          <div className="messages__jump" data-closing={jumpClosing || undefined}>
             <button
               type="button"
               className="jump-end"
@@ -2889,32 +3066,41 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
               onClick={() => void jumpToEnd()}
             >
               <ChevronDown size={20} aria-hidden />
-              {newBelow > 0 && <span className="count">{newBelow > 99 ? "99+" : newBelow}</span>}
+              {newBelow > 0 && <span key={newBelow} className="count">{newBelow > 99 ? "99+" : newBelow}</span>}
             </button>
           </div>
         )}
       </div>
-      {notesOpen && <NotesPanel chat={chat} onChat={onChat} notify={notify} onClose={() => setSide(null)} />}
-      {side === "profile" && profileTarget && <ProfilePanel target={profileTarget} chat={chat} connected={connected} onChat={onChat} onContact={onContact} notify={notify} onClose={() => setSide(null)} />}
+      <Exit value={notesOpen ? "notes" : side === "profile" && profileTarget ? "profile" : null}>
+        {(kind) =>
+          kind === "notes" ? (
+            <NotesPanel chat={chat} onChat={onChat} notify={notify} onClose={() => setSide(null)} />
+          ) : (
+            profileTarget && <ProfilePanel target={profileTarget} chat={chat} connected={connected} onChat={onChat} onContact={onContact} notify={notify} onClose={() => setSide(null)} />
+          )
+        }
+      </Exit>
       </div>
-      {menuAt && (
+      <Exit value={menuAt}>
+        {(at) => (
         <MessageMenu
-          at={menuAt}
+          at={at}
           canAct={connected}
-          hasText={!menuAt.message.deleted && !!captionOf(menuAt.message, splitAuthor(menuAt.message, chat.isGroup).body)}
-          canTranslate={canTranslateNow(menuAt.message)}
-          album={menuAlbum}
+          hasText={!at.message.deleted && !!captionOf(at.message, splitAuthor(at.message, chat.isGroup).body)}
+          canTranslate={canTranslateNow(at.message)}
+          album={albumShown}
           author={
-            chat.isGroup && !menuAt.message.fromMe && menuAt.message.sender
-              ? { jid: menuAt.message.sender, name: splitAuthor(menuAt.message, true).author ?? "participante" }
+            chat.isGroup && !at.message.fromMe && at.message.sender
+              ? { jid: at.message.sender, name: splitAuthor(at.message, true).author ?? "participante" }
               : null
           }
-          pinned={chat.pins.some((p) => p.id === menuAt.message.id && p.until > Date.now())}
-          canPrivateReply={chat.isGroup && !menuAt.message.fromMe && !!menuAt.message.sender}
+          pinned={chat.pins.some((p) => p.id === at.message.id && p.until > Date.now())}
+          canPrivateReply={chat.isGroup && !at.message.fromMe && !!at.message.sender}
           actions={{ onReply: reply, onReact: react, onCopy: copy, onCopyMedia: copyFile, onCopyFiles: copyFiles, onView: viewMedia, onEditImage: (m) => void editImage(m), onForward: forward, onEdit: edit, onDelete: askDelete, onAuthor: showAuthor, onStar: (m) => void star(m), onPin: (m, seconds) => void pin(m, seconds), onPrivateReply, onSelect: startSelect, onInfo: setInfoFor, onSticker: (m) => void stickerFromMessage(m), onTranslate: (m) => void translateNow(m) }}
           onClose={closeMenu}
         />
-      )}
+        )}
+      </Exit>
       {imageEditing && (
         <ImageEditor
           key={imageEditing.seq}
@@ -2928,44 +3114,55 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
           }}
         />
       )}
-      {forwarding && (
-        <ForwardDialog
-          messages={forwarding}
-          onClose={() => setForwarding(null)}
-          onDone={(to) => {
-            const n = forwarding.length;
-            setForwarding(null);
-            setSelected(null);
-            const names = to.map((c) => c.name).join(", ");
-            notify("success", n === 1 ? `Mensagem encaminhada para ${names}.` : `${n} mensagens encaminhadas para ${names}.`);
-          }}
-        />
-      )}
-      {pickingContact && (
-        <ContactPicker
-          to={chat}
-          onClose={() => setPickingContact(false)}
-          onDone={(n) => {
-            setPickingContact(false);
-            notify("success", n === 1 ? "Contato enviado." : `${n} contatos enviados.`);
-          }}
-        />
-      )}
-      {composeDialog === "poll" && <PollDialog onClose={() => setComposeDialog(null)} onSend={async (poll) => onChat(await api.sendPoll(chat.jid, poll))} />}
-      {composeDialog === "location" && <LocationDialog onClose={() => setComposeDialog(null)} onSend={async (place) => onChat(await api.sendLocation(chat.jid, place))} />}
-      {composeDialog === "sticker" && <StickerDialog onClose={() => setComposeDialog(null)} onSend={async (from) => onChat(await api.sendSticker(chat.jid, from))} />}
-      {composeDialog === "camera" && (
-        <CameraDialog
-          onClose={() => setComposeDialog(null)}
-          onDone={(file) => {
-            // A foto passa pelo editor (cortar, desenhar) e cai na bandeja, como "Editar e enviar".
-            setComposeDialog(null);
-            setImageEditing({ file, attachmentId: null, seq: Date.now() });
-          }}
-        />
-      )}
+      <Exit value={forwarding}>
+        {(list) => (
+          <ForwardDialog
+            messages={list}
+            onClose={() => setForwarding(null)}
+            onDone={(to) => {
+              const n = list.length;
+              setForwarding(null);
+              setSelected(null);
+              const names = to.map((c) => c.name).join(", ");
+              notify("success", n === 1 ? `Mensagem encaminhada para ${names}.` : `${n} mensagens encaminhadas para ${names}.`);
+            }}
+          />
+        )}
+      </Exit>
+      <Exit value={pickingContact}>
+        {() => (
+          <ContactPicker
+            to={chat}
+            onClose={() => setPickingContact(false)}
+            onDone={(n) => {
+              setPickingContact(false);
+              notify("success", n === 1 ? "Contato enviado." : `${n} contatos enviados.`);
+            }}
+          />
+        )}
+      </Exit>
+      <Exit value={composeDialog}>
+        {(kind) =>
+          kind === "poll" ? (
+            <PollDialog onClose={() => setComposeDialog(null)} onSend={async (poll) => onChat(await api.sendPoll(chat.jid, poll))} />
+          ) : kind === "location" ? (
+            <LocationDialog onClose={() => setComposeDialog(null)} onSend={async (place) => onChat(await api.sendLocation(chat.jid, place))} />
+          ) : kind === "sticker" ? (
+            <StickerDialog onClose={() => setComposeDialog(null)} onSend={async (from) => onChat(await api.sendSticker(chat.jid, from))} />
+          ) : (
+            <CameraDialog
+              onClose={() => setComposeDialog(null)}
+              onDone={(file) => {
+                // A foto passa pelo editor (cortar, desenhar) e cai na bandeja, como "Editar e enviar".
+                setComposeDialog(null);
+                setImageEditing({ file, attachmentId: null, seq: Date.now() });
+              }}
+            />
+          )
+        }
+      </Exit>
       {deleting && <DeleteDialog message={deleting} busy={false} onCancel={() => setDeleting(null)} onConfirm={(mode) => void confirmDelete(mode)} />}
-      {infoFor && <MessageInfoDialog m={infoFor} isGroup={chat.isGroup} onClose={() => setInfoFor(null)} />}
+      <Exit value={infoFor}>{(m) => <MessageInfoDialog m={m} isGroup={chat.isGroup} onClose={() => setInfoFor(null)} />}</Exit>
       {selected && (
         <SelectionBar
           count={selectedMessages.length}
@@ -3214,8 +3411,9 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         </div>
           </>
         )}
-        {recorder.recording || draft.trim() || attachments.length || sending ? (
+        {showSend ? (
           <Button
+            ref={actionEl}
             variant="primary"
             type={recorder.recording ? "button" : "submit"}
             onClick={recorder.recording ? () => void sendVoice() : undefined}
@@ -3226,7 +3424,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
             <span className="composer__label">Enviar</span>
           </Button>
         ) : (
-          <Button variant="primary" className="composer__mic" disabled={!connected} aria-label="Gravar mensagem de voz" title="Gravar mensagem de voz" icon={<Mic size={18} aria-hidden />} onClick={() => void recorder.start()} />
+          <Button ref={actionEl} variant="primary" className="composer__mic" disabled={!connected} aria-label="Gravar mensagem de voz" title="Gravar mensagem de voz" icon={<Mic size={18} aria-hidden />} onClick={() => void recorder.start()} />
         )}
       </form>
       {chat.aiUsage.calls > 0 && (
@@ -3757,17 +3955,22 @@ function App() {
         </Suspense>
       )}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
-      {dialog === "new-group" && (
-        <NewGroupDialog
-          onClose={() => setDialog(null)}
-          onOpen={(chat) => {
-            setContactsOpen(false);
-            openTarget(chat);
-          }}
-        />
-      )}
-      {contactTarget && <ContactForm target={contactTarget} connected={online && connection.status === "conectado"} notify={push} onClose={() => setContactTarget(null)} />}
-      {dialog === "starred" && <StarredDialog chats={chats} onClose={() => setDialog(null)} onOpenAt={openAt} />}
+      <Exit value={dialog}>
+        {(kind) =>
+          kind === "new-group" ? (
+            <NewGroupDialog
+              onClose={() => setDialog(null)}
+              onOpen={(chat) => {
+                setContactsOpen(false);
+                openTarget(chat);
+              }}
+            />
+          ) : (
+            <StarredDialog chats={chats} onClose={() => setDialog(null)} onOpenAt={openAt} />
+          )
+        }
+      </Exit>
+      <Exit value={contactTarget}>{(target) => <ContactForm target={target} connected={online && connection.status === "conectado"} notify={push} onClose={() => setContactTarget(null)} />}</Exit>
       <UpdateDialog
         onShowVersions={() => {
           setSettingsTab("geral");

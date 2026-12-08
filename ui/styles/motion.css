@@ -1,0 +1,91 @@
+/* Movimento do app: entradas, saídas e microinterações. Vale para os três estilos.
+ * Regras: só `transform`, `opacity` e `clip-path` (tests/motion.test.ts confere); saída mais
+ * curta que a entrada e sem quique; mola só em detalhes pequenos. "Reduzir animações" e
+ * `prefers-reduced-motion` já zeram as durações em app.css e design-tokens.css; o que é feito
+ * por script passa por `animate` de ui/motion.ts. */
+:root {
+  --bt-motion-enter: 260ms;
+  --bt-motion-exit: 190ms;
+  --bt-motion-move: 320ms;
+  --bt-motion-spring: 450ms;
+  --bt-ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  :root { --bt-ease-spring: linear(0, 0.33 8%, 0.7 17%, 0.98 27%, 1.09 36%, 1.07 46%, 1.01 60%, 0.995 75%, 1); }
+}
+
+/* Quem está saindo não recebe clique nem foco: evita agir sobre algo que já fechou. */
+[data-closing] { pointer-events: none; }
+
+/* Peças reutilizadas pelas áreas abaixo. */
+@keyframes motion-fade-in { from { opacity: 0; } }
+@keyframes motion-fade-out { to { opacity: 0; } }
+@keyframes motion-rise-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes motion-pop-in { from { opacity: 0; transform: scale(.92); } }
+@keyframes motion-pop-out { to { opacity: 0; transform: scale(.96); } }
+@keyframes motion-bounce { from { transform: scale(.6); } }
+
+/* ===== Conversa ===== */
+/* Entrada e quique de balão, tique e subida das linhas são feitos por script (ui/motion.ts). */
+.messages__jump[data-closing] .jump-end { animation: motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.jump-end .count { animation: motion-bounce var(--bt-motion-spring) var(--bt-ease-spring); }
+.bubble { transform-origin: 0 100%; }
+.bubble--me { transform-origin: 100% 100%; }
+
+/* ===== Lista ===== */
+/* O deslize das linhas e o quique do contador são feitos por script (ui/motion.ts); a linha que
+ * se move fica por cima das vizinhas só enquanto anima. */
+.chat-row[data-moving] { position: relative; z-index: 1; }
+
+/* ===== Visualizador ===== */
+/* A imagem cresce da miniatura e volta para ela por script (ui/media.tsx, useViewerMotion). Para ela
+ * não esmaecer junto, o fundo escuro sai da casca para uma camada própria, que é quem esmaece. */
+.viewer-shell[data-viewer-motion] { animation: none; background-color: transparent; }
+.viewer-shell[data-viewer-motion]::before { content: ""; position: absolute; inset: 0; z-index: -1; background-color: rgba(0, 18, 43, .94); pointer-events: none; }
+.viewer-shell[data-viewer-motion]::before,
+.viewer-shell[data-viewer-motion] > :not(.viewer-shell__stage),
+.viewer-shell[data-viewer-motion] :is(.viewer-shell__nav, .viewer-shell__status) { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out); }
+/* Botões de zoom aparecem depois que a imagem pousa (o recorte do voo os esconde até lá). */
+.viewer-shell[data-viewer-motion] .zoomable__controls { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out) var(--bt-motion-move) backwards; }
+.viewer-shell[data-viewer-motion][data-closing]::before,
+.viewer-shell[data-viewer-motion][data-closing] > :not(.viewer-shell__stage),
+.viewer-shell[data-viewer-motion][data-closing] :is(.viewer-shell__nav, .viewer-shell__status, .zoomable__controls) { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.viewer-shell[data-viewer-motion] :is(.zoomable, .viewer-shell__center) { transform-origin: 0 0; }
+/* O atraso dos botões de zoom não é zerado pelo "Reduzir animações": sem animação nenhuma ali. */
+:root[data-motion='reduced'] .viewer-shell[data-viewer-motion] .zoomable__controls { animation: none; }
+@media (prefers-reduced-motion: reduce) { .viewer-shell[data-viewer-motion] .zoomable__controls { animation: none; } }
+
+/* ===== Saídas ===== */
+/* Modais, gavetas, menus, seletor de emoji, painéis laterais e avisos fazem o inverso da entrada em
+ * 190 ms (ui/exit.tsx e useExit mantêm o elemento na tela até acabar; `inert` tira clique, foco
+ * e tecla). `forwards` segura o último quadro até o React desmontar. Estes seletores têm mais
+ * especificidade que os do app.css, então valem nos três estilos sem regra por estilo. */
+@keyframes motion-drawer-out { to { opacity: 0; transform: translateX(24px); } }
+@keyframes motion-picker-out { to { opacity: 0; transform: translateY(4px) scale(.95); } }
+@keyframes motion-toast-out { to { opacity: 0; transform: translateY(-10px); } }
+@keyframes motion-side-in { from { opacity: 0; transform: translateX(8px); } }
+@keyframes motion-side-out { to { opacity: 0; transform: translateX(8px); } }
+.modal[data-closing] .modal__overlay,
+.drawer[data-closing] .drawer__overlay { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.modal[data-closing] .modal__panel,
+.drawer[data-closing] .drawer__panel--settings { animation: motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.drawer[data-closing] .drawer__panel:not(.drawer__panel--settings) { animation: motion-drawer-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.bt-menu__panel[data-closing] { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.emoji-picker[data-closing] { animation: motion-picker-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+/* O painel completo de emojis dentro do menu da mensagem não tem animação própria: sai com o menu. */
+.ctx-menu--emoji .emoji-picker[data-closing] { animation: none; }
+.notes { animation: motion-side-in var(--bt-motion-enter) var(--bt-ease-out); }
+.notes[data-closing] { animation: motion-side-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.toast[data-closing] { animation: motion-toast-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+
+/* ===== Microinterações ===== */
+/* Troca enviar/microfone, reação, estrela, alfinete, aba das Configurações e selo de conexão são
+ * feitos por script (usePulse em ui/motion.ts): só animam na troca, nunca ao abrir a tela. Aqui
+ * fica o que anima ao aparecer. */
+.attachment { animation: motion-pop-in var(--bt-motion-enter) var(--bt-ease-out); }
+.recording { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out); }
+.empty { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out); }
+.reaction { transition: transform var(--bt-duration-fast) var(--bt-ease-out); }
+.reaction:active { transform: scale(.94); }
+/* Marcar a mensagem: o visto entra com quique; desmarcar some seco (regra de app.css). */
+.message-check__input:checked + .message-check__box svg { transition-duration: var(--bt-duration-fast), var(--bt-motion-spring); transition-timing-function: var(--bt-ease-out), var(--bt-ease-spring); }

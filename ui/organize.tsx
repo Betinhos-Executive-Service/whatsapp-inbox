@@ -1,3 +1,4 @@
+import { exitAttrs, useClosing } from "./exit.tsx";
 import { Archive, ArchiveRestore, AudioLines, Bell, BellOff, Check, ChevronLeft, ChevronRight, Clock, Keyboard, Languages, Mail, MailOpen, MessageSquareText, Pin, PinOff, Tags, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { type Chat, type ChatPatch, type SearchHit } from "./api.ts";
@@ -97,6 +98,7 @@ const TRANSLATE = [
 /** Clique direito numa conversa da lista: fixar, arquivar, silenciar, adiar e transcrever, sem abrir a conversa. Fecha com Esc, clique fora ou rolagem. */
 export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x: number; y: number; onChange: (patch: ChatPatch) => void; onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
+  const closing = useClosing();
   const [view, setView] = useState<View>("main");
   const [pos, setPos] = useState({ left: x, top: y });
   const translateCfg = useTranslateConfig();
@@ -175,6 +177,7 @@ export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x:
       aria-label={`Organizar ${chat.name}`}
       style={pos}
       onKeyDown={onKeyDown}
+      {...exitAttrs(closing)}
       onContextMenu={(e) => e.preventDefault()}
     >
       {view === "main" && (

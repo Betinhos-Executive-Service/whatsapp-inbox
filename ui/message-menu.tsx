@@ -1,3 +1,4 @@
+import { exitAttrs, useClosing } from "./exit.tsx";
 import { Brush, Languages, CheckSquare, ChevronLeft, Copy, Download, Eye, Forward, ImageIcon, Info, MessageCircleReply, Pencil, Pin, PinOff, Plus, Reply, Star, StarOff, Sticker, Trash2, UserRound } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { mediaUrl, type Message } from "./api.ts";
@@ -73,6 +74,7 @@ export function MessageMenu({ at, canAct, hasText, canTranslate, album, author, 
   const image = m.media?.type === "image" || m.media?.type === "sticker";
   const viewable = image || m.media?.type === "document";
   const panel = useRef<HTMLDivElement>(null);
+  const closing = useClosing();
   const [pos, setPos] = useState({ left: at.x, top: at.y });
   const [view, setView] = useState<"main" | "pin">("main");
   /** Painel completo de emojis no lugar das 6 reações. */
@@ -178,7 +180,7 @@ export function MessageMenu({ at, canAct, hasText, canTranslate, album, author, 
   };
 
   return (
-    <div ref={panel} className={`bt-menu__panel ctx-menu${more ? " ctx-menu--emoji" : ""}`} role="menu" aria-label="Opções da mensagem" style={pos} onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={panel} className={`bt-menu__panel ctx-menu${more ? " ctx-menu--emoji" : ""}`} role="menu" aria-label="Opções da mensagem" style={pos} onKeyDown={onKeyDown} {...exitAttrs(closing)} onContextMenu={(e) => e.preventDefault()}>
       {more && (
         <EmojiPicker
           onPick={(emoji) => {
