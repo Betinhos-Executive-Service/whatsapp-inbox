@@ -95,6 +95,11 @@ pub struct OutgoingFile {
     pub sticker: bool,
     pub view_once: bool,
     pub waveform: Option<Vec<u8>>,
+    /// Foto e vídeo: tamanho em pixels e miniatura JPEG, gerados pela tela; sem eles o celular
+    /// de quem recebe mostra a bolha cinza e sem proporção até baixar o arquivo.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub thumbnail: Option<Vec<u8>>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug)]

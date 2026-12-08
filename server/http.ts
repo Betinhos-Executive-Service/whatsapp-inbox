@@ -298,13 +298,25 @@ const MAX_MEDIA = 100 * 1024 * 1024;
 const MAX_MEDIA_TEXT = "Arquivo maior que 100 MB.";
 /** Tamanho do JSON com `bytes` de arquivo em base64 mais folga para os outros campos. */
 const jsonLimit = (bytes: number) => Math.ceil((bytes * 4) / 3) + 64 * 1024;
+/** Foto e vídeo: prévia gerada pela tela (pixels, miniatura JPEG em base64, duração do vídeo). */
+const previewFields = {
+  width: z.number().int().positive().max(100_000).optional(),
+  height: z.number().int().positive().max(100_000).optional(),
+  thumbnail: z.string().min(1).max(200_000).optional(),
+  seconds: z.number().positive().max(24 * 3600).optional(),
+};
+/** Miniatura em base64 vira Buffer; ilegível ou vazia é ignorada. */
+const withThumbnail = <T extends { thumbnail?: string }>({ thumbnail, ...rest }: T) => {
+  const thumb = thumbnail ? Buffer.from(thumbnail, "base64") : null;
+  return { ...rest, ...(thumb?.length ? { thumbnail: thumb } : {}) };
+};
 const sendMediaSchema = z.object({
   fileName: z.string().trim().min(1).max(255),
   mimetype: z.string().trim().min(1).max(128),
   data: z.string().min(1),
   caption: z.string().max(4096).optional(),
   ptt: z.boolean().optional(),
-  seconds: z.number().positive().max(24 * 3600).optional(),
+  ...previewFields,
   viewOnce: z.boolean().optional(),
   quotedId: z.string().min(1).max(200).optional(),
   waveform: z.array(z.number().int().min(0).max(100)).length(64).optional(),
@@ -316,7 +328,7 @@ const MAX_ALBUM = 32;
 const MAX_ALBUM_TOTAL = 1024 * 1024 * 1024;
 const albumSchema = z.object({
   files: z
-    .array(z.object({ fileName: z.string().trim().min(1).max(255), mimetype: z.string().trim().min(1).max(128), data: z.string().min(1), caption: z.string().max(4096).optional() }))
+    .array(z.object({ fileName: z.string().trim().min(1).max(255), mimetype: z.string().trim().min(1).max(128), data: z.string().min(1), caption: z.string().max(4096).optional(), ...previewFields }))
     .min(2, "Álbum precisa de pelo menos 2 fotos ou vídeos.")
     .max(MAX_ALBUM, `Álbum leva no máximo ${MAX_ALBUM} itens.`),
   quotedId: z.string().min(1).max(200).optional(),
@@ -575,7 +587,7 @@ export function createHandler(api: Api) {
         const body = Buffer.from(data, "base64");
         if (!body.length) throw new HttpError(400, "Arquivo vazio.");
         if (body.length > MAX_MEDIA) throw new HttpError(413, MAX_MEDIA_TEXT);
-        await api.sendMedia(jid, { ...file, body }, quotedId);
+        await api.sendMedia(jid, { ...withThumbnail(file), body }, quotedId);
         return json(res, 200, store.getChat(jid));
       }
       if (action === "/album" && method === "POST") {
@@ -585,7 +597,7 @@ export function createHandler(api: Api) {
           if (!body.length) throw new HttpError(400, "Arquivo vazio.");
           if (body.length > MAX_MEDIA) throw new HttpError(413, MAX_MEDIA_TEXT);
           if (!albumKind(file.mimetype)) throw new HttpError(400, "Álbum só leva fotos e vídeos.");
-          return { ...file, body };
+          return { ...withThumbnail(file), body };
         });
         await api.sendAlbum(jid, decoded, quotedId);
         return json(res, 200, store.getChat(jid));

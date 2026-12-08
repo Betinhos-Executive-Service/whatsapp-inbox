@@ -140,6 +140,8 @@ pub struct Uploaded {
 pub fn media_message(spec: &FileSpec, file: &OutgoingFile, up: Uploaded, ctx: Option<wa::ContextInfo>, view_once: bool) -> wa::Message {
     let ctx = ctx.map(MessageField::some).unwrap_or_default();
     let once = view_once.then_some(true);
+    // Visualização única não leva miniatura: ela apareceria na bolha antes de abrir.
+    let thumb = if view_once { None } else { file.thumbnail.clone() };
     let mut m = wa::Message::default();
     macro_rules! common {
         ($x:ident) => {{
@@ -177,6 +179,9 @@ pub fn media_message(spec: &FileSpec, file: &OutgoingFile, up: Uploaded, ctx: Op
             common!(x);
             x.caption = spec.caption.clone();
             x.view_once = once;
+            x.width = file.width;
+            x.height = file.height;
+            x.jpeg_thumbnail = thumb.clone();
             m.image_message = MessageField::some(x);
         }
         Field::Video => {
@@ -185,6 +190,10 @@ pub fn media_message(spec: &FileSpec, file: &OutgoingFile, up: Uploaded, ctx: Op
             common!(x);
             x.caption = spec.caption.clone();
             x.view_once = once;
+            x.width = file.width;
+            x.height = file.height;
+            x.jpeg_thumbnail = thumb.clone();
+            x.seconds = file.seconds;
             m.video_message = MessageField::some(x);
         }
         Field::Document => {
@@ -491,6 +500,28 @@ mod tests {
         let w = wrap_view_once(media_message(&FileSpec::of(&voz), &voz, Uploaded::default(), None, true), true);
         let a = w.view_once_message_v2_extension.as_option().unwrap().message.as_option().unwrap().audio_message.as_option().unwrap();
         assert_eq!((a.ptt, a.seconds, a.waveform.as_ref()), (Some(true), Some(4), None));
+    }
+
+    #[test]
+    fn foto_e_video_levam_previa() {
+        let mut foto = file("image/jpeg");
+        (foto.width, foto.height, foto.thumbnail) = (Some(4000), Some(3000), Some(vec![0xFF, 0xD8]));
+        let m = media_message(&FileSpec::of(&foto), &foto, Uploaded::default(), None, false);
+        let i = m.image_message.as_option().unwrap();
+        assert_eq!((i.width, i.height, i.jpeg_thumbnail.as_deref()), (Some(4000), Some(3000), Some(&[0xFF, 0xD8][..])));
+        let mut video = file("video/mp4");
+        (video.width, video.height, video.thumbnail, video.seconds) = (Some(1920), Some(1080), Some(vec![1]), Some(12));
+        let m = media_message(&FileSpec::of(&video), &video, Uploaded::default(), None, false);
+        let v = m.video_message.as_option().unwrap();
+        assert_eq!((v.width, v.height, v.jpeg_thumbnail.as_deref(), v.seconds), (Some(1920), Some(1080), Some(&[1u8][..]), Some(12)));
+        // Sem prévia (MCP, encaminhar): campos vazios, como antes.
+        let sem = file("image/png");
+        let m = media_message(&FileSpec::of(&sem), &sem, Uploaded::default(), None, false);
+        let i = m.image_message.as_option().unwrap();
+        assert_eq!((i.width, i.jpeg_thumbnail.as_deref()), (None, None));
+        let m = media_message(&FileSpec::of(&foto), &foto, Uploaded::default(), None, true);
+        let i = m.image_message.as_option().unwrap();
+        assert_eq!((i.width, i.jpeg_thumbnail.as_deref()), (Some(4000), None));
     }
 
     #[test]

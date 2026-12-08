@@ -186,7 +186,7 @@ test("HTTP: bloqueia Host/Origin estranhos e escrita sem JSON; valida etiquetas"
   const store = new Store(":memory:");
   store.addMessage(msg(), true);
   let port = 0;
-  const sentMedia: { body: Buffer; mimetype: string; fileName: string; ptt?: boolean }[] = [];
+  const sentMedia: { body: Buffer; mimetype: string; fileName: string; ptt?: boolean; width?: number; height?: number; thumbnail?: Buffer }[] = [];
   const api = fakeApi(store, { sendMedia: async (_jid, file) => void sentMedia.push(file) });
   const server = createServer(createHandler(api));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -245,6 +245,10 @@ test("HTTP: bloqueia Host/Origin estranhos e escrita sem JSON; valida etiquetas"
     assert.equal(sentMedia[0].ptt, true);
     const post = (action: string, body: unknown) =>
       fetch(`${base}/api/chats/${encodeURIComponent(PN)}/${action}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+    const foto = await post("send-media", { fileName: "f.jpg", mimetype: "image/jpeg", data: Buffer.from("jpg").toString("base64"), width: 4000, height: 3000, thumbnail: Buffer.from("mini").toString("base64") });
+    assert.equal(foto.status, 200);
+    assert.deepEqual([sentMedia[1].width, sentMedia[1].height, sentMedia[1].thumbnail?.toString()], [4000, 3000, "mini"], "prévia chega como Buffer");
+    assert.equal((await post("send-media", { fileName: "f.jpg", mimetype: "image/jpeg", data: "YQ==", width: 0 })).status, 400, "largura precisa ser positiva");
     assert.equal((await post("forward", { id: "x", to: "nao-existe@s.whatsapp.net" })).status, 404, "destino precisa existir");
     assert.equal((await post("forward", { id: "nao-existe", to: PN })).status, 404, "mensagem precisa existir");
     assert.equal((await post("typing", { state: "gritando" })).status, 400);

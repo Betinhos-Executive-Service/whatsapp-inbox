@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, LoaderCircle, Mic, Pause, Pencil, Play, RefreshCw, Reply, Sparkles, Sticker, Trash2, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, mediaUrl, type AudioSummary, type Message, type OutgoingMedia } from "./api.ts";
+import { mediaPreview } from "./media-preview.ts";
 import { desktop } from "./desktop.ts";
 import { canEditImage } from "./image-editor/model.ts";
 import { webmToOgg } from "./ogg.ts";
@@ -1122,8 +1123,10 @@ export function base64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
+/** Foto e vídeo levam a prévia (pixels, miniatura, duração); o arquivo vai inteiro, na qualidade original. */
 export async function fileToOutgoing(file: File, caption?: string, sticker = false): Promise<OutgoingMedia> {
-  return { fileName: file.name || "arquivo", mimetype: file.type || "application/octet-stream", data: base64(new Uint8Array(await file.arrayBuffer())), caption, ...(sticker ? { sticker: true } : {}) };
+  const [bytes, preview] = await Promise.all([file.arrayBuffer(), sticker ? null : mediaPreview(file)]);
+  return { fileName: file.name || "arquivo", mimetype: file.type || "application/octet-stream", data: base64(new Uint8Array(bytes)), caption, ...(sticker ? { sticker: true } : {}), ...(preview ?? {}) };
 }
 
 export const MAX_ATTACHMENT = 100 * 1024 * 1024;

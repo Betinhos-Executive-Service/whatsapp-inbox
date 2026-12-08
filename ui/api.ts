@@ -203,7 +203,7 @@ export type ContactCard = { name: string; phones: { number: string; wa: string |
 export type LinkPreview = { url: string; title: string; description: string | null; image: string | null; site: string };
 
 /** Anexo saindo: conteúdo em base64 (a API só aceita JSON). */
-export type OutgoingMedia = { fileName: string; mimetype: string; data: string; caption?: string; ptt?: boolean; seconds?: number; viewOnce?: boolean; quotedId?: string; /** Voz: 64 amostras 0..100. */ waveform?: number[]; /** Imagem já convertida em figurinha (WebP 512×512). */ sticker?: boolean };
+export type OutgoingMedia = { fileName: string; mimetype: string; data: string; caption?: string; ptt?: boolean; seconds?: number; viewOnce?: boolean; quotedId?: string; /** Voz: 64 amostras 0..100. */ waveform?: number[]; /** Imagem já convertida em figurinha (WebP 512×512). */ sticker?: boolean; /** Foto e vídeo: pixels e miniatura JPEG em base64 (ver media-preview.ts). */ width?: number; height?: number; thumbnail?: string };
 
 export type Participant = { jid: string; name: string; phone: string | null; admin: boolean; me: boolean };
 export type Profile = {

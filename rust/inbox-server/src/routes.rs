@@ -132,6 +132,21 @@ fn is_jid(s: &str) -> bool {
     re(&R, sc::JID_RE).is_match(s)
 }
 
+/// Anexo vindo da tela, com a prévia de foto/vídeo quando veio; miniatura ilegível é ignorada.
+fn outgoing_file(f: sc::FileIn) -> R<OutgoingFile> {
+    Ok(OutgoingFile {
+        body: base64_body(&f.data)?,
+        mimetype: f.mimetype,
+        file_name: f.file_name,
+        caption: f.caption,
+        seconds: f.seconds.map(|x| x.round() as u32),
+        width: f.width,
+        height: f.height,
+        thumbnail: f.thumbnail.map(|t| sc::base64_lenient(&t)).filter(|b| !b.is_empty()),
+        ..Default::default()
+    })
+}
+
 fn base64_body(data: &str) -> R<Vec<u8>> {
     let body = sc::base64_lenient(data);
     if body.is_empty() {
@@ -683,17 +698,12 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
         ("/send-media", "POST") => {
             let v = ctx.read(json_limit(MAX_MEDIA)).await?;
             let s = sc::send_media(&v)?;
-            let body = base64_body(&s.file.data)?;
             let file = OutgoingFile {
-                body,
-                mimetype: s.file.mimetype,
-                file_name: s.file.file_name,
-                caption: s.file.caption,
                 ptt: s.ptt.unwrap_or(false),
-                seconds: s.seconds.map(|x| x.round() as u32),
                 sticker: s.sticker.unwrap_or(false),
                 view_once: s.view_once.unwrap_or(false),
                 waveform: s.waveform,
+                ..outgoing_file(s.file)?
             };
             actions::send_media(&app, jid, file, s.quoted_id.as_deref(), None).await?;
             chat_json(&app, jid)
@@ -703,11 +713,11 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             let (files, quoted) = sc::album(&v)?;
             let mut decoded = Vec::with_capacity(files.len());
             for f in files {
-                let body = base64_body(&f.data)?;
-                if album_kind(&f.mimetype).is_none() {
+                let file = outgoing_file(f)?;
+                if album_kind(&file.mimetype).is_none() {
                     return Err(HttpError::new(400, "Álbum só leva fotos e vídeos."));
                 }
-                decoded.push(OutgoingFile { body, mimetype: f.mimetype, file_name: f.file_name, caption: f.caption, ..Default::default() });
+                decoded.push(file);
             }
             actions::send_album(&app, jid, decoded, quoted.as_deref()).await?;
             chat_json(&app, jid)
