@@ -63,6 +63,7 @@
 @keyframes motion-drawer-out { to { opacity: 0; transform: translateX(24px); } }
 @keyframes motion-picker-out { to { opacity: 0; transform: translateY(4px) scale(.95); } }
 @keyframes motion-toast-out { to { opacity: 0; transform: translateY(-10px); } }
+@keyframes motion-side-in { from { opacity: 0; transform: translateX(8px); } }
 @keyframes motion-side-out { to { opacity: 0; transform: translateX(8px); } }
 .modal[data-closing] .modal__overlay,
 .drawer[data-closing] .drawer__overlay { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
@@ -73,6 +74,7 @@
 .emoji-picker[data-closing] { animation: motion-picker-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
 /* O painel completo de emojis dentro do menu da mensagem não tem animação própria: sai com o menu. */
 .ctx-menu--emoji .emoji-picker[data-closing] { animation: none; }
+.notes { animation: motion-side-in var(--bt-motion-enter) var(--bt-ease-out); }
 .notes[data-closing] { animation: motion-side-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
 .toast[data-closing] { animation: motion-toast-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
 

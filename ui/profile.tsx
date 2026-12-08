@@ -8,7 +8,7 @@ import { AddParticipantsDialog, GroupInfoDialog } from "./dialogs.tsx";
 import { loadBitmap } from "./image-editor/render.ts";
 import { base64, PhotoViewer } from "./media.tsx";
 import { MediaSection, PersonaSection } from "./profile-sections.tsx";
-import { exitAttrs, Exit, useClosing } from "./exit.tsx";
+import { exitAttrs, Exit, useClosing, useReturnFocus } from "./exit.tsx";
 import { ResizeHandle } from "./resize.tsx";
 import { Button, Dialog, Menu, Select, Switch } from "./ds/index.ts";
 import { desktop } from "./desktop.ts";
@@ -110,6 +110,8 @@ export function ProfilePanel({ target, chat, connected, onClose, onChat, onConta
   const photoInput = useRef<HTMLInputElement>(null);
 
   const closing = useClosing();
+  const panel = useRef<HTMLElement>(null);
+  useReturnFocus(panel, closing);
 
   useEffect(() => setStack([target]), [target.jid]);
 
@@ -269,7 +271,7 @@ export function ProfilePanel({ target, chat, connected, onClose, onChat, onConta
   };
 
   return (
-    <aside className="notes profile" aria-label={`Perfil de ${current.name}`} {...exitAttrs(closing)}>
+    <aside ref={panel} className="notes profile" aria-label={`Perfil de ${current.name}`} {...exitAttrs(closing)}>
       <ResizeHandle cssVar="--inbox-side-w" storageKey="inbox:side-w" initial={320} min={280} max={560} edge="start" reserve={360} label="Largura do painel lateral" />
       <header className="notes__header">
         <div className="cluster">

@@ -518,7 +518,7 @@ await exitScene("Notas", async (check) => {
   await toggle().click();
   await p.waitForSelector(".notes");
   await settle(p);
-  await exitChecks(p, check, "Notas (X)", ".notes", () => p.getByLabel("Fechar notas e lembretes").click(), { below: chatStill });
+  await exitChecks(p, check, "Notas (X)", ".notes", () => p.getByLabel("Fechar notas e lembretes").click(), { below: chatStill, focus: focusIs(p, '[title="Notas e lembretes"]') });
   await toggle().click();
   await p.waitForSelector(".notes");
   await p.waitForTimeout(350);
