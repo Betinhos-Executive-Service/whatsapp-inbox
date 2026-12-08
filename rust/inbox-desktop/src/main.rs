@@ -648,7 +648,7 @@ fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: Strin
 fn notify(app: &AppHandle, id: &str, chat: &Value, message: &Value) {
     let c = ctx(app);
     // Só mensagem recebida ao vivo, de conversa que não está arquivada nem silenciada.
-    if message["fromMe"] == true || chat["archived"] == true || chat["muted"] == true {
+    if message["fromMe"] == true || chat["archived"] == true || texts::is_muted(chat, now_ms() as i64) {
         return;
     }
     if c.insts.lock().unwrap().get(id).is_some_and(|i| i.syncing) {
