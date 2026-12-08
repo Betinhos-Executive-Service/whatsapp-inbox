@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { detectLanguage, MIN_LETTERS } from "../server/lang.ts";
+import { detectLanguage, MIN_LETTERS, translatableText } from "../server/lang.ts";
 import { api, type AppState, type Message } from "./api.ts";
 import { WaText } from "./wa-format.tsx";
 
@@ -60,7 +60,7 @@ export function useTranslateConfig(): TranslateConfig | null {
 }
 
 /** Mensagens curtas ou sem letras (emoji, link, número) nunca são traduzidas. */
-const worthTranslating = (m: Message) => !m.fromMe && !m.deleted && !m.media && m.kind === "text" && (m.text.match(/\p{L}/gu)?.length ?? 0) >= MIN_LETTERS;
+const worthTranslating = (m: Message) => (translatableText(m).match(/\p{L}/gu)?.length ?? 0) >= MIN_LETTERS;
 /** Pedidas pelo botão ou pelo menu nesta sessão: aparecem mesmo com a tradução automática desligada. */
 const requested = new Set<string>();
 /** Pedida e a IA disse que já estava no idioma padrão. */
@@ -132,7 +132,7 @@ export function Translation({ m, auto }: { m: Message; auto: "on" | "off" | null
   // Pedida pelo menu mesmo sem detecção: mostra o retorno ali no balão.
   if (asked && notNeeded.has(key)) return <span className="translation__label">Já está em {target}</span>;
   // Botão sob demanda: recebida em outro idioma (pela mesma detecção do servidor) que ainda não tem tradução.
-  const detected = detectLanguage(m.text);
+  const detected = detectLanguage(translatableText(m));
   const error = failed.get(key);
   const working = busy.has(key);
   if (!asked && (!detected || detected === cfg.lang || notNeeded.has(key) || (autoOn && !found && Date.now() - m.at < PENDING_MS))) return null;

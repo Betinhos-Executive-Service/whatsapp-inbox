@@ -1230,7 +1230,7 @@ const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, lo
                     ) : (
                       (!m.media || caption) && <p className="bubble__text"><WaText text={caption} mentions={names} /></p>
                     )}
-                    {!m.fromMe && !m.media && !m.contacts && <Translation m={m} auto={autoTranslate} />}
+                    {!m.fromMe && !m.contacts && <Translation m={m} auto={autoTranslate} />}
                   </>
                 )}
                 {m.pending === "failed" ? (

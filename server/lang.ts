@@ -89,3 +89,14 @@ export function dominantLanguage(texts: string[]): string | null {
   // Mensagens curtas demais sozinhas: juntas costumam dizer mais.
   return detectLanguage(texts.join("\n"));
 }
+
+/** Texto traduzível de uma recebida: o próprio texto, ou a legenda da mídia (sem o rótulo "[Imagem]" e sem
+ *  o nome do arquivo). Vazio quando não há o que traduzir (enviada, apagada, sem texto, chamada etc.). */
+export function translatableText(m: { fromMe: boolean; deleted?: boolean; kind: string; text: string; media: { fileName: string | null } | null }): string {
+  if (m.fromMe || m.deleted) return "";
+  if (!m.media) return m.kind === "text" ? m.text.trim() : "";
+  let caption = m.text.replace(/^\[[^\]]+\]\s*/, "");
+  const fileName = m.media.fileName;
+  if (fileName && caption.startsWith(fileName)) caption = caption.slice(fileName.length);
+  return caption.trim();
+}

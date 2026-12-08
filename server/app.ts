@@ -18,7 +18,7 @@ import { AGENT_TOOLS, AGENT_WINDOW, analysisSchema, analyzePrompt, parseOutcome,
 import { PhotoCache } from "./photos.ts";
 import { cachedAudioSummary, cachedTranscript, saveAudioSummary, saveTranscript, transcribeAudio } from "./groq.ts";
 import { PERSONA_WINDOW, type AudioSummary, type PersonaRecord } from "./ai.ts";
-import { cachedTranslation, cachedTranslations, dominantLanguage, DEFAULT_LANGUAGE, isLanguage, LANGUAGES, parseTranslation, saveTranslation, shouldTranslate, translateIncomingPrompt, translateOutgoingPrompt } from "./translate.ts";
+import { cachedTranslation, cachedTranslations, dominantLanguage, DEFAULT_LANGUAGE, isLanguage, LANGUAGES, parseTranslation, saveTranslation, shouldTranslate, translatableText, translateIncomingPrompt, translateOutgoingPrompt } from "./translate.ts";
 import { DeepSeekAI, DEEPSEEK_MODELS, DEFAULT_DEEPSEEK_MODEL, DEFAULT_DEEPSEEK_OPTIONS, isDeepSeekModel, parseDeepSeekOptions, type DeepSeekModel } from "./deepseek.ts";
 import { readPrefs, savePrefs, type Prefs } from "./prefs.ts";
 import { DEFAULT_USD_BRL, estimateCostUsd, type Provider as UsageProvider, type TokenUsage, type UsageKind } from "./pricing.ts";
@@ -467,9 +467,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   async function translateMessage(jid: string, id: string): Promise<{ from: string; text: string }> {
     const message = store.getMessage(jid, id);
     if (!message) throw new Error("Mensagem não encontrada.");
-    if (message.fromMe || message.kind !== "text" || message.media || !message.text.trim()) throw new Error("Só mensagens de texto recebidas são traduzidas.");
+    const text = translatableText(message);
+    if (!text) throw new Error("Só mensagens recebidas com texto ou legenda são traduzidas.");
     if (!aiReady()) throw new Error("Configure a IA do rascunho (DeepSeek ou Claude) em Configurações › IA para traduzir.");
-    return (await translateIncoming(jid, message, false))!;
+    // Mídia: traduz só a legenda.
+    return (await translateIncoming(jid, { ...message, text }, false))!;
   }
 
   /** Idioma da conversa: o fixado, ou o das últimas recebidas do contato, ou o padrão. */

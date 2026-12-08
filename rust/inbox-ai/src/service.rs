@@ -777,12 +777,15 @@ impl Ai {
     /// POST `/api/translations/:jid/:id`: botão "Traduzir" do balão, sob demanda.
     pub async fn translate_message(&self, jid: &str, id: &str) -> Result<Value> {
         let message = self.store.get_message(jid, id)?.ok_or_else(|| anyhow!("Mensagem não encontrada."))?;
-        if message.from_me || message.kind != "text" || message.media.is_some() || trim(&message.text).is_empty() {
-            bail!("Só mensagens de texto recebidas são traduzidas.");
+        let text = translate::translatable_text(message.from_me, message.deleted, &message.kind, &message.text, message.media.as_ref());
+        if text.is_empty() {
+            bail!("Só mensagens recebidas com texto ou legenda são traduzidas.");
         }
         if !self.ai_ready() {
             bail!("Configure a IA do rascunho (DeepSeek ou Claude) em Configurações › IA para traduzir.");
         }
+        // Mídia: traduz só a legenda.
+        let message = Message { text, ..message };
         Ok(self.translate_incoming(jid, &message, false).await?.unwrap_or(Value::Null))
     }
 

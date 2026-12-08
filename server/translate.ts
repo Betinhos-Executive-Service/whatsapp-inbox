@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Prompt } from "./ai.ts";
 import { isLanguage, LANGUAGES } from "./lang.ts";
 
-export { DEFAULT_LANGUAGE, detectLanguage, dominantLanguage, isLanguage, LANGUAGE_CODES, LANGUAGES, shouldTranslate, type LanguageCode } from "./lang.ts";
+export { DEFAULT_LANGUAGE, detectLanguage, dominantLanguage, isLanguage, LANGUAGE_CODES, LANGUAGES, shouldTranslate, translatableText, type LanguageCode } from "./lang.ts";
 
 const RULES = `Preserve emojis, nomes próprios, números, horários, endereços, links, quebras de linha e a formatação do WhatsApp (*negrito*, _itálico_). Não explique, não acrescente nem omita informações.`;
 

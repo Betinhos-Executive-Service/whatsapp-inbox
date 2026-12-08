@@ -117,6 +117,29 @@ pub fn detect_language(text: &str) -> Option<&'static str> {
 }
 
 /// Vale chamar a IA para traduzir esta mensagem recebida para `target`?
+/// Texto traduzível de uma recebida: o próprio texto, ou a legenda da mídia (sem o rótulo "[Imagem]" e sem
+/// o nome do arquivo). Vazio quando não há o que traduzir. Igual a `translatableText` em `server/lang.ts`.
+pub fn translatable_text(from_me: bool, deleted: bool, kind: &str, text: &str, media: Option<&serde_json::Value>) -> String {
+    if from_me || deleted {
+        return String::new();
+    }
+    let Some(media) = media else {
+        return if kind == "text" { text.trim().to_string() } else { String::new() };
+    };
+    let mut caption = text;
+    if let Some(rest) = caption.strip_prefix('[')
+        && let Some(end) = rest.find(']')
+    {
+        caption = rest[end + 1..].trim_start();
+    }
+    if let Some(file) = media.get("fileName").and_then(|f| f.as_str()).filter(|f| !f.is_empty())
+        && let Some(rest) = caption.strip_prefix(file)
+    {
+        caption = rest;
+    }
+    caption.trim().to_string()
+}
+
 pub fn should_translate(text: &str, target: &str) -> bool {
     let t = strip_links(text);
     let n = letters(&t);
@@ -277,6 +300,19 @@ mod tests {
     use super::*;
 
     // Os mesmos casos de `tests/translate.test.ts`.
+    #[test]
+    fn texto_traduzivel() {
+        let none = serde_json::json!({ "fileName": null });
+        let pdf = serde_json::json!({ "fileName": "invoice.pdf" });
+        assert_eq!(translatable_text(false, false, "text", " Good morning, see you at the hotel ", None), "Good morning, see you at the hotel");
+        assert_eq!(translatable_text(false, false, "image", "[Imagem] Thank you! The payment was executed", Some(&none)), "Thank you! The payment was executed");
+        assert_eq!(translatable_text(false, false, "document", "[Documento] invoice.pdf Please check the invoice", Some(&pdf)), "Please check the invoice");
+        assert_eq!(translatable_text(false, false, "image", "[Imagem]", Some(&none)), "");
+        assert_eq!(translatable_text(true, false, "text", "Good morning", None), "");
+        assert_eq!(translatable_text(false, true, "text", "Good morning", None), "");
+        assert_eq!(translatable_text(false, false, "call", "Chamada de voz perdida", None), "");
+    }
+
     #[test]
     fn detecta_idiomas() {
         assert_eq!(detect_language("Bom dia, preciso de um carro amanhã para o aeroporto, obrigado"), Some("pt"));
