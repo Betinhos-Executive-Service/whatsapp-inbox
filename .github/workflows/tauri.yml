@@ -245,7 +245,11 @@ jobs:
           $depois = New-Object J+R; [J]::GetWindowRect($h, [ref]$depois) | Out-Null
           "Depois: $($depois.L),$($depois.T) $($depois.Rt - $depois.L)x$($depois.B - $depois.T)"
           Get-Content "$env:APPDATA\br.com.betinhos.whatsapp-inbox\.window-state.json" -ErrorAction SilentlyContinue
-          $dif = @($antes.L - $depois.L, $antes.T - $depois.T, $antes.Rt - $depois.Rt, $antes.B - $depois.B) | Where-Object { [Math]::Abs($_) -gt 2 }
+          # Cada diferença entre parênteses: no PowerShell a vírgula tem precedência sobre o "-".
+          $dif = @(($antes.L - $depois.L), ($antes.T - $depois.T), ($antes.Rt - $depois.Rt), ($antes.B - $depois.B)) | Where-Object { [Math]::Abs($_) -gt 2 }
+          $estado = Get-Content "$env:APPDATA\br.com.betinhos.whatsapp-inbox\.window-state.json" -Raw | ConvertFrom-Json
+          $outras = @($estado.PSObject.Properties.Name | Where-Object { $_ -ne 'main' })
+          if ($outras) { throw "O arquivo de estado guardou outras janelas além da principal: $($outras -join ', ')." }
           if ($dif) { throw 'A janela não voltou na mesma posição e tamanho.' }
           'Posição e tamanho da janela conferidos.'
       - name: Atualizar pelo botão do app (update:install-version)

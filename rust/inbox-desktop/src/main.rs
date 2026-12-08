@@ -1358,7 +1358,8 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         // Posição, tamanho e maximizado voltam como estavam (inclusive depois de atualizar). Sem VISIBLE:
         // quem decide se a janela aparece ao abrir continua sendo o app (início com o Windows abre na bandeja).
-        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(window_state_flags()).build())
+        // Só a janela principal: as do popup de atualização têm rótulo novo a cada vez e acumulariam no arquivo.
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(window_state_flags()).with_filter(|label| label == "main").build())
         .invoke_handler(tauri::generate_handler![bridge])
         .setup(|app| setup(app.handle()).map_err(Into::into));
     let app = builder.build(tauri::generate_context!()).expect("falha ao iniciar o app");
