@@ -729,7 +729,17 @@ impl Inner {
                     self.core.emit(WaEvent::Presence(PresenceEvent { jid, state, last_seen }));
                 }
             }
-            Event::PictureUpdate(p) => self.core.apply_contact(&s(&p.jid), None, None, None, None, true)?,
+            Event::PictureUpdate(p) => {
+                let jid = s(&p.jid);
+                if is_group(&jid) {
+                    // Grupo: o `apply_contact` ignora grupos; o aviso apaga a foto guardada e entra na conversa.
+                    let mut m = events::picture_stub(&jid, p.author.as_ref().map(s), p.picture_id.as_deref(), p.timestamp.as_secs());
+                    m.from_me = self.core.is_me(m.participant.as_deref());
+                    self.core.ingest(&m, true, false)?;
+                } else {
+                    self.core.apply_contact(&jid, None, None, None, None, true)?;
+                }
+            }
             Event::ContactUpdate(c) => {
                 let a = &c.action;
                 let name = [&a.full_name, &a.first_name, &a.username].into_iter().find_map(|n| n.clone().filter(|n| !n.is_empty()));
