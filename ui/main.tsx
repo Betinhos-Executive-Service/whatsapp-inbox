@@ -378,13 +378,7 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
   // Anexos deixados nesta conversa (ao trocar de conversa com a bandeja cheia).
   const pendingFiles = useTrayCount(chat.jid);
   // O número de não lidas quica quando muda numa linha já montada (montar a linha não anima).
-  const countEl = useRef<HTMLSpanElement>(null);
-  const lastUnread = useRef(chat.unread);
-  useLayoutEffect(() => {
-    if (lastUnread.current === chat.unread) return;
-    lastUnread.current = chat.unread;
-    if (chat.unread > 0) animate(countEl.current, [{ transform: "scale(.6)" }, { transform: "none" }], { duration: DUR.spring, easing: EASE_SPRING });
-  }, [chat.unread]);
+  const countEl = usePulse<HTMLSpanElement>(chat.unread, [{ transform: "scale(.6)" }, { transform: "none" }], { duration: DUR.spring, easing: EASE_SPRING });
   // O alfinete quica quando a conversa acaba de ser fixada.
   const pinEl = usePulse<SVGSVGElement>(!!chat.pinnedAt, POP_IN, { duration: DUR.spring, easing: EASE_SPRING });
   return (
