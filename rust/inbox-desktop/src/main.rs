@@ -1026,6 +1026,16 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
             }
             Ok(Value::Null)
         }
+        // Link da conversa (target=_blank): no Windows o WebView2 não entrega o pedido de nova janela
+        // ao `on_new_window`, e o clique não fazia nada. A ponte intercepta o clique e abre por aqui.
+        "app:open-url" => {
+            let url = args.as_str().unwrap_or("");
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err("Só links http ou https abrem no navegador.".into());
+            }
+            app.opener().open_url(url, None::<&str>).map_err(|e| format!("O navegador padrão não abriu o link. {e}"))?;
+            Ok(Value::Null)
+        }
         "shortcut" => {
             switch_by_index(&app, args.as_u64().unwrap_or(0) as usize);
             Ok(Value::Null)
