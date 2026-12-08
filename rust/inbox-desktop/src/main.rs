@@ -564,8 +564,15 @@ async fn add_new_account(app: AppHandle) {
 }
 
 /// Configurações (não as conversas) da conta de origem para a nova: tudo menos o que é do número, mais etiquetas e respostas rápidas.
+/// Quando isto roda o servidor da conta nova já subiu (`start_instance` terminou), então não basta
+/// gravar no banco: como o `importSettings` do Node, manda o broadcast "state" para a página que já
+/// estiver conectada mostrar as prefs copiadas. As prefs em si o servidor lê do banco a cada uso
+/// (`prefs::read`), e `apply_prefs` (tema, iniciar com o sistema) só vale para a conta principal, que a
+/// nova nunca é; por isso não há mais nada a aplicar.
 fn copy_settings(src: &Shared, dst: &Shared) {
-    let _ = inbox_server::prefs::copy_settings(&src.store, &dst.store);
+    if inbox_server::prefs::copy_settings(&src.store, &dst.store).is_ok() {
+        dst.broadcast("state", &dst.public_state());
+    }
 }
 
 fn rename_current(app: &AppHandle, id: &str, name: &str) {
