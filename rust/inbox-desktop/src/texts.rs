@@ -52,8 +52,7 @@ pub fn body(text: &str, seconds: Option<f64>, preview: bool) -> String {
 /// Aviso do sistema (`kind` "system": "X mudou a foto do grupo", "aguardando mensagem") não vira toast:
 /// o Node só avisava mensagem de gente, e o evento SSE não diz se o aviso é ao vivo.
 pub fn should_notify(chat: &Value, message: &Value, now: u64) -> bool {
-    let muted = chat["mutedUntil"].as_f64().is_some_and(|until| until > now as f64);
-    message["fromMe"] != true && message["kind"].as_str() != Some("system") && chat["archived"] != true && !muted
+    message["fromMe"] != true && message["kind"].as_str() != Some("system") && chat["archived"] != true && !is_muted(chat, now as i64)
 }
 
 pub fn is_urgent(chat: &Value) -> bool {
@@ -84,10 +83,24 @@ impl UnreadCounter {
     }
 }
 
+/// Conversa silenciada agora (`mutedUntil` no futuro; "para sempre" é um valor bem grande).
+pub fn is_muted(chat: &Value, now_ms: i64) -> bool {
+    chat["mutedUntil"].as_f64().is_some_and(|until| until > now_ms as f64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn muted() {
+        assert!(is_muted(&json!({ "mutedUntil": 2_000 }), 1_000));
+        assert!(is_muted(&json!({ "mutedUntil": 8_640_000_000_000_000i64 }), 1_000));
+        assert!(!is_muted(&json!({ "mutedUntil": 500 }), 1_000));
+        assert!(!is_muted(&json!({ "mutedUntil": null }), 1_000));
+        assert!(!is_muted(&json!({}), 1_000));
+    }
 
     #[test]
     fn labels_and_privacy() {
