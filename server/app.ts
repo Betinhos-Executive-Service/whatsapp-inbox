@@ -434,25 +434,42 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     return text;
   }
 
+  /**
+   * Tradução da recebida para o idioma padrão, com cache em disco: devolve a guardada ou chama a IA, grava
+   * (texto vazio = "já estava no idioma padrão", para não chamar de novo) e avisa a tela pelo evento "translation".
+   */
+  async function translateIncoming(jid: string, message: Message, check: boolean): Promise<{ from: string; text: string } | null> {
+    const to = translateLang();
+    const cached = await cachedTranslation(translationsDir(), jid, message.id);
+    if (cached && cached.to === to) {
+      if (cached.text) broadcast("translation", { chatJid: jid, id: message.id, from: cached.from, text: cached.text });
+      return { from: cached.from, text: cached.text };
+    }
+    if (check && !shouldTranslate(message.text, to)) return null;
+    const parsed = parseTranslation(await runTranslate(jid, translateIncomingPrompt(message.text, to)));
+    const text = parsed.from === to ? "" : parsed.text;
+    await saveTranslation(translationsDir(), jid, message.id, { from: parsed.from, to, text });
+    if (text) broadcast("translation", { chatJid: jid, id: message.id, from: parsed.from, text });
+    return { from: parsed.from, text };
+  }
+
   /** Traduz a mensagem recebida para o idioma padrão (cache em disco); a tela acompanha pelo evento "translation". */
   async function autoTranslate(chat: Chat, message: Message, ai: boolean): Promise<void> {
     if (!ai || !shouldAutoTranslate(chat) || !aiReady()) return;
-    const to = translateLang();
     try {
-      const cached = await cachedTranslation(translationsDir(), chat.jid, message.id);
-      if (cached && cached.to === to) {
-        if (cached.text) broadcast("translation", { chatJid: chat.jid, id: message.id, from: cached.from, text: cached.text });
-        return;
-      }
-      if (!shouldTranslate(message.text, to)) return;
-      const parsed = parseTranslation(await runTranslate(chat.jid, translateIncomingPrompt(message.text, to)));
-      // Já estava no idioma padrão: guarda "não precisa" (texto vazio) para não chamar a IA de novo.
-      const text = parsed.from === to ? "" : parsed.text;
-      await saveTranslation(translationsDir(), chat.jid, message.id, { from: parsed.from, to, text });
-      if (text) broadcast("translation", { chatJid: chat.jid, id: message.id, from: parsed.from, text });
+      await translateIncoming(chat.jid, message, true);
     } catch (error) {
       console.warn(`Tradução automática falhou: ${(error as Error).message}`);
     }
+  }
+
+  /** Botão "Traduzir" do balão: recebida antiga (ou de conversa sem tradução automática), sob demanda. */
+  async function translateMessage(jid: string, id: string): Promise<{ from: string; text: string }> {
+    const message = store.getMessage(jid, id);
+    if (!message) throw new Error("Mensagem não encontrada.");
+    if (message.fromMe || message.kind !== "text" || message.media || !message.text.trim()) throw new Error("Só mensagens de texto recebidas são traduzidas.");
+    if (!aiReady()) throw new Error("Configure a IA do rascunho (DeepSeek ou Claude) em Configurações › IA para traduzir.");
+    return (await translateIncoming(jid, message, false))!;
   }
 
   /** Idioma da conversa: o fixado, ou o das últimas recebidas do contato, ou o padrão. */
@@ -967,6 +984,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     transcribe,
     cachedTranslations: (jid) => cachedTranslations(translationsDir(), jid, translateLang()),
     chatLanguage,
+    translateMessage,
     translate: async (jid, text) => {
       const { lang } = chatLanguage(jid);
       // Contato no idioma padrão: nada a traduzir.

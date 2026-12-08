@@ -79,7 +79,7 @@ create table if not exists ai_usage (
   id integer primary key,
   at integer not null,
   provider text not null check (provider in ('jev','deepseek','local','claude')),
-  kind text not null check (kind in ('classificar','rascunho','resumo','vigilancia')),
+  kind text not null check (kind in ('classificar','rascunho','resumo','vigilancia','traduzir')),
   chat_jid text,
   model text not null,
   input_tokens integer not null default 0,
@@ -179,6 +179,8 @@ pub const COLUMNS: &[(&str, &str, &str)] = &[
     ("chats", "muted_until", "integer"),
     ("chats", "snoozed_until", "integer"),
     ("chats", "auto_transcribe", "text"),
+    ("chats", "auto_translate", "text"),
+    ("chats", "translate_lang", "text"),
     ("messages", "extra", "text"),
     ("messages", "starred", "integer not null default 0"),
     ("chats", "marked_unread", "integer not null default 0"),
@@ -199,7 +201,8 @@ pub const CHAT_SELECT: &str = "select c.jid, c.saved_name, c.push_name, c.last_a
   (select coalesce(sum(cost_usd), 0) from ai_usage u where u.chat_jid = c.jid) as ai_cost,
   (select group_concat(label, char(31)) from chat_labels l where l.chat_jid = c.jid) as extra_labels,
   (select json_object('text', d.text, 'hasMedia', d.media_body is not null, 'source', d.source, 'createdAt', d.created_at)
-     from drafts d where d.chat_jid = c.jid) as pending_draft
+     from drafts d where d.chat_jid = c.jid) as pending_draft,
+  c.auto_translate, c.translate_lang
   from chats c";
 
 /// Colunas da mensagem para a tela (sem `raw`, que só serve ao retry).
@@ -209,7 +212,7 @@ pub const CHAT_SELECT: &str = "select c.jid, c.saved_name, c.push_name, c.last_a
 pub const CHAT_BASE_SELECT: &str = "select c.jid, c.saved_name, c.push_name, c.last_at, c.last_text, c.last_from_me, c.unread, c.status, c.label, c.label_source,
   c.ai_label, c.ai_confidence, c.ai_needs_reply, c.ai_urgent, c.ai_at, c.ai_error, c.note, c.ai_priority, c.ai_reason,
   c.pinned_at, c.archived, c.muted_until, c.snoozed_until, c.auto_transcribe, c.marked_unread, c.ephemeral,
-  null, null, 0, 0, 0, null, null
+  null, null, 0, 0, 0, null, null, c.auto_translate, c.translate_lang
   from chats c";
 
 pub const MESSAGE_COLUMNS: &str = "chat_jid, id, participant, from_me, at, text, kind, media, quoted, deleted_at, ack, edited_at, contacts, extra, starred, forwarded";

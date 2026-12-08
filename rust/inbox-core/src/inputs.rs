@@ -54,6 +54,10 @@ pub struct ChatPatch {
     pub snoozed_until: Option<Option<i64>>,
     #[serde(default, deserialize_with = "double_option")]
     pub auto_transcribe: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub auto_translate: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub translate_lang: Option<Option<String>>,
     pub marked_unread: Option<bool>,
 }
 

@@ -76,6 +76,8 @@ pub struct Chat {
     pub muted_until: Option<i64>,
     pub snoozed_until: Option<i64>,
     pub auto_transcribe: Option<String>,
+    pub auto_translate: Option<String>,
+    pub translate_lang: Option<String>,
     pub marked_unread: bool,
     pub ephemeral: Option<i64>,
     pub pins: Vec<PinnedRef>,

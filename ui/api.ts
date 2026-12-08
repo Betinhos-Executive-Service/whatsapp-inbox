@@ -425,6 +425,8 @@ export const api = {
     request<{ summary: AudioSummary }>("POST", `/api/transcribe/${encodeURIComponent(jid)}/${encodeURIComponent(id)}/summary`, force ? { force } : {}),
   /** Tradução da mensagem recebida (só do cache); null se não houve ou não precisou. */
   cachedTranslations: (jid: string) => request<Record<string, { from: string; text: string }>>("GET", `/api/translations/${encodeURIComponent(jid)}`),
+  /** Botão "Traduzir": traduz agora uma recebida (grava no cache e chega também pelo evento "translation"). */
+  translateMessage: (jid: string, id: string) => request<{ from: string; text: string }>("POST", `/api/translations/${encodeURIComponent(jid)}/${encodeURIComponent(id)}`, {}),
   /** Idioma da conversa: o fixado (`fixed`) ou o detectado nas últimas recebidas (ou o padrão). */
   chatLanguage: (jid: string) => request<{ lang: string; fixed: boolean }>("GET", `/api/chat-language/${encodeURIComponent(jid)}`),
   /** Traduz o texto do campo de mensagem para o idioma da conversa. */

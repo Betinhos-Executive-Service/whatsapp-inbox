@@ -155,3 +155,49 @@ async fn estado_da_ia_e_ajustes() {
     assert_eq!(f["classifier"]["provider"], "jev");
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// Mesmo fluxo do teste "botão Traduzir" de `tests/translate.test.ts`, mais o envio e o idioma do contato.
+#[tokio::test]
+async fn traducao_sob_demanda_automatica_e_envio() {
+    let (mut ai, host, dir) = ai_com_conversa("traducao", LIGADO);
+    let agora = inbox_ai::js::now_ms();
+    for (id, texto) in [("EN1", "Hello, I need a car tomorrow at the airport please"), ("EN2", "Thanks for the booking, see you tomorrow at the hotel")] {
+        let m = IncomingMessage { chat_jid: JID.into(), id: id.into(), from_me: false, at: agora - 1000, text: texto.into(), kind: "text".into(), raw_jid: JID.into(), ..Default::default() };
+        ai.store.add_message(&m, false).unwrap();
+    }
+    // Sem IA configurada: o botão avisa e a automática não chama nada.
+    assert!(ai.translate_message(JID, "EN1").await.unwrap_err().to_string().contains("Configure a IA"));
+    ai.store.set_setting("deepseek_api_key", Some("ds-key")).unwrap();
+    let corpo = |from: &str, text: &str| reply_from(&json!({ "status": 200, "body": { "choices": [{ "message": { "content": json!({ "from": from, "text": text }).to_string() } }], "usage": { "prompt_tokens": 50, "completion_tokens": 20 } } }));
+    let fake = fake(vec![corpo("en", "Olá, preciso de um carro amanhã no aeroporto"), corpo("en", "Obrigado pela reserva"), corpo("pt", "Good morning, the driver is confirmed")]).await;
+    Arc::get_mut(&mut ai).unwrap().deepseek.endpoint = format!("{}/chat/completions", fake.base);
+
+    assert!(ai.translate_message(JID, "m1").await.unwrap_err().to_string().contains("Só mensagens de texto recebidas"));
+    let r = ai.translate_message(JID, "EN1").await.unwrap();
+    assert_eq!(r, json!({ "from": "en", "text": "Olá, preciso de um carro amanhã no aeroporto" }));
+    // Do cache na segunda vez: sem nova chamada.
+    ai.translate_message(JID, "EN1").await.unwrap();
+    assert_eq!(fake.requests().len(), 1);
+    let pedido = fake.requests()[0]["body"].clone();
+    assert_eq!(pedido["response_format"], json!({ "type": "json_object" }));
+    assert_eq!(pedido["messages"][1]["content"], "Hello, I need a car tomorrow at the airport please");
+    assert!(pedido["messages"][0]["content"].as_str().unwrap().starts_with("Você traduz mensagens de WhatsApp. Traduza para português."));
+
+    // Automática: a conversa segue a opção geral (ligada por padrão).
+    let chat = ai.store.get_chat(JID).unwrap().unwrap();
+    let en2 = ai.store.get_message(JID, "EN2").unwrap().unwrap();
+    ai.auto_translate(&chat, &en2, true).await;
+    assert_eq!(ai.cached_translations(JID).await, json!({ "EN1": { "from": "en", "text": "Olá, preciso de um carro amanhã no aeroporto" }, "EN2": { "from": "en", "text": "Obrigado pela reserva" } }));
+    let eventos: Vec<Value> = host.eventos.lock().unwrap().iter().filter(|(e, _)| e == "translation").map(|(_, v)| v.clone()).collect();
+    assert_eq!(eventos.len(), 3);
+    assert_eq!(eventos[2], json!({ "chatJid": JID, "id": "EN2", "from": "en", "text": "Obrigado pela reserva" }));
+
+    // Envio: contato escreve em inglês; o campo traduz o português para ele.
+    assert_eq!(ai.chat_language(JID), ("en".to_string(), false));
+    assert_eq!(ai.translate_outgoing(JID, "Bom dia, o motorista está confirmado").await.unwrap(), json!({ "to": "en", "text": "Good morning, the driver is confirmed" }));
+    let uso = serde_json::to_value(ai.usage(None, Some("deepseek")).unwrap()).unwrap();
+    assert_eq!(uso["byKind"][0]["kind"], "traduzir");
+    assert_eq!(uso["byKind"][0]["calls"], 3);
+    assert_eq!(ai.state_fragment()["translate"]["lang"], "pt");
+    std::fs::remove_dir_all(dir).ok();
+}

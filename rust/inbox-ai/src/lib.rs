@@ -11,5 +11,6 @@ pub mod js;
 pub mod pricing;
 pub mod prompts;
 pub mod service;
+pub mod translate;
 
 pub use service::{Ai, AiHost, AiPrefs, AgentJob};

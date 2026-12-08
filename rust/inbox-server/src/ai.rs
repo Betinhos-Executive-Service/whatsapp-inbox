@@ -172,6 +172,21 @@ pub async fn handle(app: &Shared, call: AiCall) -> ApiResult {
             let text = ai.transcribe(jid, id).await.map_err(bad_gateway)?;
             json(&json!({ "text": text }))
         }
+        "translations.get" => json(&ai.cached_translations(jid).await),
+        "translations.run" => {
+            if app.store.get_message(jid, id)?.is_none() {
+                return Err(HttpError::new(404, "Mensagem não encontrada."));
+            }
+            json(&ai.translate_message(jid, id).await.map_err(bad_gateway)?)
+        }
+        "chat-language" => {
+            let (lang, fixed) = ai.chat_language(jid);
+            json(&json!({ "lang": lang, "fixed": fixed }))
+        }
+        "translate" => {
+            let (jid, text) = sc::translate(body)?;
+            json(&ai.translate_outgoing(&jid, &text).await.map_err(bad_gateway)?)
+        }
         "chat.draft" => {
             let own = sc::draft(body)?;
             json(&json!({ "text": ai.draft(jid, &own).await? }))

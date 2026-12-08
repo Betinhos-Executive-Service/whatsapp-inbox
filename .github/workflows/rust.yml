@@ -8,10 +8,12 @@ name: rust
 
 on:
   pull_request:
-    paths: ["rust/**", ".github/workflows/rust.yml"]
+    # tests/api-contract.json: contrato de paridade Node × Rust (rotas e chaves do /api/state); mudou, o
+    # teste contrato_de_paridade do inbox-server confere o Rust de novo.
+    paths: ["rust/**", "tests/api-contract.json", ".github/workflows/rust.yml"]
   push:
     branches: [main]
-    paths: ["rust/**", ".github/workflows/rust.yml"]
+    paths: ["rust/**", "tests/api-contract.json", ".github/workflows/rust.yml"]
 
 permissions:
   contents: read

@@ -408,6 +408,30 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         sc::transcribe_recording(&v)?;
         return ai(ctx, "transcribe.recording", None, None, v).await;
     }
+    // Tradução: cache da conversa, idioma do contato, botão "Traduzir" e texto do campo de mensagem.
+    if let ["api", "translations", a] = segs.as_slice()
+        && !a.is_empty()
+        && get
+    {
+        return ai(ctx, "translations.get", Some(&decode(a)?), None, Value::Null).await;
+    }
+    if let ["api", "translations", a, b] = segs.as_slice()
+        && !a.is_empty()
+        && !b.is_empty()
+        && post
+    {
+        return ai(ctx, "translations.run", Some(&decode(a)?), Some(&decode(b)?), Value::Null).await;
+    }
+    if let ["api", "chat-language", a] = segs.as_slice()
+        && !a.is_empty()
+        && get
+    {
+        return ai(ctx, "chat-language", Some(&decode(a)?), None, Value::Null).await;
+    }
+    if path == "/api/translate" && post {
+        let v = ctx.body().await?;
+        return ai(ctx, "translate", None, None, v).await;
+    }
     if let ["api", "transcribe", a, b, "summary"] = segs.as_slice() {
         if !a.is_empty() && !b.is_empty() && post {
             let v = ctx.body().await?;
