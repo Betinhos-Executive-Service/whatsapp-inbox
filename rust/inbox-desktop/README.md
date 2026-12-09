@@ -31,4 +31,4 @@ Dados: mesma pasta do Electron (`<config>/WhatsApp Inbox`, `accounts.json` no me
 
 ## Não verificado (só havia Linux)
 
-Bandeja e selo no Windows, iniciar com o Windows, instalador NSIS, notificações WinRT, instalação da atualização, ajudante de área de transferência (PowerShell), escritas no registro, flags do instalador Tauri, e a ponte `window.desktop` a partir da origem remota (permissão de comandos em `http://127.0.0.1:*`) ao vivo.
+Bandeja e selo no Windows, iniciar com o Windows, instalador NSIS, notificações WinRT, instalação da atualização, lista de arquivos na área de transferência (CF_HDROP pela API), escritas no registro, flags do instalador Tauri, e a ponte `window.desktop` a partir da origem remota (permissão de comandos em `http://127.0.0.1:*`) ao vivo.

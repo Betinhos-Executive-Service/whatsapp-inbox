@@ -42,3 +42,5 @@ webkit2gtk = { version = "3", features = ["v2_4"] }
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications", "Win32_System", "Win32_System_WindowsProgramming"] }
 # Nível de memória do WebView2 com a janela em segundo plano; a mesma versão que o Tauri já usa.
 webview2-com = "0.39"
+# Lista de arquivos (CF_HDROP) na área de transferência; a mesma versão que o arboard já usa.
+clipboard-win = { version = "5", features = ["std"] }
