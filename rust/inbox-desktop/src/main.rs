@@ -444,7 +444,7 @@ async fn start_instance(app: AppHandle, account: Account) {
     let mut keep_saved = false;
     if cfg.port != 0 {
         if let Err(e) = &started {
-            eprintln!("Porta {} da conta {} indisponível ({e}); usando outra.", cfg.port, account.name);
+            eprintln!("Porta {} indisponível ({e}); usando outra.", cfg.port);
             keep_saved = e.downcast_ref::<inbox_server::PortInUse>().is_some();
             let mut avoid = others.clone();
             avoid.push(cfg.port);
