@@ -417,16 +417,27 @@ async fn start_instance(app: AppHandle, account: Account) {
         Inst { account: account.clone(), running: None, state: None, origin: None, status: None, me: None, syncing: false, error: None, unread: 0 },
     );
     let mcp_file = c.user_data.join("mcp.json");
-    let cfg = Config {
-        port: 0,
-        data_dir: PathBuf::from(&account.data_dir),
+    // Mesma porta da última abertura: o localStorage da página (rascunhos, tema, larguras) é por origem
+    // e a origem inclui a porta. Ocupada por outro programa: sorteia uma livre (rascunhos começam do zero).
+    let data_dir = PathBuf::from(&account.data_dir);
+    let preferred = accounts::saved_port(&data_dir);
+    let mut cfg = Config {
+        port: preferred,
+        data_dir: data_dir.clone(),
         dist_dir: c.dist.clone(),
         wa_disabled: c.wa_disabled,
         mcp_entry: inbox_server::mcp::McpEntry::for_current_exe(&mcp_file),
         mcp_file,
     };
-    match inbox_server::start(cfg).await {
+    let mut started = inbox_server::start(cfg.clone()).await;
+    if preferred != 0 && matches!(&started, Err(e) if e.downcast_ref::<inbox_server::PortInUse>().is_some()) {
+        eprintln!("Porta {preferred} da conta {} ocupada; usando outra.", account.name);
+        cfg.port = 0;
+        started = inbox_server::start(cfg).await;
+    }
+    match started {
         Ok(running) => {
+            accounts::save_port(&data_dir, running.port);
             let origin = format!("http://127.0.0.1:{}", running.port);
             let state = running.state.clone();
             let mut rx = running.events();
