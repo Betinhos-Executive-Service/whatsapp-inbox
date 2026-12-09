@@ -76,6 +76,11 @@ struct Ctx {
     /// Link esperando a página da conta buscar: ela pode estar carregando, e com o app aberto pelo
     /// próprio link o WhatsApp ainda não conectou (sem conexão não dá para achar o número).
     pending_link: Mutex<Option<(String, WaLink)>>,
+    /// Link que chegou (outra instância) antes de as contas subirem: abre quando elas sobem.
+    /// O mesmo lock guarda a decisão "guardar ou abrir", para o link não cair entre os dois.
+    early_link: Mutex<Option<WaLink>>,
+    /// Contas já subiram (fim da partida): links abrem direto. Só muda com `early_link` travado.
+    links_ready: AtomicBool,
     quitting: AtomicBool,
     tray_hint: AtomicBool,
     badge_draw: AtomicU64,
@@ -1559,6 +1564,8 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         counter: Mutex::new(UnreadCounter::default()),
         toasts: Mutex::new(HashMap::new()),
         pending_link: Mutex::new(None),
+        early_link: Mutex::new(None),
+        links_ready: AtomicBool::new(false),
         quitting: AtomicBool::new(false),
         tray_hint: AtomicBool::new(false),
         badge_draw: AtomicU64::new(0),
@@ -1592,9 +1599,15 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         }
         // Primeira abertura depois de atualizar: "Atualizado para vX" e fim do popup do instalador.
         splash::after_start(&app, &c.user_data, VERSION, c.hidden);
-        // App aberto por um link (não estava rodando): abre a conversa já na primeira janela.
+        // App aberto por um link (não estava rodando), ou link que chegou enquanto as contas subiam
+        // (o mais recente vale): abre a conversa já na primeira janela.
         let args: Vec<String> = std::env::args().collect();
-        if let Some(link) = walink::from_argv(&args) {
+        let early = {
+            let mut early = c.early_link.lock().unwrap();
+            c.links_ready.store(true, Ordering::SeqCst);
+            early.take()
+        };
+        if let Some(link) = early.or_else(|| walink::from_argv(&args)) {
             open_link(&app, link);
         }
         let (a1, a2) = (app.clone(), app.clone());
@@ -1652,9 +1665,13 @@ fn main() {
         // Instância única: abrir de novo (ou por um link) traz a janela existente para a frente.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(link) = walink::from_argv(&argv) {
-                if !ctx(app).insts.lock().unwrap().is_empty() {
+                let c = ctx(app);
+                let mut early = c.early_link.lock().unwrap();
+                if c.links_ready.load(Ordering::SeqCst) {
+                    drop(early);
                     return open_link(app, link);
                 }
+                *early = Some(link);
             }
             show_window(app);
         }))
