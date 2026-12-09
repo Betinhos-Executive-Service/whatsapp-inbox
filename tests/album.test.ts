@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { Store } from "../server/db.ts";
 import { createHandler } from "../server/http.ts";
 import { albumCounts, albumKind } from "../server/media.ts";
+import { outgoingAlbum } from "../ui/album.ts";
 import { fakeApi } from "./fake-api.ts";
 
 const PN = "5511999990000@s.whatsapp.net";
@@ -50,4 +51,18 @@ test("rota /album: valida a lista, decodifica cada arquivo e repassa a citação
   } finally {
     server.close();
   }
+});
+
+test("outgoingAlbum: foto sozinha sai pelo envio solto, 2+ viram álbum", () => {
+  type A = { id: number; kind: "photo" | "sticker" | "voice" };
+  const ok = (a: A) => a.kind === "photo";
+  const foto1: A = { id: 1, kind: "photo" };
+  const foto2: A = { id: 2, kind: "photo" };
+  const fig: A = { id: 3, kind: "sticker" };
+  const voz: A = { id: 4, kind: "voice" };
+  assert.deepEqual(outgoingAlbum([foto1], false, ok), []);
+  assert.deepEqual(outgoingAlbum([foto1, fig, voz], false, ok), []);
+  assert.deepEqual(outgoingAlbum([foto1, foto2], false, ok), [foto1, foto2]);
+  assert.deepEqual(outgoingAlbum([foto1, fig, foto2], false, ok), [foto1, foto2]);
+  assert.deepEqual(outgoingAlbum([foto1, foto2], true, ok), []);
 });

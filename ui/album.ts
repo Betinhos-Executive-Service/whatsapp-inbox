@@ -52,3 +52,13 @@ export function groupAlbums(messages: Message[]): { albums: Map<string, Message[
   flush();
   return { albums, hidden };
 }
+
+/**
+ * Anexos que saem juntos como álbum: 2+ fotos/vídeos elegíveis, sem visualização única.
+ * Com um só elegível devolve vazio: ele sai pelo envio solto, como os demais anexos.
+ */
+export function outgoingAlbum<T>(items: T[], viewOnce: boolean, eligible: (item: T) => boolean): T[] {
+  if (viewOnce) return [];
+  const album = items.filter(eligible);
+  return album.length >= 2 ? album : [];
+}
