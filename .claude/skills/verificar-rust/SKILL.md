@@ -30,7 +30,7 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - `bench/claude-falso.sh` lê o stdin inteiro antes de responder; sem isso o Node de referência cai com EPIPE (`server/claude.ts`).
 - Prévia de link no envio (`link_preview::send_preview_async`): espera no máximo 3,5 s; IPv6 privado por bits (fc00::/7, fe80::/10). Só testável de ponta a ponta com WhatsApp real.
 - Atualização do desktop recusa `latest.yml` sem `sha512`.
-- Porta estável da página por conta (`accounts::saved_port`/`save_port`, arquivo `ui-port` na pasta de dados): o localStorage do WebView (rascunhos `inbox:draft:<jid>`, tema, larguras) é por origem `http://127.0.0.1:<porta>`. Ocupada ao abrir: `start_instance` cai para porta 0 e regrava. Teste de CI: `accounts::tests::port_roundtrip_and_invalid_values`. Reinício real no Windows (rascunho continua lá) só na máquina do Renan.
+- Porta estável da página por conta (`accounts::saved_port`/`save_port`, arquivo `ui-port` na pasta de dados): o localStorage do WebView (rascunhos `inbox:draft:<jid>`, tema, larguras) é por origem `http://127.0.0.1:<porta>`. Qualquer falha na porta guardada (ocupada ou reservada pelo Hyper-V/WinNAT) cai para `accounts::free_port`, que nunca devolve a porta guardada de outra conta (rascunhos são por contato e vazariam entre contas); se só estava ocupada, a guardada fica para a próxima abertura. Testes de CI: `accounts::tests::port_roundtrip_and_invalid_values` e `free_port_skips_avoided`; o desvio em `start_instance` não tem teste. Reinício real no Windows (rascunho continua lá) só na máquina do Renan.
 
 ## Evidência obrigatória
 - Saída do `cargo test` e das duas paridades em `.verificacao/<data>-<branch>/`.

@@ -137,6 +137,15 @@ pub fn save_port(data_dir: &Path, port: u16) {
     let _ = std::fs::write(data_dir.join(PORT_FILE), port.to_string());
 }
 
+/// Porta livre em 127.0.0.1 fora de `avoid` (portas guardadas de outras contas); 0 deixa o sistema sortear.
+pub fn free_port(avoid: &[u16]) -> u16 {
+    (0..20)
+        .filter_map(|_| std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?.local_addr().ok())
+        .map(|a| a.port())
+        .find(|p| !avoid.contains(p))
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +164,13 @@ mod tests {
             assert_eq!(saved_port(&d), 0, "{bad:?}");
         }
         assert_eq!(saved_port(&d.join("inexistente")), 0);
+    }
+
+    #[test]
+    fn free_port_skips_avoided() {
+        let first = free_port(&[]);
+        assert_ne!(first, 0);
+        assert_ne!(free_port(&[first]), first);
     }
 
     fn tmp(name: &str) -> PathBuf {
