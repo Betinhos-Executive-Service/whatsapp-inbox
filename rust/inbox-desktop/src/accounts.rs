@@ -120,9 +120,58 @@ pub fn is_removable_dir(user_data: &Path, account: &Account) -> bool {
     PathBuf::from(&account.data_dir) == user_data.join("accounts").join(&account.id)
 }
 
+const PORT_FILE: &str = "ui-port";
+
+/// Porta em que a página da conta abriu da última vez (0: nunca houve ou valor inválido). A origem do
+/// localStorage inclui a porta; reusá-la mantém rascunhos, tema e larguras entre aberturas.
+pub fn saved_port(data_dir: &Path) -> u16 {
+    std::fs::read_to_string(data_dir.join(PORT_FILE)).ok().and_then(|t| t.trim().parse::<u16>().ok()).filter(|p| *p >= 1024).unwrap_or(0)
+}
+
+/// Guarda a porta em uso; só escreve se mudou. Falhar é inofensivo: a próxima abertura sorteia outra.
+pub fn save_port(data_dir: &Path, port: u16) {
+    if saved_port(data_dir) == port {
+        return;
+    }
+    let _ = std::fs::create_dir_all(data_dir);
+    let _ = std::fs::write(data_dir.join(PORT_FILE), port.to_string());
+}
+
+/// Porta livre em 127.0.0.1 fora de `avoid` (portas guardadas de outras contas); 0 deixa o sistema sortear.
+pub fn free_port(avoid: &[u16]) -> u16 {
+    (0..20)
+        .filter_map(|_| std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?.local_addr().ok())
+        .map(|a| a.port())
+        .find(|p| !avoid.contains(p))
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn port_roundtrip_and_invalid_values() {
+        let d = tmp("port");
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(saved_port(&d), 0);
+        save_port(&d, 41234);
+        assert_eq!(saved_port(&d), 41234);
+        std::fs::write(d.join(PORT_FILE), " 41235\n").unwrap();
+        assert_eq!(saved_port(&d), 41235);
+        for bad in ["", "abc", "80", "70000", "-1"] {
+            std::fs::write(d.join(PORT_FILE), bad).unwrap();
+            assert_eq!(saved_port(&d), 0, "{bad:?}");
+        }
+        assert_eq!(saved_port(&d.join("inexistente")), 0);
+    }
+
+    #[test]
+    fn free_port_skips_avoided() {
+        let first = free_port(&[]);
+        assert_ne!(first, 0);
+        assert_ne!(free_port(&[first]), first);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("inbox-accounts-{name}-{}", std::process::id()));

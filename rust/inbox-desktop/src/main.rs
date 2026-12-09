@@ -422,16 +422,41 @@ async fn start_instance(app: AppHandle, account: Account) {
         Inst { account: account.clone(), running: None, state: None, origin: None, status: None, me: None, syncing: false, error: None, unread: 0 },
     );
     let mcp_file = c.user_data.join("mcp.json");
-    let cfg = Config {
-        port: 0,
-        data_dir: PathBuf::from(&account.data_dir),
+    // Mesma porta da última abertura: o localStorage da página (rascunhos, tema, larguras) é por origem
+    // e a origem inclui a porta. Nunca a porta guardada de outra conta: os rascunhos são por contato e
+    // apareceriam na conta errada.
+    let data_dir = PathBuf::from(&account.data_dir);
+    let others: Vec<u16> = accounts::load(&c.user_data)
+        .map(|r| r.accounts.iter().filter(|a| a.id != id).map(|a| accounts::saved_port(Path::new(&a.data_dir))).collect())
+        .unwrap_or_default();
+    let saved = accounts::saved_port(&data_dir);
+    let mut cfg = Config {
+        port: if saved != 0 { saved } else { accounts::free_port(&others) },
+        data_dir: data_dir.clone(),
         dist_dir: c.dist.clone(),
         wa_disabled: c.wa_disabled,
         mcp_entry: inbox_server::mcp::McpEntry::for_current_exe(&mcp_file),
         mcp_file,
     };
-    match inbox_server::start(cfg).await {
+    let mut started = inbox_server::start(cfg.clone()).await;
+    // Qualquer falha na porta escolhida (ocupada, ou reservada pelo Windows/Hyper-V) cai para outra.
+    // Só ocupada é passageiro: a porta guardada fica para a próxima abertura.
+    let mut keep_saved = false;
+    if cfg.port != 0 {
+        if let Err(e) = &started {
+            eprintln!("Porta {} indisponível ({e}); usando outra.", cfg.port);
+            keep_saved = e.downcast_ref::<inbox_server::PortInUse>().is_some();
+            let mut avoid = others.clone();
+            avoid.push(cfg.port);
+            cfg.port = accounts::free_port(&avoid);
+            started = inbox_server::start(cfg).await;
+        }
+    }
+    match started {
         Ok(running) => {
+            if !keep_saved {
+                accounts::save_port(&data_dir, running.port);
+            }
             let origin = format!("http://127.0.0.1:{}", running.port);
             let state = running.state.clone();
             let mut rx = running.events();
