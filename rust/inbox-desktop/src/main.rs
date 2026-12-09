@@ -129,12 +129,57 @@ fn show_window(app: &AppHandle) {
     let _ = w.unminimize();
     let _ = w.show();
     let _ = w.set_focus();
+    layout(app);
 }
 
+/// Janela minimizada ou na bandeja já estava assim no último `layout`.
+static IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+/// Nível de memória do WebView2 (Low ao ir para segundo plano, Normal ao voltar).
+#[cfg(windows)]
+fn set_memory_low(v: &tauri::Webview, low: bool) {
+    let _ = v.with_webview(move |pv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL, ICoreWebView2_19};
+        use windows::core::Interface;
+        // Runtime anterior à 114 não tem a interface: fica como está.
+        if let Ok(core) = pv.controller().CoreWebView2() {
+            if let Ok(core) = core.cast::<ICoreWebView2_19>() {
+                let _ = core.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL(if low { 1 } else { 0 }));
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn set_memory_low(_: &tauri::Webview, _: bool) {}
+
 /// Trilho só com duas ou mais contas: com uma, a janela é igual à de antes.
+/// Janela minimizada ou na bandeja: todas as páginas ficam invisíveis para o WebView2 e com memória
+/// baixa. O Tauri só esconde a janela e o WebView2 seguia como se estivesse na tela (v0.0.200 minimizada:
+/// gpu-process com 176 MB e as páginas sem liberar nada).
 fn layout(app: &AppHandle) {
     let Some(w) = app.get_window("main") else { return };
     let c = ctx(app);
+    let background = !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false);
+    let was_background = IN_BACKGROUND.swap(background, Ordering::SeqCst);
+    let views: Vec<tauri::Webview> = {
+        let ids: Vec<String> = c.insts.lock().unwrap().keys().cloned().collect();
+        ids.iter().filter_map(|id| app.get_webview(&label(id))).chain(app.get_webview("rail")).collect()
+    };
+    if background {
+        for v in &views {
+            let _ = v.hide();
+            if !was_background {
+                set_memory_low(v, true);
+            }
+        }
+        return;
+    }
+    if was_background {
+        for v in &views {
+            set_memory_low(v, false);
+        }
+    }
     let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) else { return };
     let (width, height) = (size.width as f64 / scale, size.height as f64 / scale);
     let rail = if multiple(&c) { RAIL_WIDTH } else { 0.0 };
@@ -155,6 +200,10 @@ fn layout(app: &AppHandle) {
         let _ = v.set_size(LogicalSize::new((width - rail).max(0.0), height));
         if id == active {
             let _ = v.show();
+            // Voltando da bandeja ou de minimizada: a página tinha sido escondida e perdeu o foco do teclado.
+            if was_background {
+                let _ = v.set_focus();
+            }
         } else {
             let _ = v.hide();
         }
@@ -1394,6 +1443,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
             if let Some(w) = app2.get_window("main") {
                 let _ = w.hide();
             }
+            layout(&app2);
             if !c.tray_hint.swap(true, Ordering::SeqCst) {
                 let t = toast::Toast {
                     title: PRODUCT.into(),

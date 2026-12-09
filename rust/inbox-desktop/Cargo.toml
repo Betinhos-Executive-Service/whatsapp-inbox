@@ -40,3 +40,5 @@ webkit2gtk = { version = "3", features = ["v2_4"] }
 # Toast do WinRT (Tag/Group, campo de resposta e Central de Ações); a mesma versão que o Tauri já usa.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications", "Win32_System", "Win32_System_WindowsProgramming"] }
+# Nível de memória do WebView2 com a janela em segundo plano; a mesma versão que o Tauri já usa.
+webview2-com = "0.39"
