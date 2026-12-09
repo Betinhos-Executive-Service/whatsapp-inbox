@@ -30,6 +30,7 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - `bench/claude-falso.sh` lê o stdin inteiro antes de responder; sem isso o Node de referência cai com EPIPE (`server/claude.ts`).
 - Prévia de link no envio (`link_preview::send_preview_async`): espera no máximo 3,5 s; IPv6 privado por bits (fc00::/7, fe80::/10). Só testável de ponta a ponta com WhatsApp real.
 - Atualização do desktop recusa `latest.yml` sem `sha512`.
+- Link `whatsapp://send` (wa.me no navegador) com o app ainda subindo: a 2ª instância guarda o link em `early_link` até `links_ready` e ele abre na conta ativa com o `text` no rascunho. Testar no Windows: feche o app, clique o link e clique de novo logo em seguida.
 
 ## Evidência obrigatória
 - Saída do `cargo test` e das duas paridades em `.verificacao/<data>-<branch>/`.
