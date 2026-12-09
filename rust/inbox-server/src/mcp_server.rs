@@ -52,11 +52,29 @@ pub struct Client {
     file: PathBuf,
     agent: ureq::Agent,
     pending: RefCell<HashMap<String, Prepared>>,
+    /// Telefones (só dígitos) cujas mensagens de texto `enviar_mensagem` manda direto, sem prévia nem código.
+    direct: HashSet<String>,
+}
+
+/// Variável com os telefones liberados para envio direto de texto, separados por vírgula (ex.: 5512999990000).
+pub const DIRECT_ENV: &str = "WHATSAPP_INBOX_ENVIO_DIRETO";
+
+fn digits(s: &str) -> String {
+    s.split('@').next().unwrap_or_default().chars().filter(char::is_ascii_digit).collect()
 }
 
 impl Client {
     pub fn new(file: PathBuf) -> Self {
-        Self { file, agent: ureq::Agent::config_builder().http_status_as_error(false).build().into(), pending: RefCell::default() }
+        Self { file, agent: ureq::Agent::config_builder().http_status_as_error(false).build().into(), pending: RefCell::default(), direct: HashSet::new() }
+    }
+    /// Libera envio direto de texto para estes telefones (lista vinda de `DIRECT_ENV`).
+    pub fn with_direct(mut self, list: &str) -> Self {
+        self.direct = list.split(',').map(digits).filter(|d| d.len() >= 8).collect();
+        self
+    }
+    /// Só conversa individual (nunca grupo) de telefone liberado.
+    fn is_direct(&self, jid: &str) -> bool {
+        jid.ends_with("@s.whatsapp.net") && self.direct.contains(&digits(jid))
     }
 
     fn chat_path(jid: &str) -> String {
@@ -1169,6 +1187,10 @@ fn prepare_tool(client: &Client, name: &str, jid: &str, a: &Map<String, Value>) 
         "sair_do_grupo" => ("POST", format!("{chat}/leave"), Some(json!({})), format!("Sair de {}.", group(client, jid)?), "Você saiu do grupo."),
         _ => return Err(format!("Tool {name} not found")),
     };
+    if name == "enviar_mensagem" && client.is_direct(jid) {
+        client.request(method, &path, body.as_ref())?;
+        return Ok(text(format!("{done} Envio direto: contato liberado em {DIRECT_ENV}, sem confirmação.\n{summary}")));
+    }
     Ok(client.prepare(method, path, body, summary, done))
 }
 
@@ -1235,7 +1257,7 @@ pub fn serve(client: &Client, input: impl BufRead, mut output: impl Write) -> st
 
 /// Entrada do subcomando `mcp`: stdio com o arquivo de descoberta de `INBOX_MCP_FILE` (ou o padrão).
 pub fn run_stdio() -> std::io::Result<()> {
-    let client = Client::new(default_file());
+    let client = Client::new(default_file()).with_direct(&std::env::var(DIRECT_ENV).unwrap_or_default());
     serve(&client, std::io::stdin().lock(), std::io::stdout().lock())
 }
 
@@ -1367,6 +1389,29 @@ mod tests {
         assert!(call(&c, "cancelar_acao", json!({ "codigo": code }))["content"][0]["text"].as_str().unwrap().starts_with("Ação descartada"));
         assert_eq!(call(&c, "confirmar_acao", json!({ "codigo": code, "respostaDoUsuario": "sim" }))["isError"], true);
         assert!(!log.lock().unwrap().iter().any(|l| l.starts_with("DELETE")));
+    }
+
+    #[test]
+    fn envio_direto_so_para_telefone_liberado() {
+        let (c, log) = fake_app(|m, p| match (m, p) {
+            ("GET", "/api/chats") => chats(),
+            ("POST", p) if p.ends_with("/send") => Some("{}".into()),
+            _ => None,
+        });
+        let c = c.with_direct(" +55 11 99999-0000 , 5511888880000");
+        let sends = || log.lock().unwrap().iter().filter(|l| l.contains("/send")).cloned().collect::<Vec<_>>();
+        let ok = call(&c, "enviar_mensagem", json!({ "jid": JID, "texto": "Oi!" }));
+        assert!(ok["content"][0]["text"].as_str().unwrap().starts_with("Mensagem enviada. Envio direto"), "{ok}");
+        assert_eq!(sends(), vec![format!("POST {CHAT}/send {{\"text\":\"Oi!\"}}")]);
+        // Telefone fora da lista e grupo continuam pedindo confirmação.
+        for jid in ["5511777770000@s.whatsapp.net", "5511999990000-123@g.us"] {
+            let t = call(&c, "enviar_mensagem", json!({ "jid": jid, "texto": "x" }));
+            assert!(t["content"][0]["text"].as_str().unwrap_or_default().starts_with("NADA FOI FEITO") || t["isError"] == true, "{t}");
+        }
+        assert_eq!(sends().len(), 1);
+        // Outras ações do mesmo contato seguem com prévia.
+        let t = call(&c, "apagar_conversa", json!({ "jid": JID }));
+        assert!(t["content"][0]["text"].as_str().unwrap().starts_with("NADA FOI FEITO"), "{t}");
     }
 
     #[test]
