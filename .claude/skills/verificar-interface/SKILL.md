@@ -60,7 +60,7 @@ description: "Verifica a interface do WhatsApp Inbox no navegador, sem WhatsApp:
 ## Copiar arquivos (menu, álbum e seleção)
 - Só aparece com a ponte do app desktop. No Chromium headless, injete um `window.desktop` falso com `addInitScript` (`copyFile`, `copyFiles`, `copyImage`, `warmCopy` gravando as chamadas) e intercepte `GET /api/chats/*/messages*` para pôr `media` em três mensagens (um documento e duas imagens com o mesmo `media.album`) e `GET /api/media/**` devolvendo um PNG.
 - Esperado: botão direito na foto do álbum mostra "Copiar imagem", "Copiar como arquivo" e "Copiar álbum (2 arquivos)"; abrir o menu chama `warmCopy`; "Copiar álbum" chama `copyFiles` com os dois ids e o toast "2 arquivos copiados. Cole com Ctrl+V onde quiser."; na seleção com mídia, "Copiar" chama `copyFiles` (com o texto junto quando há legenda ou mensagem de texto).
-- A gravação real na área de transferência (Windows: PowerShell que fica aberto, `desktop/clipboard-files.ts`) só se prova no Windows: copiar e conferir com `[Windows.Forms.Clipboard]::GetFileDropList()`. Não entra nos testes automáticos porque troca a área de transferência de quem roda.
+- A gravação real na área de transferência (Windows: CF_HDROP direto pela API em `rust/inbox-desktop/src/clipboard.rs`; no Electron antigo, PowerShell em `desktop/clipboard-files.ts`) só se prova no Windows: copiar e conferir com `[Windows.Forms.Clipboard]::GetFileDropList()`. Não entra nos testes automáticos porque troca a área de transferência de quem roda.
 
 ## Tradução automática (balão e Tab)
 - Sem IA na VM: grave 2 ou 3 mensagens recebidas em inglês numa conversa do seed e o cache em `data/translations/<jid>/<id>.json` (`{"from":"en","to":"pt","text":"..."}`); reabra a conversa.
