@@ -61,7 +61,7 @@ import { AiQuickPicker } from "./ai-quick.tsx";
 import { Button, Menu, SearchBox, Select } from "./ds/index.ts";
 import { LocationDialog, MessageInfoDialog, NewGroupDialog, PollDialog, StarredDialog, StickerDialog } from "./dialogs.tsx";
 import { CameraDialog } from "./camera.tsx";
-import { groupAlbums } from "./album.ts";
+import { groupAlbums, outgoingAlbum } from "./album.ts";
 import { toSticker } from "./sticker.ts";
 import { isRich, PinnedBar, RichContent, type RichActions } from "./rich.tsx";
 import {
@@ -2182,15 +2182,21 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     try {
       // A legenda vai no primeiro anexo; os outros seguem sem texto, como no WhatsApp.
       // A resposta (citação) vai só no primeiro.
-      // Figurinha não leva legenda (o WhatsApp ignora): o texto vai no primeiro anexo que não é figurinha.
-      const captionAt = attachments.findIndex((a) => !a.sticker);
+      // Figurinha e voz não levam legenda (o WhatsApp ignora): o texto vai no primeiro anexo que não é nenhum dos dois.
+      const captionAt = attachments.findIndex((a) => !a.sticker && !a.voice);
       // 2+ fotos/vídeos vão como álbum (uma bolha no celular). Religado em 08/12/2026 no servidor Rust:
       // cabeçalho confirmado em ~1,6 s e fotos agrupadas no celular (PR #188).
-      const album = viewOnce ? [] : attachments.filter((a) => !a.voice && !a.sticker && canViewOnce(a));
-      if (album.length >= 2) {
+      const album = outgoingAlbum(attachments, viewOnce, (a) => !a.voice && !a.sticker && canViewOnce(a));
+      if (album.length) {
         const files = await Promise.all(album.map((a) => fileToOutgoing(a.file, a === attachments[captionAt] && text ? text : undefined)));
         onChat(await api.sendAlbum(chat.jid, files, album[0] === attachments[0] ? mediaQuotedId : undefined));
         for (const a of album) removeAttachment(a.id);
+        // Já foram: se um anexo seguinte falhar, "enviar" de novo não repete a legenda nem a citação.
+        if (text && album.includes(attachments[captionAt]!)) setDraft("");
+        if (album[0] === attachments[0]) {
+          setReplyTo(null);
+          setReplyFrom(null);
+        }
       }
       for (const [i, a] of attachments.entries()) {
         if (album.includes(a)) continue;
@@ -2206,7 +2212,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         }
       }
       setViewOnce(false);
-      // Só figurinhas e havia texto: o texto fica no campo para ir como mensagem separada.
+      // Só figurinhas/voz e havia texto: o texto fica no campo para ir como mensagem separada.
       if (captionAt >= 0 || !text) setDraft("");
       setReplyTo(null);
       setReplyFrom(null);
