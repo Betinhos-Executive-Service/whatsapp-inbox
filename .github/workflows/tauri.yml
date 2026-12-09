@@ -469,19 +469,40 @@ jobs:
         run: |
           # Mesmo caminho do "Atualizar agora": o app baixa, fecha as contas e roda o instalador (v0.0.173 travava aqui).
           $alvo = '0.0.173'
+          $sinais = Join-Path $env:TEMP 'whatsapp-inbox-splash'
+          Remove-Item "$sinais\splash.log" -Force -ErrorAction SilentlyContinue
           $pedido = node scripts/ci/webview-eval.mjs "window.__TAURI_INTERNALS__.invoke('bridge', { channel: 'update:install-version', args: '$alvo' }).then((r) => r.status, (e) => 'ERRO ' + e)"
           "Pedido de instalação: $pedido"
           $versao = { (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -eq 'WhatsApp Inbox' }).DisplayVersion }
           $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
-          $ok = $false
+          # Enquanto o app está fechado (instalando), o popup do instalador (splash.ps1 num powershell) tem de estar aberto.
+          $popup = { @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*splash.ps1*' }).Count -gt 0 }
+          $ok = $false; $semApp = 0; $comPopup = 0; $print = $false
           for ($i = 0; $i -lt 180 -and -not $ok; $i++) {
-            Start-Sleep -Seconds 1
+            Start-Sleep -Milliseconds 500
+            $app = @(Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue).Count
+            if ($app -eq 0) {
+              $semApp++
+              if (& $popup) { $comPopup++ }
+              if (-not $print) {
+                $print = $true
+                Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+                $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+                $img = New-Object System.Drawing.Bitmap($tela.Width, $tela.Height)
+                [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
+                $img.Save("$PWD\prova\durante-atualizacao.png", [System.Drawing.Imaging.ImageFormat]::Png)
+              }
+            }
             $ok = (& $versao) -eq $alvo -and @(Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $novo }).Count -eq 1
           }
           Copy-Item "$env:APPDATA\WhatsApp Inbox\logs\*" prova\ -ErrorAction SilentlyContinue
+          Copy-Item "$sinais\splash.log" prova\ -ErrorAction SilentlyContinue
           Get-Content "$env:APPDATA\WhatsApp Inbox\logs\atualizacao.log" -Tail 8 -ErrorAction SilentlyContinue
+          "splash.log:"; Get-Content "$sinais\splash.log" -ErrorAction SilentlyContinue
+          "Amostras sem o app aberto: $semApp; com o popup do instalador: $comPopup."
           Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction SilentlyContinue | Where-Object { $_.Message -like '*WhatsApp Inbox*' } | ForEach-Object { "Travamento: $($_.Message)" }
           if (-not $ok) { throw "Depois do botão, esperava a v$alvo instalada e o app reaberto; versão: $(& $versao)." }
+          if ($semApp -gt 0 -and $comPopup -lt $semApp) { throw "O popup do instalador não ficou aberto com o app fechado ($comPopup de $semApp amostras)." }
           "Atualização pelo app conferida: v$alvo instalada e o app reabriu."
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
