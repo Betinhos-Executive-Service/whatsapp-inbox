@@ -2445,6 +2445,7 @@ dependencies = [
  "arboard",
  "auto-launch",
  "base64 0.22.1",
+ "clipboard-win",
  "image",
  "inbox-core",
  "inbox-server",

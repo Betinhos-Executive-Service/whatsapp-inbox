@@ -1259,7 +1259,6 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
             }
             let text = args["text"].as_str().unwrap_or("").to_string();
             blocking(Box::new(move || {
-                clipboard::warm();
                 let mut paths = Vec::new();
                 for it in &items {
                     let (Some(jid), Some(mid)) = (arg_str(it, "chatJid"), arg_str(it, "id")) else { return Err("Mensagem inválida.".to_string()) };
@@ -1271,11 +1270,10 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
             }))
             .await
         }
-        // Menu ou visualizador aberto numa mídia: o arquivo e o ajudante de cópia ficam prontos antes do clique.
+        // Menu ou visualizador aberto numa mídia: o arquivo fica pronto antes do clique.
         "media:warm" => {
             if let (Some(origin), Some(jid), Some(mid)) = (origin, arg_str(&args, "chatJid").map(String::from), arg_str(&args, "id").map(String::from)) {
                 tauri::async_runtime::spawn_blocking(move || {
-                    clipboard::warm();
                     let _ = files::media_to_temp(&origin, &jid, &mid, &temp);
                 });
             }
