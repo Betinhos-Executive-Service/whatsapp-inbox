@@ -8,6 +8,7 @@ import { basename, dirname, join } from "node:path";
 import { requestLine } from "../desktop/clipboard-files.ts";
 import { bundleNames, bundlePaths, fileNameFromDisposition, mediaToTemp, safeFileName } from "../desktop/files.ts";
 import { servedType } from "../server/http.ts";
+import { downloadName } from "../server/mime.ts";
 
 test("nome de arquivo seguro no Windows", () => {
   assert.equal(safeFileName("JULIAN LOPEZ.pdf"), "JULIAN LOPEZ.pdf");
@@ -15,6 +16,7 @@ test("nome de arquivo seguro no Windows", () => {
   assert.equal(safeFileName("relatório. "), "relatório");
   assert.equal(safeFileName("CON.txt"), "arquivo_CON.txt");
   assert.equal(safeFileName(""), "arquivo");
+  assert.equal(safeFileName(`${"a".repeat(200)}.pdf`), `${"a".repeat(146)}.pdf`);
 });
 
 test("nome vindo do content-disposition", () => {
@@ -28,6 +30,18 @@ test("documento sem tipo ganha o tipo pela extensão para abrir na visualizaçã
   assert.equal(servedType("application/pdf", "x.bin"), "application/pdf");
   assert.equal(servedType("application/octet-stream", "pagina.html"), "application/octet-stream");
   assert.equal(servedType("", null), "application/octet-stream");
+});
+
+test("nome baixado: ponto no nome não vale como extensão", () => {
+  assert.equal(downloadName("application/pdf", "Booking #38.155 receipt"), "Booking #38.155 receipt.pdf");
+  assert.equal(downloadName("application/pdf", "Recibo Booking.com"), "Recibo Booking.com.pdf");
+  assert.equal(downloadName("application/pdf", "Fatura 12.2026"), "Fatura 12.2026.pdf");
+  assert.equal(downloadName("application/pdf", "fatura.PDF"), "fatura.PDF");
+  assert.equal(downloadName("audio/ogg; codecs=opus", "voz.opus"), "voz.opus");
+  assert.equal(downloadName("application/octet-stream", "planta.dwg"), "planta.dwg");
+  assert.equal(downloadName("image/png", "  "), "arquivo.png");
+  assert.equal(downloadName("application/msword", "Proposta 12.2026"), "Proposta 12.2026.doc");
+  assert.equal(downloadName("audio/ogg", "voz.oga"), "voz.oga");
 });
 
 test("vários arquivos: nomes repetidos ganham sufixo, sem diferenciar maiúsculas", () => {

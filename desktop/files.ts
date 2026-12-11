@@ -7,11 +7,13 @@ import { basename, dirname, extname, join } from "node:path";
 
 /** Nome válido no Windows: sem caracteres reservados, nomes de dispositivo nem ponto/espaço no fim. */
 export function safeFileName(name: string): string {
-  const clean = name
+  const full = name
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
     .replace(/[. ]+$/, "")
-    .trim()
-    .slice(0, 150);
+    .trim();
+  // O corte do nome longo preserva a extensão: sem ela o arquivo não abre.
+  const ext = /\.(?=\d*[a-z])[a-z0-9]{1,10}$/i.exec(full)?.[0] ?? "";
+  const clean = full.length > 150 ? full.slice(0, 150 - ext.length) + ext : full;
   if (!clean || /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(clean)) return `arquivo${clean ? `_${clean}` : ""}`;
   return clean;
 }

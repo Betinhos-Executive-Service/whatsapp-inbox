@@ -9,17 +9,10 @@ import { deepseekOptionsSchema, type DeepSeekOptions } from "./deepseek.ts";
 import { STATUSES, type Contact, type Store } from "./db.ts";
 import { linkPreview } from "./link-preview.ts";
 import { albumKind } from "./media.ts";
-import { EXT_BY_TYPE, TYPE_BY_EXT } from "./mime.ts";
+import { downloadName, TYPE_BY_EXT } from "./mime.ts";
 import { prefsSchema, type Prefs } from "./prefs.ts";
 import { LANGUAGE_CODES, type LanguageCode } from "./translate.ts";
 import { voucherSchema, type Voucher } from "./voucher.ts";
-
-/** Nome do arquivo baixado: o original, ou "arquivo" + extensão do tipo; sem extensão o Windows não sabe abrir. */
-export function downloadName(mimetype: string, fileName: string | null): string {
-  const base = fileName?.trim() || "arquivo";
-  if (extname(base)) return base;
-  return base + (EXT_BY_TYPE[mimetype.split(";")[0].trim().toLowerCase()] ?? "");
-}
 
 export function servedType(mimetype: string, fileName: string | null): string {
   if (mimetype && mimetype !== "application/octet-stream") return mimetype;

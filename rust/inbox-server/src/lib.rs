@@ -21,6 +21,7 @@ mod link_preview;
 pub mod mcp;
 pub mod mcp_server;
 mod media;
+pub use media::KNOWN_EXT;
 mod photos;
 pub mod prefs;
 pub mod routes;
