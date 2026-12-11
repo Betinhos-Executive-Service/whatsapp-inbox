@@ -228,8 +228,9 @@ export type ParticipantResult = { jid: string; ok: boolean; reason: string | nul
 export const photoUrl = (jid: string, full = false, v = 0) =>
   `/api/photo/${encodeURIComponent(jid)}${full ? "?full=1" : v ? `?v=${v}` : ""}`;
 
+/** `download=2`: a resposta fica um ano no cache com o nome do arquivo; o `=1` guardou nomes sem extensão. */
 export const mediaUrl = (m: Message, download = false) =>
-  `/api/media/${encodeURIComponent(m.chatJid)}/${encodeURIComponent(m.id)}${download ? "?download=1" : ""}`;
+  `/api/media/${encodeURIComponent(m.chatJid)}/${encodeURIComponent(m.id)}${download ? "?download=2" : ""}`;
 /** `waId`: ligada a uma etiqueta do WhatsApp Business (sincroniza com o celular). */
 export type Label = { name: string; description: string; waId?: string | null };
 export type Connection = {

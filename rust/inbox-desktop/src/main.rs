@@ -374,6 +374,12 @@ fn save_as(app: &AppHandle, url: &url::Url, dest: &Path) -> bool {
     }
     let name = files::safe_file_name(&dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
     let mut d = app.dialog().file().set_title("Salvar como").set_file_name(&name);
+    // Tipo no diálogo: sem filtro ele mostra "All Files" e, com as extensões ocultas no Windows, o
+    // arquivo era gravado sem ".pdf" e não abria.
+    let ext = files::extension(&name).map(String::from);
+    if let Some(ext) = ext.as_ref().map(|e| e.to_lowercase()) {
+        d = d.add_filter(format!("Arquivo {} (*.{ext})", ext.to_uppercase()), &[ext.as_str()]);
+    }
     // Com a janela como pai o diálogo não abre atrás dela nem solto (vários, se baixar de novo).
     if let Some(w) = app.get_window("main") {
         d = d.set_parent(&w);
@@ -384,6 +390,7 @@ fn save_as(app: &AppHandle, url: &url::Url, dest: &Path) -> bool {
     let (a, url) = (app.clone(), url.to_string());
     d.save_file(move |picked| {
         let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return };
+        let path = files::with_extension(path, ext.as_deref());
         if let Err(e) = download_to(&url, &path) {
             a.dialog().message(format!("Não foi possível salvar o arquivo.\n\n{e}")).title(PRODUCT).kind(MessageDialogKind::Error).show(|_| {});
         }
@@ -1395,6 +1402,7 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
             .await
             .map_err(|e| e.to_string())?;
             let Some(dest) = picked.and_then(|p| p.into_path().ok()) else { return Ok(Value::Null) };
+            let dest = files::with_extension(dest, Some(if zip { "zip" } else { "txt" }));
             blocking(Box::new(move || {
                 let url = format!("{origin}/api/chats/{}/export?media={}", urlenc(&jid), u8::from(zip));
                 let mut res = platform::http(Duration::from_secs(600)).get(&url).call().map_err(|e| e.to_string())?;
