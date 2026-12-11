@@ -128,7 +128,7 @@ impl Client {
     /// Situação da conexão da conta com o WhatsApp e o número (só dígitos; vazio se ainda não há).
     fn connection(&self) -> Result<(String, String), String> {
         let state = self.request("GET", "/api/state", None)?;
-        let me = s(&state["connection"], "me").unwrap_or("").split([':', '@']).next().unwrap_or("").to_string();
+        let me = s(&state["connection"], "me").unwrap_or("").split('@').next().unwrap_or("").to_string();
         Ok((s(&state["connection"], "status").unwrap_or("desconhecida").to_string(), me))
     }
 
@@ -669,6 +669,13 @@ fn validate(input: &Value, args: &Value) -> Result<Map<String, Value>, String> {
         out.insert(name.clone(), value);
     }
     Ok(out)
+}
+
+/// Parâmetro fora do esquema é erro: `account` no lugar de `conta` sairia pela principal sem aviso.
+/// `conta` nas que não escolhem conta é inofensiva: o código já tem a dele.
+fn unknown_arg(input: &Value, args: &Value) -> Result<(), String> {
+    let unknown = args.as_object().and_then(|m| m.keys().find(|k| *k != "conta" && input["properties"].get(k.as_str()).is_none()));
+    unknown.map_or(Ok(()), |k| Err(format!("Parâmetro desconhecido: {k}. Para escolher a conta, use `conta`. Nada foi feito.")))
 }
 
 fn type_name(spec: &Value) -> String {
@@ -1312,11 +1319,20 @@ pub fn handle(client: &Client, msg: &Value) -> Option<Value> {
             };
             let result = match validate(&spec["inputSchema"], params.get("arguments").unwrap_or(&Value::Null)) {
                 Err(e) => fail(format!("MCP error -32602: Invalid arguments for tool {name}: {e}")),
-                Ok(mut args) => match args.remove("conta").as_ref().and_then(Value::as_str) {
-                    Some(conta) => client.select(conta).and_then(|c| run_tool(&c, name, &args)),
-                    None => run_tool(client, name, &args),
-                }
-                .unwrap_or_else(fail),
+                Ok(mut args) => unknown_arg(&spec["inputSchema"], &params["arguments"])
+                    .and_then(|()| match args.remove("conta").as_ref().and_then(Value::as_str) {
+                        Some(conta) => client.select(conta),
+                        None => Ok(client.clone()),
+                    })
+                    .and_then(|c| {
+                        let mut tool = run_tool(&c, name, &args)?;
+                        // Grava sem prévia: a resposta diz em qual conta, já que o mesmo id ou telefone pode existir em várias.
+                        if ![&READ_ONLY[..], &CONFIRMED, &NO_ACCOUNT].concat().contains(&name) {
+                            tool.content.push(json!({ "type": "text", "text": format!("Na conta: {}.", c.account()?.name) }));
+                        }
+                        Ok(tool)
+                    })
+                    .unwrap_or_else(fail),
             };
             let mut out = json!({ "content": result.content });
             if result.error {
@@ -1444,7 +1460,7 @@ mod tests {
     }
 
     fn state(status: &str, phone: &str) -> String {
-        json!({ "connection": { "status": status, "me": format!("{phone}:7@s.whatsapp.net") } }).to_string()
+        json!({ "connection": { "status": status, "me": format!("{phone}@s.whatsapp.net") } }).to_string()
     }
 
     /// App com três contas: "principal" (+551230000000), "c2" e "c3" (que não subiu). Devolve os pedidos de cada uma das duas primeiras.
@@ -1564,6 +1580,24 @@ mod tests {
         assert!(body(&send("Conta 2")).contains("mais de uma conta"));
         assert!(c.pending.borrow().is_empty());
         assert_eq!(sends(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn parametro_com_nome_errado_nao_cai_na_principal() {
+        let (c, sends) = fake_accounts(second_account);
+        let c = c.with_direct("5511999990000");
+        let r = call(&c, "enviar_mensagem", json!({ "jid": JID, "texto": "x", "account": "c2" }));
+        assert!(r["isError"] == true && body(&r).contains("Parâmetro desconhecido: account"), "{r}");
+        assert_eq!(sends(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn gravacao_sem_previa_diz_a_conta() {
+        let (c, _) = fake_accounts(second_account);
+        for (args, nome) in [(json!({ "id": 1 }), "Principal"), (json!({ "id": 1, "conta": "c2" }), "Conta 2")] {
+            let r = call(&c, "concluir_lembrete", args);
+            assert_eq!(r["content"][1]["text"], format!("Na conta: {nome}."), "{r}");
+        }
     }
 
     #[test]

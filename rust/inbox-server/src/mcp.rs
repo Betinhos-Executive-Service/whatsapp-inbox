@@ -204,7 +204,7 @@ pub fn write_file(file: &Path, info: &McpInfo) -> std::io::Result<()> {
         opts.mode(0o600);
     }
     std::io::Write::write_all(&mut opts.open(&tmp)?, body.as_bytes())?;
-    std::fs::rename(tmp, file)
+    std::fs::rename(&tmp, file).inspect_err(|_| remove_file(&tmp))
 }
 
 pub fn remove_file(file: &Path) {

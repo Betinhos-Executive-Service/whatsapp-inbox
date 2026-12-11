@@ -286,10 +286,14 @@ fn write_mcp(c: &Ctx) {
         })
         .collect();
     drop(insts);
-    if let Some(info) = inbox_server::mcp::McpInfo::for_accounts(accounts)
-        && let Err(e) = inbox_server::mcp::write_file(&c.user_data.join("mcp.json"), &info)
-    {
-        eprintln!("[mcp] não consegui gravar o mcp.json: {e}");
+    let file = c.user_data.join("mcp.json");
+    match inbox_server::mcp::McpInfo::for_accounts(accounts).filter(|_| !c.quitting.load(Ordering::SeqCst)) {
+        None => inbox_server::mcp::remove_file(&file),
+        Some(info) => {
+            if let Err(e) = inbox_server::mcp::write_file(&file, &info) {
+                eprintln!("[mcp] não consegui gravar o mcp.json: {e}");
+            }
+        }
     }
 }
 
@@ -1141,7 +1145,7 @@ fn on_menu(app: &AppHandle, id: &str) {
 
 async fn close_all(app: &AppHandle) {
     let c = ctx(app);
-    // Primeiro tira as contas do ar: um `write_mcp` atrasado já não acha nenhuma e não recria o arquivo.
+    // Primeiro tira as contas do ar: um `write_mcp` atrasado não recria o arquivo (nem com `quitting`).
     let running: Vec<Running> = c.insts.lock().unwrap().values_mut().filter_map(|i| i.running.take()).collect();
     {
         let _guard = c.mcp_write.lock().unwrap();
