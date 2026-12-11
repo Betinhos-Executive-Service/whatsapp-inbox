@@ -192,7 +192,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     println!("WhatsApp Inbox em http://127.0.0.1:{}", running.port);
     // Deixa o servidor MCP achar esta execução (porta e token); o arquivo some ao fechar.
     let file = mcp_file;
-    let info = mcp::McpInfo { port: running.port, token: running.token.clone(), account: "dev".into(), pid: std::process::id() };
+    let info = mcp::McpInfo { port: running.port, token: running.token.clone(), account: "dev".into(), pid: std::process::id(), accounts: Vec::new() };
     if let Err(e) = mcp::write_file(&file, &info) {
         eprintln!("[mcp] não consegui gravar {}: {e}", file.display());
     }

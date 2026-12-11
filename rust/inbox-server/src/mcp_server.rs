@@ -10,13 +10,14 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Map, Value, json};
 
-use crate::mcp::{default_file, read_file};
+use crate::mcp::{McpAccount, default_file, read_file};
 
 pub const INBOX_UNAVAILABLE: &str = "Abra o WhatsApp Inbox neste computador e tente de novo.";
 /// Mesmo limite do envio pela interface.
@@ -41,6 +42,9 @@ struct Prepared {
     summary: String,
     done: String,
     at: Instant,
+    /// Conta (id) e número mostrados na prévia: a confirmação só executa por eles.
+    account: String,
+    phone: String,
 }
 
 /// Prazo para o usuário confirmar a prévia; depois disso, prepara de novo.
@@ -48,12 +52,16 @@ const CONFIRM_TTL: Duration = Duration::from_secs(10 * 60);
 /// Ações pendentes guardadas (com anexo, o corpo inteiro fica na memória).
 const MAX_PENDING: usize = 10;
 
+/// Barato de clonar: os clones (um por conta usada) dividem as ações pendentes.
+#[derive(Clone)]
 pub struct Client {
     file: PathBuf,
     agent: ureq::Agent,
-    pending: RefCell<HashMap<String, Prepared>>,
+    /// Conta escolhida (id); `None` é a principal.
+    account: Option<String>,
+    pending: Rc<RefCell<HashMap<String, Prepared>>>,
     /// Telefones (só dígitos) cujas mensagens de texto `enviar_mensagem` manda direto, sem prévia nem código.
-    direct: HashSet<String>,
+    direct: Rc<HashSet<String>>,
 }
 
 /// Variável com os telefones liberados para envio direto de texto, separados por vírgula (ex.: 5512999990000).
@@ -65,25 +73,89 @@ fn digits(s: &str) -> String {
 
 impl Client {
     pub fn new(file: PathBuf) -> Self {
-        Self { file, agent: ureq::Agent::config_builder().http_status_as_error(false).build().into(), pending: RefCell::default(), direct: HashSet::new() }
+        Self { file, agent: ureq::Agent::config_builder().http_status_as_error(false).build().into(), account: None, pending: Rc::default(), direct: Rc::default() }
     }
     /// Libera envio direto de texto para estes telefones (lista vinda de `DIRECT_ENV`).
     pub fn with_direct(mut self, list: &str) -> Self {
-        self.direct = list.split(',').map(digits).filter(|d| d.len() >= 8).collect();
+        self.direct = list.split(',').map(digits).filter(|d| d.len() >= 8).collect::<HashSet<_>>().into();
         self
     }
-    /// Só conversa individual (nunca grupo) de telefone liberado.
+    /// Só conversa individual (nunca grupo) de telefone liberado, e só pela conta principal.
     fn is_direct(&self, jid: &str) -> bool {
-        jid.ends_with("@s.whatsapp.net") && self.direct.contains(&digits(jid))
+        self.account.is_none() && jid.ends_with("@s.whatsapp.net") && self.direct.contains(&digits(jid))
     }
 
     fn chat_path(jid: &str) -> String {
         format!("/api/chats/{}", encode(jid))
     }
 
-    /// Relê o arquivo a cada chamada: o app pode ter reiniciado com porta e token novos.
+    /// As contas do app, a principal primeiro. Relê o arquivo a cada chamada: o app pode ter reiniciado com porta e token novos.
+    fn accounts(&self) -> Result<Vec<McpAccount>, String> {
+        Ok(read_file(&self.file).ok_or(INBOX_UNAVAILABLE)?.accounts)
+    }
+
+    /// A conta deste cliente. Conta que sumiu é erro, nunca outra no lugar.
+    fn account(&self) -> Result<McpAccount, String> {
+        let mut all = self.accounts()?.into_iter();
+        match &self.account {
+            None => all.next(),
+            Some(id) => all.find(|a| a.id == *id),
+        }
+        .ok_or_else(|| "Esta conta não existe mais no app. Veja as contas com listar_contas.".into())
+    }
+
+    fn for_account(&self, id: &str) -> Self {
+        Self { account: Some(id.into()), ..self.clone() }
+    }
+
+    /// Cliente da conta pedida pelo id ou pelo nome (sem diferenciar maiúsculas).
+    fn select(&self, wanted: &str) -> Result<Self, String> {
+        let all = self.accounts()?;
+        let name = wanted.trim().to_lowercase();
+        let found: Vec<usize> = match all.iter().position(|a| a.id == wanted.trim()) {
+            Some(i) => vec![i],
+            None => (0..all.len()).filter(|i| all[*i].name.to_lowercase() == name).collect(),
+        };
+        let list = || all.iter().map(|a| format!("{} (id {})", a.name, a.id)).collect::<Vec<_>>().join(", ");
+        match found[..] {
+            [0] => Ok(self.clone()),
+            [i] => Ok(self.for_account(&all[i].id)),
+            [] => Err(format!("Conta \"{wanted}\" não existe no app. Contas: {}.", list())),
+            _ => Err(format!("Há mais de uma conta com o nome \"{wanted}\". Use o id. Contas: {}.", list())),
+        }
+    }
+
+    /// Situação da conexão da conta com o WhatsApp e o número (só dígitos; vazio se ainda não há).
+    fn connection(&self) -> Result<(String, String), String> {
+        let state = self.request("GET", "/api/state", None)?;
+        let me = s(&state["connection"], "me").unwrap_or("").split([':', '@']).next().unwrap_or("").to_string();
+        Ok((s(&state["connection"], "status").unwrap_or("desconhecida").to_string(), me))
+    }
+
+    /// Conta e número por onde uma ação vai sair; desconectada é erro.
+    fn sender(&self) -> Result<(McpAccount, String), String> {
+        let account = self.account()?;
+        let (status, phone) = self.connection()?;
+        if status != "conectado" {
+            return Err(format!("A conta \"{}\" não está conectada ao WhatsApp (situação: {status}). Nada foi feito.", account.name));
+        }
+        Ok((account, phone))
+    }
+
+    fn list_accounts(&self) -> Result<Value, String> {
+        let list = self.accounts()?.into_iter().enumerate().map(|(i, a)| {
+            let state = if a.port == 0 { None } else { self.for_account(&a.id).connection().ok() };
+            let (status, phone) = state.unwrap_or_else(|| ("fora do ar".into(), String::new()));
+            json!({ "id": a.id, "nome": a.name, "numero": phone, "conectada": status == "conectado", "situacao": status, "ativa": a.active, "principal": i == 0 })
+        });
+        Ok(Value::Array(list.collect()))
+    }
+
     fn raw(&self, method: &str, path: &str, body: Option<&Value>) -> Result<ureq::http::Response<ureq::Body>, String> {
-        let info = read_file(&self.file).ok_or(INBOX_UNAVAILABLE)?;
+        let info = self.account()?;
+        if info.port == 0 {
+            return Err(format!("A conta \"{}\" não está funcionando no WhatsApp Inbox. Abra essa conta no app e tente de novo.", info.name));
+        }
         let url = format!("http://127.0.0.1:{}{path}", info.port);
         let sent = match (method, body) {
             ("GET", _) => self.agent.get(&url).header("x-inbox-token", &info.token).call(),
@@ -177,7 +249,10 @@ impl Client {
     }
 
     /// Guarda a chamada e devolve a prévia com o código; nada vai ao app até `confirm`.
-    fn prepare(&self, method: &'static str, path: String, body: Option<Value>, summary: String, done: &str) -> Tool {
+    fn prepare(&self, method: &'static str, path: String, body: Option<Value>, summary: String, done: &str) -> Result<Tool, String> {
+        let (account, phone) = self.sender()?;
+        let number = if phone.is_empty() { "número não identificado".into() } else { format!("+{phone}") };
+        let summary = format!("Pela conta: {} ({number})\n{summary}", account.name);
         let mut pending = self.pending.borrow_mut();
         pending.retain(|_, p| p.at.elapsed() < CONFIRM_TTL);
         if pending.len() >= MAX_PENDING
@@ -186,10 +261,10 @@ impl Client {
             pending.remove(&oldest);
         }
         let code = new_code();
-        pending.insert(code.clone(), Prepared { method, path, body, summary: summary.clone(), done: done.into(), at: Instant::now() });
-        text(format!(
+        pending.insert(code.clone(), Prepared { method, path, body, summary: summary.clone(), done: done.into(), at: Instant::now(), account: account.id, phone });
+        Ok(text(format!(
             "NADA FOI FEITO AINDA. Ação preparada:\n{summary}\n\nCódigo: {code} (uso único, vale 10 minutos).\nMostre esta prévia ao usuário como está e pergunte se ele tem certeza. Só chame confirmar_acao depois de um \"sim\" explícito dele a esta prévia; o pedido original não conta. Se ele pedir mudança, chame cancelar_acao e prepare de novo."
-        ))
+        )))
     }
 
     /// Executa a ação do código (uso único: some mesmo se falhar, para não repetir um envio sem nova prévia).
@@ -199,7 +274,13 @@ impl Client {
         if p.at.elapsed() >= CONFIRM_TTL {
             return Err(format!("Código vencido (10 minutos). {AGAIN}"));
         }
-        self.request(p.method, &p.path, p.body.as_ref())
+        let client = self.for_account(&p.account);
+        let (account, phone) = client.sender().map_err(|e| format!("{e} {AGAIN}"))?;
+        if phone != p.phone {
+            return Err(format!("A conta \"{}\" trocou de número depois da prévia. Nada foi feito. {AGAIN}", account.name));
+        }
+        client
+            .request(p.method, &p.path, p.body.as_ref())
             .map_err(|e| format!("{e} A ação pode não ter sido feita: confira (ler_mensagens) antes de preparar de novo."))?;
         Ok(text(format!("{} Confirmado pelo usuário: \"{}\".\n{}", p.done, answer.trim(), p.summary)))
     }
@@ -386,6 +467,7 @@ fn tools() -> Vec<Value> {
         "categoriaVeiculo": { "type": "string", "maxLength": 200, "default": "", "description": "cr40f_tipodeveiculo, valor formatado." },
     });
     vec![
+        t("listar_contas", "Listar contas", "Contas de WhatsApp do app: id, nome, número, se está conectada, qual é a ativa (aberta na janela) e qual é a principal. As outras ferramentas usam a principal; para usar outra, passe `conta`. Conversas, mensagens e lembretes são de cada conta: repita a mesma `conta` em todas as chamadas sobre eles.", schema(json!({}), &[])),
         t("listar_conversas", "Listar conversas", "Lista conversas do WhatsApp Inbox, da mais recente para a mais antiga. Filtra por status (aberta, aguardando, resolvida), etiqueta ou só não lidas.", schema(json!({
             "status": { "type": "string", "enum": STATUSES, "description": "Só conversas neste status." },
             "etiqueta": { "type": "string", "description": "Só conversas com esta etiqueta (principal ou extra)." },
@@ -529,6 +611,9 @@ fn tools() -> Vec<Value> {
     .into_iter()
     .map(|mut tool| {
         let name = s(&tool, "name").unwrap_or("").to_string();
+        if !NO_ACCOUNT.contains(&name.as_str()) {
+            tool["inputSchema"]["properties"]["conta"] = json!({ "type": "string", "minLength": 1, "description": "Conta do app: id ou nome (de listar_contas). Sem ela, a principal." });
+        }
         // Dica de destrutiva: o Claude Code pede permissão se as regras dele não liberarem a ferramenta (não é garantia).
         tool["annotations"] = if name == "confirmar_acao" {
             json!({ "destructiveHint": true, "openWorldHint": true })
@@ -543,10 +628,12 @@ fn tools() -> Vec<Value> {
 }
 
 /// Só leem. As de `CONFIRMED` também só preparam (nada muda até `confirmar_acao`).
-const READ_ONLY: [&str; 15] = [
-    "listar_conversas", "ler_mensagens", "buscar_mensagens", "ler_midia", "listar_etiquetas", "perfil_contato", "buscar_na_conversa",
+const READ_ONLY: [&str; 16] = [
+    "listar_contas", "listar_conversas", "ler_mensagens", "buscar_mensagens", "ler_midia", "listar_etiquetas", "perfil_contato", "buscar_na_conversa",
     "info_mensagem", "mensagens_favoritas", "listar_lembretes", "listar_contatos", "participantes_grupo", "respostas_rapidas", "cancelar_acao", "resumir_conversa",
 ];
+/// Não escolhem conta: a lista é de todas, e o código já está preso à conta da prévia.
+const NO_ACCOUNT: [&str; 3] = ["listar_contas", "confirmar_acao", "cancelar_acao"];
 const CONFIRMED: [&str; 18] = [
     "enviar_mensagem", "enviar_arquivo", "enviar_rascunho", "enviar_localizacao", "enviar_contatos", "enviar_enquete", "reagir", "editar_mensagem",
     "encaminhar_mensagem", "fixar_mensagem", "apagar_mensagem", "apagar_conversa", "bloquear_contato", "mensagens_temporarias", "criar_grupo",
@@ -716,6 +803,7 @@ fn string_arg(a: &Map<String, Value>, k: &str) -> String {
 fn run_tool(client: &Client, name: &str, a: &Map<String, Value>) -> Result<Tool, String> {
     let jid = string_arg(a, "jid");
     match name {
+        "listar_contas" => Ok(text(client.list_accounts()?.to_string())),
         "listar_conversas" => {
             let mut chats = client.chats()?;
             if let Some(status) = a.get("status").and_then(Value::as_str) {
@@ -1191,7 +1279,7 @@ fn prepare_tool(client: &Client, name: &str, jid: &str, a: &Map<String, Value>) 
         client.request(method, &path, body.as_ref())?;
         return Ok(text(format!("{done} Envio direto: contato liberado em {DIRECT_ENV}, sem confirmação.\n{summary}")));
     }
-    Ok(client.prepare(method, path, body, summary, done))
+    client.prepare(method, path, body, summary, done)
 }
 
 // ---- protocolo
@@ -1224,7 +1312,11 @@ pub fn handle(client: &Client, msg: &Value) -> Option<Value> {
             };
             let result = match validate(&spec["inputSchema"], params.get("arguments").unwrap_or(&Value::Null)) {
                 Err(e) => fail(format!("MCP error -32602: Invalid arguments for tool {name}: {e}")),
-                Ok(args) => run_tool(client, name, &args).unwrap_or_else(fail),
+                Ok(mut args) => match args.remove("conta").as_ref().and_then(Value::as_str) {
+                    Some(conta) => client.select(conta).and_then(|c| run_tool(&c, name, &args)),
+                    None => run_tool(client, name, &args),
+                }
+                .unwrap_or_else(fail),
             };
             let mut out = json!({ "content": result.content });
             if result.error {
@@ -1286,9 +1378,13 @@ mod tests {
         assert!(handle(&c, &json!({"jsonrpc":"2.0","method":"notifications/initialized"})).is_none());
         let list = handle(&c, &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 45);
+        assert_eq!(tools.len(), 46);
         let names: Vec<&str> = tools.iter().filter_map(|t| s(t, "name")).collect();
         assert!(CONFIRMED.iter().chain(READ_ONLY.iter()).all(|n| names.contains(n)), "lista de ferramentas desatualizada");
+        for t in tools {
+            let name = s(t, "name").unwrap();
+            assert_eq!(t["inputSchema"]["properties"]["conta"].is_object(), !NO_ACCOUNT.contains(&name), "{name}");
+        }
         let confirm = tools.iter().find(|t| s(t, "name") == Some("confirmar_acao")).unwrap();
         assert_eq!(confirm["annotations"]["destructiveHint"], true);
         let bad = handle(&c, &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"buscar_mensagens","arguments":{"texto":""}}})).unwrap();
@@ -1311,7 +1407,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("inbox-mcp-teste-{port}"));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("mcp.json");
-        crate::mcp::write_file(&file, &crate::mcp::McpInfo { port, token: "b".repeat(64), account: "t".into(), pid: 1 }).unwrap();
+        crate::mcp::write_file(&file, &crate::mcp::McpInfo { port, token: "b".repeat(64), account: "t".into(), pid: 1, accounts: Vec::new() }).unwrap();
         let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = log.clone();
         std::thread::spawn(move || {
@@ -1336,7 +1432,8 @@ mod tests {
                 let mut parts = first.split_whitespace();
                 let (m, p) = (parts.next().unwrap().to_string(), parts.next().unwrap().to_string());
                 seen.lock().unwrap().push(format!("{m} {p} {}", String::from_utf8_lossy(&body)));
-                let (status, out) = match routes(&m, &p) {
+                let connected = || (p == "/api/state").then(|| state("conectado", "551230000000"));
+                let (status, out) = match routes(&m, &p).or_else(connected) {
                     Some(b) => ("200 OK", b),
                     None => ("404 Not Found", json!({ "error": "Mensagem não encontrada." }).to_string()),
                 };
@@ -1344,6 +1441,137 @@ mod tests {
             }
         });
         (Client::new(file), log)
+    }
+
+    fn state(status: &str, phone: &str) -> String {
+        json!({ "connection": { "status": status, "me": format!("{phone}:7@s.whatsapp.net") } }).to_string()
+    }
+
+    /// App com três contas: "principal" (+551230000000), "c2" e "c3" (que não subiu). Devolve os pedidos de cada uma das duas primeiras.
+    fn fake_accounts(second: fn(&str, &str) -> Option<String>) -> (Client, impl Fn() -> (Vec<String>, Vec<String>)) {
+        let (c, log1) = fake_app(|m, p| if (m, p) == ("GET", "/api/chats") { chats() } else { (m == "POST").then(|| "{}".into()) });
+        let (c2, log2) = fake_app(second);
+        let account = |id: &str, name: &str, active, port| McpAccount { id: id.into(), name: name.into(), active, port, token: "b".repeat(64) };
+        let (p1, p2) = (c.account().unwrap().port, c2.account().unwrap().port);
+        let list = vec![account("principal", "Principal", false, p1), account("c2", "Conta 2", true, p2), account("c3", "Conta 3", false, 0)];
+        crate::mcp::write_file(&c.file, &crate::mcp::McpInfo::for_accounts(list).unwrap()).unwrap();
+        let sends = move || {
+            let of = |log: &std::sync::Mutex<Vec<String>>| log.lock().unwrap().iter().filter(|l| l.contains("/send")).cloned().collect();
+            (of(&log1), of(&log2))
+        };
+        (c, sends)
+    }
+
+    fn second_account(m: &str, p: &str) -> Option<String> {
+        match (m, p) {
+            ("GET", "/api/state") => Some(state("conectado", "5512988887777")),
+            ("GET", "/api/chats") => Some(json!([{ "jid": JID, "name": "Ana da 2", "phone": "5511999990000", "isGroup": false, "status": "aberta" }]).to_string()),
+            ("POST", _) => Some("{}".into()),
+            _ => None,
+        }
+    }
+
+    fn body(r: &Value) -> String {
+        r["content"][0]["text"].as_str().unwrap().to_string()
+    }
+
+    fn code_of(r: &Value) -> String {
+        body(r).split("Código: ").nth(1).unwrap()[..6].to_string()
+    }
+
+    #[test]
+    fn lista_as_contas_sem_segredo() {
+        let (c, _) = fake_accounts(second_account);
+        let t = body(&call(&c, "listar_contas", json!({})));
+        assert!(!t.contains("bbbb") && !t.contains("token") && !t.contains("port"), "{t}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&t).unwrap(),
+            json!([
+                { "id": "principal", "nome": "Principal", "numero": "551230000000", "conectada": true, "situacao": "conectado", "ativa": false, "principal": true },
+                { "id": "c2", "nome": "Conta 2", "numero": "5512988887777", "conectada": true, "situacao": "conectado", "ativa": true, "principal": false },
+                { "id": "c3", "nome": "Conta 3", "numero": "", "conectada": false, "situacao": "fora do ar", "ativa": false, "principal": false },
+            ])
+        );
+    }
+
+    #[test]
+    fn escolhe_a_conta_por_id_ou_nome_e_a_principal_por_padrao() {
+        let (c, _) = fake_accounts(second_account);
+        for args in [json!({}), json!({ "conta": "principal" })] {
+            let t = body(&call(&c, "listar_conversas", args));
+            assert!(t.contains("\"Ana\""), "{t}");
+        }
+        for conta in ["c2", "Conta 2", " conta 2 "] {
+            let t = body(&call(&c, "listar_conversas", json!({ "conta": conta })));
+            assert!(t.contains("Ana da 2"), "{t}");
+        }
+    }
+
+    #[test]
+    fn codigo_preso_a_conta_da_previa() {
+        let (c, sends) = fake_accounts(second_account);
+        let two = call(&c, "enviar_mensagem", json!({ "jid": JID, "texto": "da dois", "conta": "Conta 2" }));
+        let one = call(&c, "enviar_mensagem", json!({ "jid": JID, "texto": "da um" }));
+        assert!(body(&two).contains("Pela conta: Conta 2 (+5512988887777)"), "{two}");
+        assert!(body(&one).contains("Pela conta: Principal (+551230000000)"), "{one}");
+        assert_eq!(sends(), (vec![], vec![]));
+        let confirm = |r: &Value| call(&c, "confirmar_acao", json!({ "codigo": code_of(r), "respostaDoUsuario": "sim" }));
+        assert!(body(&confirm(&two)).contains("Conta 2"));
+        assert_eq!((sends().0.len(), sends().1.len()), (0, 1), "só a Conta 2 envia");
+        confirm(&one);
+        assert_eq!((sends().0.len(), sends().1.len()), (1, 1));
+        // Cancelar vale para qualquer conta.
+        let two = call(&c, "enviar_mensagem", json!({ "jid": JID, "texto": "x", "conta": "c2" }));
+        assert!(body(&call(&c, "cancelar_acao", json!({ "codigo": code_of(&two) }))).starts_with("Ação descartada"));
+        assert_eq!(confirm(&two)["isError"], true);
+        // Conta removida (ou renomeada para outra) entre a prévia e o "sim": não sai por nenhuma.
+        let two = call(&c, "enviar_mensagem", json!({ "jid": JID, "texto": "x", "conta": "c2" }));
+        let mut info = read_file(&c.file).unwrap();
+        info.accounts.remove(1);
+        crate::mcp::write_file(&c.file, &info).unwrap();
+        assert_eq!(confirm(&two)["isError"], true);
+        assert_eq!((sends().0.len(), sends().1.len()), (1, 1));
+    }
+
+    #[test]
+    fn numero_trocado_depois_da_previa_nao_envia() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static SWAPPED: AtomicBool = AtomicBool::new(false);
+        let (c, sends) = fake_accounts(|m, p| match (m, p) {
+            ("GET", "/api/state") if SWAPPED.load(Ordering::SeqCst) => Some(state("conectado", "5512900000000")),
+            _ => second_account(m, p),
+        });
+        let r = call(&c, "enviar_mensagem", json!({ "jid": JID, "texto": "x", "conta": "c2" }));
+        SWAPPED.store(true, Ordering::SeqCst);
+        let r = call(&c, "confirmar_acao", json!({ "codigo": code_of(&r), "respostaDoUsuario": "sim" }));
+        assert!(body(&r).contains("trocou de número"), "{r}");
+        assert_eq!(sends(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn conta_invalida_ou_fora_do_ar_nao_usa_outra() {
+        let (c, sends) = fake_accounts(|m, p| if p == "/api/state" { Some(state("reconectando", "5512988887777")) } else { second_account(m, p) });
+        let send = |conta: &str| call(&c, "enviar_mensagem", json!({ "jid": JID, "texto": "x", "conta": conta }));
+        for (conta, aviso) in [("Conta 9", "não existe no app"), ("c2", "não está conectada"), ("c3", "não está funcionando")] {
+            let r = send(conta);
+            assert_eq!(r["isError"], true, "{r}");
+            assert!(body(&r).contains(aviso), "{r}");
+        }
+        // Nome repetido: pede o id em vez de escolher.
+        let mut info = read_file(&c.file).unwrap();
+        info.accounts[2].name = "Conta 2".into();
+        crate::mcp::write_file(&c.file, &info).unwrap();
+        assert!(body(&send("Conta 2")).contains("mais de uma conta"));
+        assert!(c.pending.borrow().is_empty());
+        assert_eq!(sends(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn envio_direto_so_pela_principal() {
+        let (c, sends) = fake_accounts(second_account);
+        let c = c.with_direct("5511999990000");
+        assert!(body(&call(&c, "enviar_mensagem", json!({ "jid": JID, "texto": "x", "conta": "c2" }))).starts_with("NADA FOI FEITO"));
+        assert_eq!(sends(), (vec![], vec![]));
     }
 
     fn call(c: &Client, name: &str, args: Value) -> Value {

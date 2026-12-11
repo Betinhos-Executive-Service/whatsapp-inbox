@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow};
 use inbox_ai::claude::{ClaudeRun, ProcessRunner, find_claude_bin};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const MCP_NAME: &str = "whatsapp-inbox";
@@ -148,12 +149,34 @@ pub async fn status(entry: Option<&McpEntry>, file: &Path, cwd: &Path) -> Value 
 // ---- arquivo de descoberta
 
 /// Porta e token desta execução, lidos pelo processo MCP (outro processo, stdio).
+/// Os campos soltos são os da conta principal: é só o que um processo MCP de versão anterior lê.
 #[derive(Clone, Debug, PartialEq)]
 pub struct McpInfo {
     pub port: u16,
     pub token: String,
     pub account: String,
     pub pid: u32,
+    /// Todas as contas do app; a primeira é a principal. `read_file` nunca devolve vazio.
+    pub accounts: Vec<McpAccount>,
+}
+
+/// Uma conta do app e onde o servidor dela está. Porta 0: a conta existe, mas o servidor dela não subiu.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct McpAccount {
+    pub id: String,
+    pub name: String,
+    /// A conta aberta na janela do app.
+    pub active: bool,
+    pub port: u16,
+    pub token: String,
+}
+
+impl McpInfo {
+    /// `None` quando nenhuma conta subiu: não há com quem falar.
+    pub fn for_accounts(accounts: Vec<McpAccount>) -> Option<Self> {
+        let first = accounts.first().filter(|_| accounts.iter().any(|a| a.port != 0))?;
+        Some(Self { port: first.port, token: first.token.clone(), account: first.id.clone(), pid: std::process::id(), accounts })
+    }
 }
 
 /// `INBOX_MCP_FILE` ou a pasta de dados do app (`APPDATA`/home + "WhatsApp Inbox").
@@ -169,7 +192,9 @@ pub fn write_file(file: &Path, info: &McpInfo) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let body = json!({ "port": info.port, "token": info.token, "account": info.account, "pid": info.pid }).to_string();
+    let body = json!({ "port": info.port, "token": info.token, "account": info.account, "pid": info.pid, "accounts": info.accounts }).to_string();
+    // Grava ao lado e troca: o processo MCP nunca lê o arquivo pela metade.
+    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
     // O arquivo guarda o token da execução: no Unix, só o dono lê.
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
@@ -178,7 +203,8 @@ pub fn write_file(file: &Path, info: &McpInfo) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    std::io::Write::write_all(&mut opts.open(file)?, body.as_bytes())
+    std::io::Write::write_all(&mut opts.open(&tmp)?, body.as_bytes())?;
+    std::fs::rename(tmp, file)
 }
 
 pub fn remove_file(file: &Path) {
@@ -188,11 +214,20 @@ pub fn remove_file(file: &Path) {
 /// `None` quando o arquivo não existe ou está inválido (app fechado ou versão antiga).
 pub fn read_file(file: &Path) -> Option<McpInfo> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-    let port = v.get("port")?.as_u64().filter(|p| (1..=65535).contains(p))? as u16;
-    let token = v.get("token")?.as_str().filter(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))?.to_string();
+    let port = v.get("port")?.as_u64().filter(|p| *p <= 65535)? as u16;
+    let token = v.get("token")?.as_str()?.to_string();
     let account = v.get("account")?.as_str()?.to_string();
     let pid = v.get("pid")?.as_u64().filter(|p| *p > 0)? as u32;
-    Some(McpInfo { port, token, account, pid })
+    let mut accounts: Vec<McpAccount> = v.get("accounts").and_then(|a| serde_json::from_value(a.clone()).ok()).unwrap_or_default();
+    if accounts.is_empty() {
+        // App anterior às várias contas no MCP, ou o servidor de desenvolvimento: só a principal.
+        accounts.push(McpAccount { id: account.clone(), name: "Principal".into(), active: true, port, token: token.clone() });
+    }
+    accounts.iter().all(|a| a.port == 0 || valid_token(&a.token)).then_some(McpInfo { port, token, account, pid, accounts })
+}
+
+fn valid_token(t: &str) -> bool {
+    t.len() == 64 && t.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 #[cfg(test)]
@@ -256,12 +291,31 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("inbox-mcp-test-{}", std::process::id()));
         let f = dir.join("mcp.json");
         assert!(read_file(&f).is_none());
-        let info = McpInfo { port: 4000, token: "a".repeat(64), account: "x".into(), pid: 7 };
+        let info = McpInfo { port: 4000, token: "a".repeat(64), account: "x".into(), pid: 7, accounts: vec![McpAccount { id: "x".into(), name: "X".into(), active: true, port: 4000, token: "a".repeat(64) }] };
         write_file(&f, &info).unwrap();
         assert_eq!(read_file(&f), Some(info));
         std::fs::write(&f, r#"{"port":4000,"token":"curto","account":"x","pid":7}"#).unwrap();
         assert!(read_file(&f).is_none());
         remove_file(&f);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn arquivo_com_todas_as_contas() {
+        let file = std::env::temp_dir().join(format!("inbox-mcp-contas-{}", std::process::id())).join("mcp.json");
+        let account = |id: &str, port| McpAccount { id: id.into(), name: id.into(), active: false, port, token: "a".repeat(if port == 0 { 0 } else { 64 }) };
+        assert_eq!(McpInfo::for_accounts(vec![account("principal", 0)]), None, "nenhuma conta no ar");
+        // A principal fora do ar não esconde as outras.
+        for ports in [(5001, 5002), (0, 5002)] {
+            let info = McpInfo::for_accounts(vec![account("principal", ports.0), account("c2", ports.1)]).unwrap();
+            assert_eq!((info.port, info.account.as_str()), (ports.0, "principal"));
+            write_file(&file, &info).unwrap();
+            assert_eq!(read_file(&file).unwrap(), info);
+        }
+        // Arquivo de versão anterior do app: só a principal.
+        std::fs::write(&file, json!({ "port": 5001, "token": "a".repeat(64), "account": "principal", "pid": 1 }).to_string()).unwrap();
+        assert_eq!(read_file(&file).unwrap().accounts.iter().map(|a| (a.id.as_str(), a.port)).collect::<Vec<_>>(), [("principal", 5001)]);
+        std::fs::write(&file, json!({ "port": 5001, "token": "curto", "account": "principal", "pid": 1 }).to_string()).unwrap();
+        assert_eq!(read_file(&file), None);
     }
 }

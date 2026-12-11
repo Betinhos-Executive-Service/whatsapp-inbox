@@ -69,6 +69,8 @@ struct Ctx {
     hidden: bool,
     wa_disabled: bool,
     registry: Mutex<Registry>,
+    /// Uma gravação do `mcp.json` por vez: as contas sobem em paralelo.
+    mcp_write: Mutex<()>,
     insts: Mutex<HashMap<String, Inst>>,
     counter: Mutex<UnreadCounter>,
     /// Linux: id do toast vivo de cada conversa (chave conta:jid), para a mensagem seguinte substituí-lo.
@@ -266,6 +268,29 @@ fn push_accounts(app: &AppHandle) {
 fn persist(c: &Ctx, next: Registry) {
     let _ = accounts::save(&c.user_data, &next);
     *c.registry.lock().unwrap() = next;
+    write_mcp(c);
+}
+
+/// Diz ao servidor MCP do Claude Code onde está cada conta nesta execução. Refeito quando uma conta sobe
+/// e quando o registro muda (nome, conta ativa, conta nova ou removida).
+fn write_mcp(c: &Ctx) {
+    let _guard = c.mcp_write.lock().unwrap();
+    let reg = c.registry.lock().unwrap().clone();
+    let insts = c.insts.lock().unwrap();
+    let accounts = reg
+        .accounts
+        .iter()
+        .map(|a| {
+            let (port, token) = insts.get(&a.id).and_then(|i| i.running.as_ref()).map(|r| (r.port, r.token.clone())).unwrap_or_default();
+            inbox_server::mcp::McpAccount { id: a.id.clone(), name: a.name.clone(), active: a.id == reg.active, port, token }
+        })
+        .collect();
+    drop(insts);
+    if let Some(info) = inbox_server::mcp::McpInfo::for_accounts(accounts)
+        && let Err(e) = inbox_server::mcp::write_file(&c.user_data.join("mcp.json"), &info)
+    {
+        eprintln!("[mcp] não consegui gravar o mcp.json: {e}");
+    }
 }
 
 fn activate(app: &AppHandle, id: &str) {
@@ -477,10 +502,8 @@ async fn start_instance(app: AppHandle, account: Account) {
                     i.running = Some(running);
                 }
             }
-            // O servidor MCP do Claude Code fala só com a conta principal: grava onde ela está nesta execução.
+            write_mcp(&c);
             if c.registry.lock().unwrap().accounts.first().map(|a| a.id.as_str()) == Some(id.as_str()) {
-                let info = inbox_server::mcp::McpInfo { port: state.port, token: state.token.clone(), account: id.clone(), pid: std::process::id() };
-                let _ = inbox_server::mcp::write_file(&c.user_data.join("mcp.json"), &info);
                 // Registro do Claude Code apontando para outro exe (ex.: pasta do Electron apagada): refaz, fora da janela.
                 let (entry, dir) = (inbox_server::mcp::McpEntry::for_current_exe(&c.user_data.join("mcp.json")), PathBuf::from(&account.data_dir));
                 tauri::async_runtime::spawn(async move {
@@ -1118,8 +1141,12 @@ fn on_menu(app: &AppHandle, id: &str) {
 
 async fn close_all(app: &AppHandle) {
     let c = ctx(app);
-    let _ = std::fs::remove_file(c.user_data.join("mcp.json"));
+    // Primeiro tira as contas do ar: um `write_mcp` atrasado já não acha nenhuma e não recria o arquivo.
     let running: Vec<Running> = c.insts.lock().unwrap().values_mut().filter_map(|i| i.running.take()).collect();
+    {
+        let _guard = c.mcp_write.lock().unwrap();
+        let _ = std::fs::remove_file(c.user_data.join("mcp.json"));
+    }
     // Em paralelo: o prazo de `quit` vale para o conjunto, e uma conta lenta não deixa as outras sem `wa.stop()`.
     let tasks: Vec<_> = running.into_iter().map(|r| tauri::async_runtime::spawn(r.shutdown())).collect();
     for t in tasks {
@@ -1568,6 +1595,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         hidden,
         wa_disabled: std::env::var("WA_DISABLED").as_deref() == Ok("1"),
         registry: Mutex::new(registry.clone()),
+        mcp_write: Mutex::new(()),
         insts: Mutex::new(HashMap::new()),
         counter: Mutex::new(UnreadCounter::default()),
         toasts: Mutex::new(HashMap::new()),
