@@ -202,6 +202,8 @@ function QuickRejectMenu({ onPick, onClose, disabled }: { onPick: (text: string)
 export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: (jid: string) => void }) {
   const { call, busy, error } = ctl;
   const [menu, setMenu] = useState(false);
+  // Estável: o menu registra os listeners e foca o 1º item uma vez, não a cada render da faixa.
+  const closeMenu = useCallback(() => setMenu(false), []);
   const callId = call?.id;
   useEffect(() => setMenu(false), [callId, call?.state]);
   if (!ctl.supported || !call) return null;
@@ -236,7 +238,7 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
               <button type="button" className="call-pill" disabled={busy} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
                 Mensagem
               </button>
-              {menu && <QuickRejectMenu disabled={busy} onClose={() => setMenu(false)} onPick={(t) => { setMenu(false); ctl.reject(t); }} />}
+              {menu && <QuickRejectMenu disabled={busy} onClose={closeMenu} onPick={(t) => { closeMenu(); ctl.reject(t); }} />}
             </span>
             <button type="button" className="call-pill call-pill--accept" disabled={busy} onClick={ctl.accept}>
               <Phone size={15} aria-hidden /> Atender
