@@ -56,7 +56,7 @@ import { mediaUrl, photoUrl, api, type OutgoingMedia, type AppState, type Chat, 
 import { ChatItemMenu, drafts, isMuted, useDraft, isSnoozed, MessageHits, ShortcutsDialog, untilLabel } from "./organize.tsx";
 import { Avatar, refreshAvatars } from "./avatar.tsx";
 import { mergeChats } from "./chat-list.ts";
-import { CALL_EVENT, CallAccessProvider, CallBar, CallButton, CallRowShortcut, useCalls } from "./call.tsx";
+import { CALL_EVENT, CallAccessProvider, CallBar, CallButton, useCalls } from "./call.tsx";
 import { createSyncDone, createSyncEnd, syncBadge } from "./sync-badge.ts";
 import { AiQuickPicker } from "./ai-quick.tsx";
 import { Button, Menu, SearchBox, Select } from "./ds/index.ts";
@@ -463,7 +463,6 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
           </span>
         </span>
       </button>
-      <CallRowShortcut jid={chat.jid} name={chat.name} />
       <span className="chat-status" role="radiogroup" aria-label={`Status de ${chat.name}`}>
         {(Object.keys(STATUS_META) as Status[]).map((s) => (
           <button
