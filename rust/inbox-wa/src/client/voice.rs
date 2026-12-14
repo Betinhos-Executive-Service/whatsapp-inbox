@@ -80,7 +80,7 @@ impl Inner {
     pub(super) fn voice_swallow(&self, c: &IncomingCall) -> bool {
         let (id, end) = match &c.action {
             CallAction::Reject { reason, .. } if device_reject(reason.as_deref()) => return true,
-            CallAction::Reject { call_id, reason, .. } => (call_id, EarlyEnd::Reject(reason.clone())),
+            CallAction::Reject { call_id, .. } => (call_id, EarlyEnd::Reject),
             CallAction::Terminate { call_id, reason, .. } => (call_id, EarlyEnd::Terminate(reason.clone())),
             _ => return false,
         };
@@ -109,9 +109,9 @@ impl Inner {
                 }
                 _ => {}
             },
-            CallAction::Reject { call_id, reason, .. } => {
+            CallAction::Reject { call_id, .. } => {
                 if let Some(call) = self.calls.current().filter(|k| &k.id == call_id) {
-                    self.voice_ended_remotely(call_id, Some(end_of_reject(reason.as_deref(), &call)));
+                    self.voice_ended_remotely(call_id, Some(end_of_reject(&call)));
                 }
             }
             CallAction::Terminate { call_id, reason, .. } => {
@@ -237,7 +237,7 @@ impl Inner {
         self.voice_watch(id.clone(), handle);
         if let Some(end) = early {
             let reason = match end {
-                EarlyEnd::Reject(r) => end_of_reject(r.as_deref(), &call),
+                EarlyEnd::Reject => end_of_reject(&call),
                 EarlyEnd::Terminate(r) => end_of_terminate(r.as_deref(), &call),
             };
             if let Some(ended) = self.voice_end(&id, Some(reason)) {
