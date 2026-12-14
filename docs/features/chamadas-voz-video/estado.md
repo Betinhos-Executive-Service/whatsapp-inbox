@@ -1,13 +1,13 @@
 # Chamadas de voz e vídeo (portadas do Zeus)
 
 - Nível: 2 (integração nova de protocolo, áudio e câmera; não cabe numa sessão)
-- Etapa: 2 de 7 Protótipo
-- Próximo passo: Renan escolhe uma das 3 variações (card) · com você
+- Etapa: 3 de 7 Spec e plano
+- Próximo passo: spec.md e plano em fatias (API voip da whatsapp-rust, rust/inbox-wa, faixa no topo em React) · sozinho
 - Branch e PR: t3/chamadas-voz-video (de origin/t3/transicao-tauri-main) · ainda não
-- Protótipo: 3 variações em `docs/features/chamadas-voz-video/prototipo/` (A superfície Zeus, B cartão flutuante, C faixa no topo), aguardando escolha
+- Protótipo: C Faixa no topo, em `docs/features/chamadas-voz-video/prototipo/c-faixa-topo.html` (A e B descartadas; ficam no commit 0288e52)
 - Go: pendente
 - PROD: ainda não
-- Atualizado: 14/12/2026 11:00
+- Atualizado: 14/12/2026 11:04
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -18,6 +18,7 @@
 | 14/12/2026 | Voz primeiro; vídeo e câmera num 2º PR | Menor risco no 1º corte | Renan (card) |
 | 14/12/2026 | Só chamadas 1:1; grupo fora de escopo | Clientes e motoristas individuais | Renan (card) |
 | 14/12/2026 | Windows e Linux | Equipe no Windows, Renan no Linux; câmera terá código por sistema | Renan (card) |
+| 14/12/2026 | Tela de chamada: variação C, faixa no topo (recebida e em curso), botão Ligar no cabeçalho e atalho na lista | Não cobre a conversa e ocupa pouco espaço; vídeo (2º PR) terá desenho próprio | Renan (card) |
 
 ## Fatos verificados
 - Zeus (MIT) usa `whatsapp-rust` por git rev `3f8915e8` com `voip`, codecs libopus e MLOW, vídeo openh264, AEC do WebRTC e câmera por Video4Linux (só Linux). Código: `src/calls.rs`, `src/call_audio/`, `src/ui/call.rs`, `src/ui/call_pip.rs`, `src/backend/worker/calls.rs`.
@@ -29,6 +30,7 @@
 |---|---|---|---|---|---|---|
 
 ## Pendências e fora de escopo
+- Desenho da chamada de vídeo (2º PR): a faixa no topo não tem tela grande; precisa de protótipo próprio.
 - Estilo Zeus da interface: pausado na branch `t3/portar-ui-zeus` (decisão do Renan, 14/12/2026).
 
 ## Retro
