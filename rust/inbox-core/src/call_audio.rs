@@ -52,6 +52,15 @@ pub trait CallAudio: Send + Sync + 'static {
     fn device(&self) -> Option<String>;
 }
 
+/// Para o `async_channel` das portas de áudio sem precisar de outra dependência.
+pub use async_channel;
+
+impl std::fmt::Debug for dyn CallAudio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("dyn CallAudio")
+    }
+}
+
 /// Áudio mudo: usado nos testes e quando o aparelho não tem áudio.
 pub struct NullAudio;
 

@@ -297,6 +297,8 @@ pub enum WaEvent {
     Delivery(DeliveryEntry),
     /// Linha do log de conexão.
     Diag(String),
+    /// A chamada de voz mudou de fase (o objeto inteiro, como no evento SSE `call`).
+    Call(Box<crate::calls::Call>),
     /// A tela deve recarregar tudo (troca de conta, histórico, etiquetas).
     Reload,
 }
@@ -416,6 +418,45 @@ pub trait WaClient: Send + Sync {
     async fn business_labels(&self) -> Result<LabelsFound>;
     /// Respostas rápidas do WhatsApp Business.
     async fn business_quick_replies(&self) -> Result<Vec<QuickReply>>;
+
+    // ---- chamadas de voz (só o cliente real com áudio; o padrão é "sem suporte")
+
+    /// Este cliente faz e recebe chamadas de voz?
+    fn calls_supported(&self) -> bool {
+        false
+    }
+    /// Chamada em andamento (ou que acabou de terminar e a tela ainda mostra).
+    fn current_call(&self) -> Option<crate::calls::Call> {
+        None
+    }
+    /// Dispositivos de saída de áudio e o escolhido (`None` = padrão do sistema).
+    fn call_devices(&self) -> (Vec<crate::call_audio::AudioDevice>, Option<String>) {
+        (Vec::new(), None)
+    }
+    /// Troca o dispositivo de saída; devolve o escolhido.
+    fn set_call_device(&self, _id: Option<&str>) -> Result<Option<String>> {
+        Err(crate::calls::CallFailure::Unsupported.into())
+    }
+    /// Liga para uma conversa individual (`Calling`). `CallFailure::Busy` se já há chamada.
+    async fn start_call(&self, _jid: &str) -> Result<crate::calls::Call> {
+        Err(crate::calls::CallFailure::Unsupported.into())
+    }
+    /// Atende a chamada recebida.
+    async fn accept_call(&self, _id: &str) -> Result<crate::calls::Call> {
+        Err(crate::calls::CallFailure::Unsupported.into())
+    }
+    /// Recusa a chamada recebida (devolve-a já `Ended`).
+    async fn reject_call(&self, _id: &str) -> Result<crate::calls::Call> {
+        Err(crate::calls::CallFailure::Unsupported.into())
+    }
+    /// Encerra a chamada (cancela se ainda chama; devolve-a já `Ended`).
+    async fn hangup_call(&self, _id: &str) -> Result<crate::calls::Call> {
+        Err(crate::calls::CallFailure::Unsupported.into())
+    }
+    /// Liga ou desliga o microfone da chamada.
+    async fn mute_call(&self, _id: &str, _muted: bool) -> Result<crate::calls::Call> {
+        Err(crate::calls::CallFailure::Unsupported.into())
+    }
 }
 
 /// Cliente com WA_DISABLED=1: o Node não cria o `WhatsApp`, então ações exigidas (`connected()`) falham com

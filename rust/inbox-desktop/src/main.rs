@@ -279,6 +279,8 @@ async fn start_instance(app: AppHandle, account: Account) {
         wa_disabled: c.wa_disabled,
         mcp_entry: inbox_server::mcp::McpEntry::for_current_exe(&mcp_file),
         mcp_file,
+        // Sem áudio por enquanto: a tarefa do `inbox-audio` troca por microfone e alto-falante de verdade.
+        audio: Some(std::sync::Arc::new(inbox_core::call_audio::NullAudio)),
     };
     match inbox_server::start(cfg).await {
         Ok(running) => {

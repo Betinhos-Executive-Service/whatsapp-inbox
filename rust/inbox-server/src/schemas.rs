@@ -595,6 +595,26 @@ pub fn vigilancia(v: &Value) -> V<()> {
     Ok(())
 }
 
+/// Corpo de `POST /api/calls/:id/reject`: texto opcional enviado no chat junto com a recusa.
+pub fn call_reject(v: &Value) -> V<Option<String>> {
+    let o = object(v)?;
+    o.opt_str("message", s().trim().min(1).max(1000))
+}
+
+/// Corpo de `POST /api/calls/:id/mute`.
+pub fn call_mute(v: &Value) -> V<bool> {
+    object(v)?.bool("muted")
+}
+
+/// Corpo de `POST /api/calls/device`: `id` obrigatório, `null` = padrão do sistema.
+pub fn call_device(v: &Value) -> V<Option<String>> {
+    let o = object(v)?;
+    if matches!(o.raw("id"), Some(Value::Null)) {
+        return Ok(None);
+    }
+    o.str("id", s().min(1).max(500)).map(Some)
+}
+
 /// Corpo de `POST /api/transcribe-recording`.
 pub fn transcribe_recording(v: &Value) -> V<()> {
     let o = object(v)?;
@@ -615,5 +635,22 @@ mod tests {
         assert_eq!(base64_lenient("aGk="), b"hi");
         assert_eq!(pin(&json!({"id":"a","seconds":5})).err().unwrap().message, "Invalid input");
         assert_eq!(open_chat(&json!({})).err().unwrap().message, "Invalid input");
+    }
+
+    #[test]
+    fn corpos_das_chamadas() {
+        assert_eq!(call_reject(&json!({})).unwrap(), None);
+        assert_eq!(call_reject(&json!({"message":"  Já te retorno.  "})).unwrap().as_deref(), Some("Já te retorno."));
+        assert!(call_reject(&json!({"message":""})).is_err());
+        assert!(call_reject(&json!({"message":5})).is_err());
+        assert!(call_reject(&json!("x")).is_err());
+        assert!(call_mute(&json!({"muted":true})).unwrap());
+        assert!(!call_mute(&json!({"muted":false})).unwrap());
+        assert!(call_mute(&json!({})).is_err());
+        assert!(call_mute(&json!({"muted":"sim"})).is_err());
+        assert_eq!(call_device(&json!({"id":"Fone"})).unwrap().as_deref(), Some("Fone"));
+        assert_eq!(call_device(&json!({"id":null})).unwrap(), None);
+        assert!(call_device(&json!({})).is_err());
+        assert!(call_device(&json!({"id":""})).is_err());
     }
 }

@@ -12,6 +12,7 @@ use tokio::sync::{broadcast, oneshot};
 pub mod actions;
 pub mod ai;
 pub mod app;
+mod calls;
 mod dlog;
 mod events;
 mod export;
@@ -42,6 +43,8 @@ pub struct Config {
     pub mcp_entry: Option<mcp::McpEntry>,
     /// Arquivo de descoberta (`mcp.json`) que o processo MCP lê; só o status e o comando de registro o mostram aqui.
     pub mcp_file: PathBuf,
+    /// Áudio do aparelho para as chamadas de voz; `None` usa `NullAudio` (sem som).
+    pub audio: Option<Arc<dyn inbox_core::call_audio::CallAudio>>,
 }
 
 impl Config {
@@ -57,6 +60,7 @@ impl Config {
             data_dir,
             dist_dir: std::env::var("DIST_DIR").map(PathBuf::from).unwrap_or_else(|_| root.join("dist")),
             wa_disabled: std::env::var("WA_DISABLED").as_deref() == Ok("1"),
+            audio: None,
         })
     }
 }
@@ -116,7 +120,7 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
     let port = listener.local_addr()?.port();
     let token = random_token();
     let (events, _) = broadcast::channel(1024);
-    let wa = app::make_wa(config.wa_disabled, &store, &config.data_dir);
+    let wa = app::make_wa(config.wa_disabled, &store, &config.data_dir, config.audio.clone());
     let mcp = Arc::new(ai::McpSetup { entry: config.mcp_entry.clone(), file: config.mcp_file.clone() });
     let (ai, host) = ai::create(&store, &config.data_dir, &events, &wa, config.wa_disabled, &mcp);
     let state = Arc::new(app::AppState {

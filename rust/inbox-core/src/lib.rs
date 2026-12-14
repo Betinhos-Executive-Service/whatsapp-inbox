@@ -1,4 +1,5 @@
 pub mod call_audio;
+pub mod calls;
 pub mod inputs;
 pub mod js;
 pub mod schema;
