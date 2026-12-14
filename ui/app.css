@@ -1925,15 +1925,18 @@ body:has(.app--call) .toasts { top: auto; bottom: var(--bt-space-3); }
 .call-bar {
   grid-area: call; position: relative; z-index: var(--bt-z-index-sticky-header);
   display: flex; align-items: center; gap: var(--bt-space-3);
-  min-height: 48px; padding: var(--bt-space-1-5) var(--bt-space-3-5);
+  min-height: 52px; padding: var(--bt-space-1-5) var(--bt-space-3-5);
   font-size: var(--bt-font-size-13); line-height: 1.3;
   border-bottom: var(--bt-border-width-default) solid transparent;
   animation: call-bar-in var(--bt-duration-normal) var(--bt-ease-out);
-  transition: opacity var(--bt-duration-normal) var(--bt-ease-out), transform var(--bt-duration-normal) var(--bt-ease-out);
+  /* Atender troca o verde pelo azul-marinho sem estalo; altura igual em todos os estados (sem pulo do app). */
+  transition: opacity var(--bt-duration-normal) var(--bt-ease-out), transform var(--bt-duration-normal) var(--bt-ease-out),
+    background-color var(--bt-duration-normal) ease, color var(--bt-duration-normal) ease, border-color var(--bt-duration-normal) ease;
 }
-.call-bar--incoming { min-height: 52px; background-color: var(--bt-color-success-soft); color: var(--bt-color-text-primary); border-bottom-color: color-mix(in srgb, var(--bt-color-success) 28%, transparent); }
+.call-bar--incoming { background-color: var(--bt-color-success-soft); color: var(--bt-color-text-primary); border-bottom-color: color-mix(in srgb, var(--bt-color-success) 28%, transparent); }
 .call-bar--live, .call-bar--ended { background-color: var(--bt-color-navy-900); color: var(--bt-color-white); }
-.call-bar--leaving { opacity: 0; transform: translateY(-4px); }
+/* Saída mais curta que a entrada. */
+.call-bar--leaving { opacity: 0; transform: translateY(-4px); transition-duration: var(--bt-duration-fast); }
 @keyframes call-bar-in { from { opacity: 0; transform: translateY(-6px); } }
 .call-bar__who { flex: 0 0 auto; display: grid; place-items: center; position: relative; }
 .call-bar__avatar.avatar { width: 30px; height: 30px; font-size: var(--bt-font-size-11); }
@@ -1944,14 +1947,21 @@ body:has(.app--call) .toasts { top: auto; bottom: var(--bt-space-3); }
 }
 .call-bar__who--ring::after { animation-delay: 1s; }
 @keyframes call-ring { from { transform: scale(.85); opacity: 1; } to { transform: scale(1.3); opacity: 0; } }
-.call-bar__dot { width: 8px; height: 8px; border-radius: 50%; background-color: #3ddc84; }
+.call-bar__dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background-color: #3ddc84; }
+/* Chamando/conectando: o ponto pulsa até atender; em curso fica parado (não distrai a conversa). */
+.call-bar__dot--pulse::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; background-color: inherit; pointer-events: none;
+  animation: call-dot 1.4s var(--bt-ease-out) infinite;
+}
+@keyframes call-dot { from { transform: scale(1); opacity: .7; } to { transform: scale(2.8); opacity: 0; } }
 .call-bar--ended .call-bar__dot { background-color: var(--bt-color-slate-400); }
 .call-bar__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .call-bar__muted { opacity: .72; }
 .call-bar__timer { font-variant-numeric: tabular-nums; font-size: var(--bt-font-size-12); opacity: .75; }
-.call-bar__name { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: var(--bt-font-weight-extrabold); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+/* Botão é inline-block: sem isto, nome longo é cortado seco em vez de reticências. */
+.call-bar__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: var(--bt-font-weight-extrabold); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .call-bar__name:focus-visible, .call-pill:focus-visible, .call-icon-btn:focus-visible, .chat-row__call:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bt-focus-border); }
-.call-bar__error { flex: 0 1 auto; min-width: 0; font-size: var(--bt-font-size-12); font-weight: var(--bt-font-weight-bold); color: var(--bt-color-danger); }
+.call-bar__error { animation: call-fade-in var(--bt-duration-fast) var(--bt-ease-out); flex: 0 1 auto; min-width: 0; font-size: var(--bt-font-size-12); font-weight: var(--bt-font-weight-bold); color: var(--bt-color-danger); }
 .call-bar--live .call-bar__error, .call-bar--ended .call-bar__error { color: #ffb3bf; }
 .call-bar__actions { margin-left: auto; display: flex; align-items: center; gap: var(--bt-space-2); flex: 0 0 auto; }
 .call-bar__menu-anchor { position: relative; }
@@ -1961,6 +1971,7 @@ body:has(.app--call) .toasts { top: auto; bottom: var(--bt-space-3); }
   background-color: var(--bt-color-surface); box-shadow: var(--bt-shadow-popover); transform-origin: top right;
   animation: call-menu-in var(--bt-duration-fast) var(--bt-ease-out);
 }
+@keyframes call-fade-in { from { opacity: 0; } }
 @keyframes call-menu-in { from { opacity: 0; transform: scale(.96); } }
 .call-bar__menu button { padding: var(--bt-space-2) var(--bt-space-2-5); border: 0; border-radius: var(--bt-radius-sm); background: none; color: var(--bt-color-text-primary); font: inherit; text-align: left; cursor: pointer; }
 .call-bar__menu button:focus-visible { outline: none; background-color: var(--bt-color-surface-soft); box-shadow: inset 0 0 0 2px var(--bt-focus-border); }
@@ -1969,10 +1980,21 @@ body:has(.app--call) .toasts { top: auto; bottom: var(--bt-space-3); }
   border: var(--bt-border-width-default) solid var(--bt-color-border); border-radius: var(--bt-radius-full);
   background-color: var(--bt-color-surface); color: var(--bt-color-text-primary);
   font: inherit; font-size: var(--bt-font-size-13); font-weight: var(--bt-font-weight-bold); white-space: nowrap; cursor: pointer;
-  transition: background-color var(--bt-duration-fast) ease, transform var(--bt-duration-instant) var(--bt-ease-out);
+  transition: background-color var(--bt-duration-fast) ease, color var(--bt-duration-fast) ease, border-color var(--bt-duration-fast) ease,
+    opacity var(--bt-duration-fast) ease, transform var(--bt-duration-instant) var(--bt-ease-out);
 }
 .call-pill:active:not(:disabled) { transform: scale(.97); }
 .call-pill:disabled, .call-icon-btn:disabled { opacity: .55; cursor: default; }
+/* Resposta rápida do servidor não pisca os botões: só esmaece se demorar mais de 150 ms.
+   O 4º atraso é o da opacidade: mantenha a ordem igual à da lista de `transition` do `.call-pill`. */
+.call-pill:disabled { transition-delay: 0s, 0s, 0s, var(--bt-duration-fast), 0s; }
+/* Telefone do Atender balança de tempos em tempos, como no celular. */
+.call-pill__ring { transform-origin: 50% 50%; animation: call-wiggle 1.8s ease-in-out infinite; }
+@keyframes call-wiggle {
+  0%, 55%, 100% { transform: rotate(0); }
+  60% { transform: rotate(-16deg); } 66% { transform: rotate(14deg); } 72% { transform: rotate(-10deg); }
+  78% { transform: rotate(8deg); } 84% { transform: rotate(-3deg); } 90% { transform: rotate(0); }
+}
 .call-pill--accept { background-color: var(--bt-color-success); border-color: var(--bt-color-success); color: var(--bt-color-white); }
 .call-pill--end { background-color: var(--bt-color-danger); border-color: var(--bt-color-danger); color: var(--bt-color-white); }
 .call-pill--glass { background-color: transparent; border-color: rgba(255, 255, 255, .3); color: var(--bt-color-white); }
@@ -1982,6 +2004,8 @@ body:has(.app--call) .toasts { top: auto; bottom: var(--bt-space-3); }
 .call-pill--select select option { color: var(--bt-color-ink-950); background-color: var(--bt-color-surface); }
 @media (hover: hover) and (pointer: fine) {
   .call-pill:hover:not(:disabled):not(.call-pill--accept):not(.call-pill--end):not(.call-pill--glass) { background-color: var(--bt-color-surface-soft); }
+  .call-pill--accept:hover:not(:disabled) { background-color: color-mix(in srgb, var(--bt-color-success) 88%, #000); border-color: color-mix(in srgb, var(--bt-color-success) 88%, #000); }
+  .call-pill--end:hover:not(:disabled) { background-color: color-mix(in srgb, var(--bt-color-danger) 88%, #000); border-color: color-mix(in srgb, var(--bt-color-danger) 88%, #000); }
   .call-pill--glass:hover:not(:disabled):not([aria-pressed='true']) { background-color: rgba(255, 255, 255, .12); }
   .call-bar__menu button:hover { background-color: var(--bt-color-surface-soft); }
 }
@@ -2009,8 +2033,8 @@ body:has(.app--call) .toasts { top: auto; bottom: var(--bt-space-3); }
 }
 @media (prefers-reduced-motion: reduce) {
   .call-bar, .call-bar--leaving { animation: none; transform: none; }
-  .call-bar__who--ring::before, .call-bar__who--ring::after, .call-bar__menu { animation: none; }
-  .call-pill, .call-icon-btn, .chat-row__call { transition: background-color var(--bt-duration-fast) ease, opacity var(--bt-duration-fast) ease; }
+  .call-bar__who--ring::before, .call-bar__who--ring::after, .call-bar__menu, .call-bar__dot--pulse::after, .call-pill__ring, .call-bar__error { animation: none; }
+  .call-pill, .call-icon-btn, .chat-row__call { transition: background-color var(--bt-duration-fast) ease, color var(--bt-duration-fast) ease, border-color var(--bt-duration-fast) ease, opacity var(--bt-duration-fast) ease; }
   .call-pill:active:not(:disabled), .call-icon-btn:active:not(:disabled), .chat-row__call:active { transform: none; }
 }
 

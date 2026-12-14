@@ -39,12 +39,12 @@ pub fn outputs() -> Vec<AudioDevice> {
     }
 }
 
-/// No Linux o ALSA lista ~50 entradas (plugins, `hw:`, `dmix:`, HDMI repetido): só o padrão
-/// (PipeWire/Pulse decide a saída) e uma por placa (`sysdefault:`) vão para o seletor.
+/// No Linux o ALSA lista ~50 entradas (plugins, `hw:`, `dmix:`, HDMI repetido): só uma por placa
+/// (`sysdefault:`) vai para o seletor. O `default` (PipeWire/Pulse decide a saída) é o mesmo que
+/// `find_output(None)`: a tela já o mostra como "Padrão do sistema" (`id: null`).
 fn listed_name(id: &str, name: String) -> Option<String> {
     match id.strip_prefix("alsa:") {
         None => Some(name),
-        Some("default") => Some("Padrão do sistema".into()),
         Some(rest) if rest.starts_with("sysdefault:") => Some(name),
         Some(_) => None,
     }
@@ -184,7 +184,8 @@ mod tests {
     #[test]
     fn alsa_so_padrao_e_uma_por_placa() {
         let n = |id: &str| listed_name(id, "Placa".into());
-        assert_eq!(n("alsa:default").as_deref(), Some("Padrão do sistema"));
+        // O padrão é a opção fixa da tela (`id: null`); listado aqui sairia em dobro.
+        assert_eq!(n("alsa:default"), None);
         assert_eq!(n("alsa:sysdefault:CARD=PCH").as_deref(), Some("Placa"));
         for id in ["alsa:hw:CARD=0,DEV=0", "alsa:plughw:CARD=1,DEV=3", "alsa:dmix:CARD=NVidia,DEV=3", "alsa:hdmi:CARD=NVidia,DEV=0", "alsa:pulse", "alsa:null", "alsa:speex"] {
             assert_eq!(n(id), None, "{id}");

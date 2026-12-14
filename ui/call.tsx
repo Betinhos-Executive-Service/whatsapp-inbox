@@ -180,10 +180,13 @@ function QuickRejectMenu({ onPick, onClose, disabled }: { onPick: (text: string)
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    const down = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && onClose();
+    // A âncora inclui o botão "Mensagem": clicar nele fecha pelo próprio toggle, sem reabrir.
+    const down = (e: MouseEvent) => !ref.current?.parentElement?.contains(e.target as Node) && onClose();
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
+        // O foco volta ao botão que abriu o menu, não cai no body.
+        ref.current?.parentElement?.querySelector<HTMLButtonElement>("button[aria-haspopup]")?.focus();
         onClose();
         return;
       }
@@ -223,6 +226,7 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
   const label = callName(call);
   const incoming = call.state === "ringing";
   const ended = call.state === "ended";
+  const dialing = call.state === "calling" || call.state === "connecting";
   const tone = incoming ? "incoming" : ended ? "ended" : "live";
   const name = (
     <button type="button" className="call-bar__name" onClick={() => onOpenChat(call.chatJid)} title="Abrir a conversa">{label}</button>
@@ -231,10 +235,10 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
   return (
     <section className={`call-bar call-bar--${tone}${ctl.leaving ? " call-bar--leaving" : ""}`} role="region" aria-label="Chamada de voz" aria-live="polite">
       <span className={`call-bar__who${incoming ? " call-bar__who--ring" : ""}`}>
-        {incoming ? <Avatar jid={call.chatJid} name={label} className="call-bar__avatar" /> : <span className="call-bar__dot" aria-hidden />}
+        {incoming ? <Avatar jid={call.chatJid} name={label} className="call-bar__avatar" /> : <span className={`call-bar__dot${dialing ? " call-bar__dot--pulse" : ""}`} aria-hidden />}
       </span>
       <span className="call-bar__text">
-        {incoming && <><b>{label}</b> <span className="call-bar__muted">está ligando · chamada de voz</span></>}
+        {incoming && <>{name} <span className="call-bar__muted">está ligando · chamada de voz</span></>}
         {call.state === "calling" && <>Chamando {name}…</>}
         {call.state === "connecting" && <>Conectando com {name}…</>}
         {call.state === "active" && <>Em chamada com {name}</>}
@@ -253,11 +257,11 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
               {menu && <QuickRejectMenu disabled={busy} onClose={closeMenu} onPick={(t) => { closeMenu(); ctl.reject(t); }} />}
             </span>
             <button type="button" className="call-pill call-pill--accept" disabled={busy} onClick={ctl.accept}>
-              <Phone size={15} aria-hidden /> Atender
+              <Phone size={15} className="call-pill__ring" aria-hidden /> Atender
             </button>
           </>
         )}
-        {(call.state === "calling" || call.state === "connecting") && (
+        {dialing && (
           <button type="button" className="call-pill call-pill--end" disabled={busy} onClick={ctl.hangup}>
             <PhoneOff size={15} aria-hidden /> Cancelar
           </button>
@@ -271,7 +275,8 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
               <label className="call-pill call-pill--glass call-pill--select">
                 <span className="sr-only">Saída de áudio</span>
                 <select value={ctl.device ?? ""} disabled={busy} onChange={(e) => ctl.pickDevice(e.target.value || null)}>
-                  {ctl.device === null && <option value="">Padrão do sistema</option>}
+                  {/* Sempre presente: depois de escolher uma saída dá para voltar ao padrão. */}
+                  <option value="">Padrão do sistema</option>
                   {ctl.devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
                 <ChevronDown size={13} aria-hidden />
