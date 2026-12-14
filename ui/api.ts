@@ -1,3 +1,5 @@
+import type { Call, CallsInfo } from "./call-state.ts";
+
 export type Status = "aberta" | "aguardando" | "resolvida";
 export type Priority = "alta" | "media" | "baixa";
 export type Classifier = "jev" | "deepseek";
@@ -298,8 +300,18 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 const chatPath = (jid: string) => `/api/chats/${encodeURIComponent(jid)}`;
 
+const callPath = (id: string) => `/api/calls/${encodeURIComponent(id)}`;
+
 export const api = {
   state: () => request<AppState>("GET", "/api/state"),
+  /** Chamadas de voz (só o servidor Rust): 404 no Node/Electron. */
+  calls: () => request<CallsInfo>("GET", "/api/calls"),
+  startCall: (jid: string) => request<Call>("POST", `${chatPath(jid)}/call`, {}),
+  acceptCall: (id: string) => request<Call>("POST", `${callPath(id)}/accept`, {}),
+  rejectCall: (id: string, message?: string) => request<Call>("POST", `${callPath(id)}/reject`, message ? { message } : {}),
+  hangupCall: (id: string) => request<Call>("POST", `${callPath(id)}/hangup`, {}),
+  muteCall: (id: string, muted: boolean) => request<Call>("POST", `${callPath(id)}/mute`, { muted }),
+  setCallDevice: (id: string | null) => request<{ device: string | null }>("POST", "/api/calls/device", { id }),
   chats: () => request<Chat[]>("GET", "/api/chats"),
   messages: (jid: string, before?: number) =>
     request<Message[]>("GET", `${chatPath(jid)}/messages${before ? `?before=${before}` : ""}`),

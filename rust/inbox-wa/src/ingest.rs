@@ -118,6 +118,8 @@ pub struct CallState {
     pub video: bool,
     pub group: bool,
     pub accepted_at: Option<i64>,
+    /// Chamada feita por este app: o registro sai como mensagem minha e "não atendida" não conta como não lida.
+    pub outgoing: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -691,6 +693,12 @@ impl Core {
         Ok(())
     }
 
+    /// Chamada de voz feita por este app: o fim dela passa por `on_call` como as recebidas.
+    pub fn dial_call(&self, id: &str, chat_jid: &str) {
+        let state = CallState { chat_jid: chat_jid.to_owned(), id: format!("call-{id}"), video: false, group: false, accepted_at: None, outgoing: true };
+        self.calls().insert(id.to_owned(), state);
+    }
+
     /// Ligação: aparece na conversa na hora ("atenda no celular") e vira perdida, recusada ou atendida no fim.
     pub fn on_call(&self, c: &CallEv) -> Result<()> {
         let from = match (&c.group_jid, c.is_group) {
@@ -700,11 +708,11 @@ impl Core {
         if !is_conversation(from) {
             return Ok(());
         }
-        let (known_chat, known_video, known_group, accepted_at, known) = {
+        let (known_chat, known_video, known_group, accepted_at, known, outgoing) = {
             let calls = self.calls();
             match calls.get(&c.id) {
-                Some(k) => (Some(k.chat_jid.clone()), Some(k.video), Some(k.group), k.accepted_at, true),
-                None => (None, None, None, None, false),
+                Some(k) => (Some(k.chat_jid.clone()), Some(k.video), Some(k.group), k.accepted_at, true, k.outgoing),
+                None => (None, None, None, None, false, false),
             }
         };
         let chat_jid = match known_chat {
@@ -718,15 +726,17 @@ impl Core {
             group: known_group.unwrap_or(c.is_group),
             outcome,
             seconds,
-            outgoing: false,
+            outgoing,
         };
         let save = |call: CallInfo, missed: bool| -> Result<()> {
+            let missed = missed && !outgoing;
             let extra = Extra::Call(call).to_json();
             if let Some(updated) = self.store.update_call(&chat_jid, &id, &call_text(&call), &extra, missed)? {
                 self.emit(WaEvent::Update(Box::new(updated)));
                 return Ok(());
             }
-            let incoming = call_message(&chat_jid, &id, from, at, &call, extra, !missed);
+            let mut incoming = call_message(&chat_jid, &id, from, at, &call, extra, !missed);
+            incoming.from_me = outgoing;
             if let Some(r) = self.store.add_message(&incoming, !c.offline)? {
                 self.emit(WaEvent::Message(Box::new(MessageEvent { message: r.message, chat: r.chat, live: !c.offline && missed, offline: c.offline, filled: false, before: None })));
             }
@@ -734,7 +744,7 @@ impl Core {
         };
         match c.status {
             CallStatus::Offer => {
-                self.calls().insert(c.id.clone(), CallState { chat_jid: chat_jid.clone(), id: id.clone(), video: c.is_video, group: c.is_group, accepted_at: None });
+                self.calls().insert(c.id.clone(), CallState { chat_jid: chat_jid.clone(), id: id.clone(), video: c.is_video, group: c.is_group, accepted_at: None, outgoing: false });
                 if c.offline {
                     return Ok(());
                 }
@@ -748,6 +758,9 @@ impl Core {
             CallStatus::Accept => {
                 if let Some(k) = self.calls().get_mut(&c.id) {
                     k.accepted_at = Some(now_ms());
+                }
+                if outgoing {
+                    return Ok(());
                 }
                 save(info(CallOutcome::Elsewhere, None), false)
             }
@@ -959,6 +972,53 @@ pub fn quote_text<'t>(text: &'t str, participant: Option<&str>, from_me: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const JID: &str = "5521988880001@s.whatsapp.net";
+
+    fn core(nome: &str) -> Core {
+        let dir = std::env::temp_dir().join(format!("inbox-ingest-{nome}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::open(dir.join("inbox.db").to_str().unwrap()).unwrap());
+        Core::new(store, broadcast::channel(16).0)
+    }
+
+    fn ev(status: CallStatus) -> CallEv {
+        CallEv { id: "C1".into(), from: JID.into(), caller_pn: None, group_jid: None, is_group: false, is_video: false, offline: false, at_secs: None, status }
+    }
+
+    fn registro(core: &Core) -> Vec<(bool, String)> {
+        core.store.list_messages(JID, None, 10).unwrap().into_iter().filter(|m| m.kind == "call").map(|m| (m.from_me, m.text)).collect()
+    }
+
+    #[test]
+    fn chamada_feita_atendida_grava_duracao_como_minha() {
+        let core = core("feita-atendida");
+        core.dial_call("C1", JID);
+        core.on_call(&ev(CallStatus::Accept)).unwrap();
+        assert!(registro(&core).is_empty(), "atender não grava \"atendida em outro aparelho\"");
+        core.on_call(&ev(CallStatus::Terminate)).unwrap();
+        assert_eq!(registro(&core), vec![(true, "Chamada de voz".to_owned())]);
+        core.on_call(&ev(CallStatus::Terminate)).unwrap();
+        assert_eq!(registro(&core).len(), 1, "o segundo fim não duplica");
+    }
+
+    #[test]
+    fn chamada_feita_sem_resposta_nao_conta_como_nao_lida() {
+        let core = core("feita-sem-resposta");
+        core.dial_call("C1", JID);
+        core.on_call(&ev(CallStatus::Terminate)).unwrap();
+        assert_eq!(registro(&core), vec![(true, "Chamada de voz não atendida".to_owned())]);
+        assert_eq!(core.store.get_chat(JID).unwrap().map(|c| c.unread).unwrap_or(0), 0);
+    }
+
+    #[test]
+    fn chamada_feita_recusada() {
+        let core = core("feita-recusada");
+        core.dial_call("C1", JID);
+        core.on_call(&ev(CallStatus::Reject)).unwrap();
+        assert_eq!(registro(&core), vec![(true, "Chamada de voz recusada".to_owned())]);
+    }
 
     fn open_core(tag: &str) -> (Core, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("inbox-wa-{tag}-{}", std::process::id()));

@@ -41,6 +41,8 @@ use whatsapp_rust::{
 };
 use whatsapp_rust::protobuf::MessageField;
 
+mod voice;
+
 use crate::errors::{OFFLINE_TIMEOUT, VERSION_REJECTED, ack_error, connect_failure_text, connection_error_text, participant_error, send_error_text, temp_ban_text};
 use crate::events::{self, Receipt, s};
 use crate::history::arrival_at;
@@ -203,6 +205,10 @@ pub struct WhatsApp(Arc<Inner>);
 
 struct Inner {
     core: Core,
+    /// Chamadas de voz: uma por vez, com o áudio do aparelho.
+    calls: crate::calls::Calls,
+    /// Há áudio de verdade (`with_audio`): só então as chamadas aparecem na tela.
+    voice: bool,
     dir: PathBuf,
     state: RwLock<ConnectionState>,
     client: RwLock<Option<Arc<Client>>>,
@@ -260,8 +266,19 @@ impl EventHandler for Forward {
 impl WhatsApp {
     /// `data_dir`: pasta de dados do app; a sessão fica em `data_dir/wa-rust/`.
     pub fn new(store: Arc<Store>, data_dir: impl Into<PathBuf>) -> Self {
+        Self::build(store, data_dir, Arc::new(inbox_core::call_audio::NullAudio), false)
+    }
+
+    /// Como `new`, com o áudio do aparelho para as chamadas de voz (os testes passam `NullAudio`).
+    pub fn with_audio(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>) -> Self {
+        Self::build(store, data_dir, audio, true)
+    }
+
+    fn build(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>, voice: bool) -> Self {
         let inner = Inner {
             core: Core::new(store, event_channel()),
+            calls: crate::calls::Calls::new(audio),
+            voice,
             dir: data_dir.into().join("wa-rust"),
             state: RwLock::new(ConnectionState::booting()),
             client: RwLock::new(None),
@@ -664,8 +681,9 @@ impl Inner {
         });
     }
 
-    fn on_disconnected(&self, reason: &DisconnectReason) {
+    fn on_disconnected(self: &Arc<Self>, reason: &DisconnectReason) {
         self.fail_pending(DROPPED);
+        self.voice_connection_lost();
         let (code, text) = match reason {
             DisconnectReason::ServerClose { code, reason } => (*code, reason.clone()),
             other => (None, other.to_string()),
@@ -716,6 +734,7 @@ impl Inner {
             Event::LoggedOut(l) => {
                 self.core.diag(format!("sessão encerrada pelo WhatsApp: {:?}", l.reason));
                 self.logged_out.store(true, Ordering::SeqCst);
+                self.voice_connection_lost();
                 if let Some(c) = self.client() {
                     self.spawn(async move {
                         let _ = c.shutdown().await;
@@ -803,9 +822,13 @@ impl Inner {
             }
             Event::GroupUpdate(g) => self.on_group_update(g)?,
             Event::IncomingCall(c) => {
-                if let Some(call) = events::call_of(c) {
-                    self.core.on_call(&call)?;
+                if self.voice_swallow(c) {
+                    return Ok(());
                 }
+                if let Some(call) = events::call_of(c) {
+                    self.record_call(&call);
+                }
+                self.voice_signal(c);
             }
             Event::MissedCall(m) => {
                 let call = CallEv {
@@ -819,8 +842,10 @@ impl Inner {
                     at_secs: Some(m.timestamp.as_secs()),
                     status: CallStatus::Timeout,
                 };
-                self.core.on_call(&call)?;
+                self.record_call(&call);
+                self.voice_missed(&m.call_id);
             }
+            Event::CallEndedElsewhere(e) => self.voice_elsewhere(&e.call_id),
             Event::ArchiveUpdate(u) => {
                 if let Some(a) = u.action.archived {
                     self.chat_change(&u.jid, ChatChange::Archived(a))?;
@@ -1589,6 +1614,37 @@ impl Inner {
 impl WaClient for WhatsApp {
     fn state(&self) -> ConnectionState {
         self.0.state()
+    }
+
+    fn calls_supported(&self) -> bool {
+        self.0.voice
+    }
+    fn current_call(&self) -> Option<inbox_core::calls::Call> {
+        self.0.calls.current()
+    }
+    fn call_devices(&self) -> (Vec<inbox_core::call_audio::AudioDevice>, Option<String>) {
+        let audio = self.0.calls.audio();
+        (audio.devices(), audio.device())
+    }
+    fn set_call_device(&self, id: Option<&str>) -> Result<Option<String>> {
+        let audio = self.0.calls.audio();
+        audio.set_device(id)?;
+        Ok(audio.device())
+    }
+    async fn start_call(&self, jid: &str) -> Result<inbox_core::calls::Call> {
+        self.0.voice_dial(jid).await
+    }
+    async fn accept_call(&self, id: &str) -> Result<inbox_core::calls::Call> {
+        self.0.voice_accept(id).await
+    }
+    async fn reject_call(&self, id: &str) -> Result<inbox_core::calls::Call> {
+        self.0.voice_reject(id).await
+    }
+    async fn hangup_call(&self, id: &str) -> Result<inbox_core::calls::Call> {
+        self.0.voice_hangup(id).await
+    }
+    async fn mute_call(&self, id: &str, muted: bool) -> Result<inbox_core::calls::Call> {
+        self.0.voice_mute(id, muted).await
     }
 
     fn subscribe(&self) -> broadcast::Receiver<WaEvent> {

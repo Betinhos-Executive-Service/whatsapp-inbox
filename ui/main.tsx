@@ -56,6 +56,7 @@ import { mediaUrl, photoUrl, api, type OutgoingMedia, type AppState, type Chat, 
 import { ChatItemMenu, drafts, isMuted, useDraft, isSnoozed, MessageHits, ShortcutsDialog, untilLabel } from "./organize.tsx";
 import { Avatar, refreshAvatars } from "./avatar.tsx";
 import { mergeChats } from "./chat-list.ts";
+import { CALL_EVENT, CallAccessProvider, CallBar, CallButton, CallRowShortcut, useCalls } from "./call.tsx";
 import { createSyncDone, createSyncEnd, syncBadge } from "./sync-badge.ts";
 import { AiQuickPicker } from "./ai-quick.tsx";
 import { Button, Menu, SearchBox, Select } from "./ds/index.ts";
@@ -462,6 +463,7 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
           </span>
         </span>
       </button>
+      <CallRowShortcut jid={chat.jid} name={chat.name} />
       <span className="chat-status" role="radiogroup" aria-label={`Status de ${chat.name}`}>
         {(Object.keys(STATUS_META) as Status[]).map((s) => (
           <button
@@ -2926,6 +2928,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         </div>
         {/* Ações rápidas ficam sempre na linha do perfil, mesmo quando a classificação desce. */}
         <div className="chat-pane__actions">
+          <CallButton jid={chat.jid} />
           {!chat.isGroup && chat.phone && !chat.saved && (
             <Button
               variant="ghost"
@@ -3607,6 +3610,7 @@ function App() {
     es.addEventListener("audio-summary", (e) => window.dispatchEvent(new CustomEvent("inbox:audio-summary", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("audio-status", (e) => window.dispatchEvent(new CustomEvent("inbox:audio-status", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("transcript", (e) => window.dispatchEvent(new CustomEvent("inbox:transcript", { detail: JSON.parse((e as MessageEvent).data) })));
+    es.addEventListener("call", (e) => window.dispatchEvent(new CustomEvent(CALL_EVENT, { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("translation", (e) => window.dispatchEvent(new CustomEvent("inbox:translation", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("presence", (e) => window.dispatchEvent(new CustomEvent("inbox:presence", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("update", (e) => {
@@ -3642,6 +3646,16 @@ function App() {
   const connection: Connection = state?.connection ?? { status: "iniciando", qr: null, me: null, error: null };
   const showConnect = connection.status === "qr" && !skipConnect;
   const connected = online && connection.status === "conectado";
+  const calls = useCalls();
+  const inCall = calls.call !== null;
+  // Erro ao ligar sem chamada na tela (409/503/500): a faixa não existe, então vai para o aviso do app.
+  useEffect(() => {
+    if (calls.error && !calls.call) push("error", calls.error);
+  }, [calls.error, calls.call, push]);
+  const callAccess = useMemo(
+    () => ({ supported: calls.supported, connected, busy: inCall, start: calls.start }),
+    [calls.supported, connected, inCall, calls.start],
+  );
 
   // Arquivo arrastado do computador: navegar pela lista sem soltar (parar sobre conversa, aba ou
   // "Voltar" abre), rolar a lista pelas bordas e soltar direto numa conversa da lista para anexar.
@@ -3849,7 +3863,9 @@ function App() {
   }, [unreadTotal]);
 
   return (
-    <div className="app" data-view={current ? "chat" : "list"} onDragOver={onAppDragOver} onDrop={onAppDrop}>
+    <CallAccessProvider value={callAccess}>
+    <div className={`app${calls.supported && calls.call ? " app--call" : ""}`} data-view={current ? "chat" : "list"} onDragOver={onAppDragOver} onDrop={onAppDrop}>
+      <CallBar ctl={calls} onOpenChat={openChat} />
       {showConnect ? (
         <ConnectScreen connection={connection} onSkip={() => setSkipConnect(true)} />
       ) : (
@@ -3979,6 +3995,7 @@ function App() {
         {formatBuild(__APP_VERSION__, __BUILD_DATE__)}
       </div>
     </div>
+    </CallAccessProvider>
   );
 }
 

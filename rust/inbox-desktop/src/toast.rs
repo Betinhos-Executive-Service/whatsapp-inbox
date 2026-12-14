@@ -23,15 +23,51 @@ pub struct Toast {
     /// Linux: id do toast anterior da mesma conversa, que este substitui.
     #[cfg_attr(windows, allow(dead_code))]
     pub replace: Option<u32>,
+    /// Chamada recebida: botões "Atender" e "Recusar" no lugar de "Marcar como lida", sem som do
+    /// sistema (o app já toca o toque) e sem sumir sozinho onde a plataforma permite.
+    pub call: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Open,
     MarkRead,
+    Accept,
+    Reject,
     /// Texto escrito no campo "Responder…" (só Windows).
     #[cfg_attr(not(windows), allow(dead_code))]
     Reply(String),
+}
+
+/// Id do botão (o mesmo nos dois sistemas) → ação. Clique no corpo ou id desconhecido: só abre.
+pub fn action_from_id(id: Option<&str>) -> Action {
+    match id {
+        Some("read") => Action::MarkRead,
+        Some("accept") => Action::Accept,
+        Some("reject") => Action::Reject,
+        _ => Action::Open,
+    }
+}
+
+/// Retira o toast de uma chamada que acabou.
+///
+/// Linux: fecha pelo id. A API do notify-rust só fecha pelo handle, que a thread de espera do clique
+/// consome; então o mesmo id é reenviado com tempo mínimo, que o servidor de notificações dispensa
+/// (melhor esforço, não verificado em todos os ambientes de desktop).
+#[cfg(unix)]
+pub fn close_call(_account: &str, _call_id: &str, id: u32) {
+    if id == 0 {
+        return;
+    }
+    use notify_rust::{Notification, Timeout};
+    let _ = Notification::new().appname("WhatsApp Inbox").summary(" ").id(id).timeout(Timeout::Milliseconds(1)).show();
+}
+
+/// Windows: o toast da chamada leva Tag = id da chamada e Group = conta (`Toast::chat`); sai da tela e
+/// da Central de Ações pelo `History`.
+#[cfg(windows)]
+pub fn close_call(account: &str, call_id: &str, _id: u32) {
+    remove(account, Some(call_id));
 }
 
 pub const APP_ID: &str = "br.com.betinhos.whatsapp-inbox";
@@ -42,6 +78,9 @@ pub fn show(t: Toast, on_action: impl Fn(Action) + Send + 'static) -> Option<u32
     use notify_rust::{Hint, Notification, Urgency};
     let mut n = Notification::new();
     n.appname("WhatsApp Inbox").summary(&t.title).body(&t.body).action("default", "Abrir");
+    if t.call {
+        n.action("accept", "Atender").action("reject", "Recusar").timeout(notify_rust::Timeout::Never);
+    }
     if t.mark_read {
         n.action("read", "Marcar como lida");
     }
@@ -64,7 +103,7 @@ pub fn show(t: Toast, on_action: impl Fn(Action) + Send + 'static) -> Option<u32
             std::thread::spawn(move || {
                 handle.wait_for_action(|a| match a {
                     "default" => on_action(Action::Open),
-                    "read" => on_action(Action::MarkRead),
+                    "read" | "accept" | "reject" => on_action(action_from_id(Some(a))),
                     _ => {}
                 })
             });
@@ -138,7 +177,7 @@ pub fn remove(account: &str, jid: Option<&str>) {
     });
 }
 
-/// Tag e Group do toast no Windows (até 64 caracteres cada): Tag = conversa, Group = conta.
+/// Tag e Group do toast no Windows (até 64 caracteres cada): Tag = conversa (ou id da chamada), Group = conta.
 #[cfg(any(windows, test))]
 fn tag_group(account: &str, jid: &str) -> (String, String) {
     (fit64(jid), fit64(account))
@@ -154,9 +193,8 @@ fn fit64(s: &str) -> String {
 #[cfg(any(windows, test))]
 fn action_of(arguments: &str, reply: Option<String>) -> Action {
     match arguments {
-        "read" => Action::MarkRead,
         "reply" => Action::Reply(reply.unwrap_or_default()),
-        _ => Action::Open,
+        id => action_from_id(Some(id)),
     }
 }
 
@@ -169,15 +207,22 @@ fn escape(s: &str) -> String {
 }
 
 /// XML do toast (ToastGeneric): título, texto, foto recortada em círculo, campo de resposta e botões.
+/// Chamada: cenário de chamada recebida (fica na tela até a pessoa agir), Atender/Recusar e sem som
+/// (o app já toca o toque).
 #[cfg(any(windows, test))]
 fn xml(t: &Toast) -> String {
-    let mut x = format!("<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>", escape(&t.title), escape(&t.body));
+    let scenario = if t.call { " scenario=\"incomingCall\"" } else { "" };
+    let mut x = format!("<toast{scenario}><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>", escape(&t.title), escape(&t.body));
     if let Some(src) = t.icon.as_deref().and_then(|p| url::Url::from_file_path(p).ok()) {
         x += &format!("<image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"{}\"/>", escape(src.as_str()));
     }
     x += "</binding></visual>";
-    if t.reply || t.mark_read {
+    if t.call || t.reply || t.mark_read {
         x += "<actions>";
+        if t.call {
+            x += "<action content=\"Atender\" arguments=\"accept\"/>";
+            x += "<action content=\"Recusar\" arguments=\"reject\"/>";
+        }
         if t.reply {
             x += "<input id=\"reply\" type=\"text\" placeHolderContent=\"Responder…\"/>";
             x += "<action content=\"Responder\" arguments=\"reply\" hint-inputId=\"reply\"/>";
@@ -187,7 +232,7 @@ fn xml(t: &Toast) -> String {
         }
         x += "</actions>";
     }
-    if t.silent {
+    if t.silent || t.call {
         x += "<audio silent=\"true\"/>";
     }
     x + "</toast>"
@@ -196,6 +241,20 @@ fn xml(t: &Toast) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn botao_vira_acao() {
+        assert_eq!(action_from_id(Some("accept")), Action::Accept);
+        assert_eq!(action_from_id(Some("reject")), Action::Reject);
+        assert_eq!(action_from_id(Some("read")), Action::MarkRead);
+    }
+
+    #[test]
+    fn corpo_ou_desconhecido_so_abre() {
+        assert_eq!(action_from_id(None), Action::Open);
+        assert_eq!(action_from_id(Some("")), Action::Open);
+        assert_eq!(action_from_id(Some("xyz")), Action::Open);
+    }
 
     #[test]
     fn escape_drops_xml_invalid_controls() {
@@ -215,6 +274,7 @@ mod tests {
             reply: true,
             chat: Some(("principal".into(), "5511999999999@s.whatsapp.net".into())),
             replace: None,
+            call: false,
         }
     }
 
@@ -252,5 +312,17 @@ mod tests {
         assert_eq!(action_of("read", None), Action::MarkRead);
         assert_eq!(action_of("reply", Some("Chego às 9h".into())), Action::Reply("Chego às 9h".into()));
         assert_eq!(action_of("reply", None), Action::Reply(String::new()));
+        assert_eq!(action_of("accept", None), Action::Accept);
+        assert_eq!(action_of("reject", None), Action::Reject);
+    }
+
+    #[test]
+    fn xml_call_is_incoming_call_silent_with_accept_reject() {
+        let x = xml(&Toast { call: true, silent: false, reply: false, mark_read: false, ..toast() });
+        assert!(x.starts_with("<toast scenario=\"incomingCall\"><visual>"), "{x}");
+        assert!(x.contains("<action content=\"Atender\" arguments=\"accept\"/><action content=\"Recusar\" arguments=\"reject\"/>"), "{x}");
+        assert!(!x.contains("arguments=\"read\"") && !x.contains("<input"), "{x}");
+        assert!(x.ends_with("<audio silent=\"true\"/></toast>"), "{x}");
+        assert!(xml(&toast()).starts_with("<toast><visual>"));
     }
 }

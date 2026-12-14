@@ -75,6 +75,8 @@ struct Ctx {
     counter: Mutex<UnreadCounter>,
     /// Linux: id do toast vivo de cada conversa (chave conta:jid), para a mensagem seguinte substituí-lo.
     toasts: Mutex<HashMap<String, u32>>,
+    /// Toast de chamada recebida por id da chamada (Linux: id para fechar quando ela sai de `ringing`).
+    call_toasts: Mutex<HashMap<String, u32>>,
     /// Link esperando a página da conta buscar: ela pode estar carregando, e com o app aberto pelo
     /// próprio link o WhatsApp ainda não conectou (sem conexão não dá para achar o número).
     pending_link: Mutex<Option<(String, WaLink)>>,
@@ -473,6 +475,8 @@ async fn start_instance(app: AppHandle, account: Account) {
         wa_disabled: c.wa_disabled,
         mcp_entry: inbox_server::mcp::McpEntry::for_current_exe(&mcp_file),
         mcp_file,
+        // Microfone e alto-falante do aparelho para as chamadas de voz.
+        audio: Some(std::sync::Arc::new(inbox_audio::DeviceAudio::new())),
     };
     let mut started = inbox_server::start(cfg.clone()).await;
     // Qualquer falha na porta escolhida (ocupada, ou reservada pelo Windows/Hyper-V) cai para outra.
@@ -561,6 +565,7 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
     let c = ctx(app);
     match name {
         "message" => notify(app, id, &v["chat"], &v["message"]),
+        "call" => on_call(app, id, &v),
         "reminder" => remind(app, id, &v["chat"], &v["reminder"]),
         "connection" => {
             let was = {
@@ -859,6 +864,7 @@ fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: Strin
         reply: false,
         chat: None,
         replace: None,
+        call: false,
     };
     tauri::async_runtime::spawn_blocking(move || {
         toast::show(t, move |_| open_chat(&app2, &id2, &jid));
@@ -950,6 +956,7 @@ fn notify(app: &AppHandle, id: &str, chat: &Value, message: &Value) {
         reply: true,
         chat: Some((id.to_string(), jid.clone())),
         replace: None,
+        call: false,
     };
     let (app2, id2, chat2) = (app.clone(), id.to_string(), chat.clone());
     let state = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone());
@@ -966,7 +973,8 @@ fn notify(app: &AppHandle, id: &str, chat: &Value, message: &Value) {
             let shown = toast::show(t, move |action| {
                 let jid = c3["jid"].as_str().unwrap_or("").to_string();
                 match action {
-                    Action::Open => open_chat(&a3, &i3, &jid),
+                    // Accept/Reject só existem no toast de chamada; aqui nunca chegam.
+                    Action::Open | Action::Accept | Action::Reject => open_chat(&a3, &i3, &jid),
                     Action::MarkRead => {
                         let origin = ctx(&a3).insts.lock().unwrap().get(&i3).and_then(|i| i.origin.clone());
                         let body = json!({});
@@ -989,6 +997,107 @@ fn notify(app: &AppHandle, id: &str, chat: &Value, message: &Value) {
     });
 }
 
+/// Decide se a chamada recebida ganha toast: só tocando e de entrada, e só se a pessoa não está
+/// olhando o app (janela oculta na bandeja, minimizada, sem foco, ou com outra conta na frente).
+fn call_toast_wanted(state: &str, direction: &str, visible: bool, minimized: bool, focused: bool, active_here: bool) -> bool {
+    state == "ringing" && direction == "in" && !(visible && !minimized && focused && active_here)
+}
+
+/// Evento `call`: mostra o toast com Atender/Recusar ao tocar; retira-o quando a chamada sai de `ringing`.
+fn on_call(app: &AppHandle, id: &str, call: &Value) {
+    let c = ctx(app);
+    let call_id = call["id"].as_str().unwrap_or("").to_string();
+    if call_id.is_empty() {
+        return;
+    }
+    let key = format!("{id}:{call_id}");
+    let state = call["state"].as_str().unwrap_or("");
+    if state != "ringing" {
+        // Atendida, recusada, encerrada ou atendida em outro aparelho: o toast ficou obsoleto.
+        if let Some(n) = c.call_toasts.lock().unwrap().remove(&key) {
+            let account = id.to_string();
+            tauri::async_runtime::spawn_blocking(move || toast::close_call(&account, &call_id, n));
+        }
+        return;
+    }
+    let Some(prefs) = prefs_of(&c, id) else { return };
+    if prefs["notifyEnabled"] != true {
+        return;
+    }
+    let win = app.get_window("main");
+    let (visible, minimized, focused) = win
+        .as_ref()
+        .map(|w| (w.is_visible().unwrap_or(false), w.is_minimized().unwrap_or(false), w.is_focused().unwrap_or(false)))
+        .unwrap_or((false, false, false));
+    if !call_toast_wanted(state, call["direction"].as_str().unwrap_or(""), visible, minimized, focused, active_id(&c) == id) {
+        return;
+    }
+    {
+        // Reserva a chave já: o mesmo toque reemitido não duplica, e um fim que chegue antes do
+        // `show` terminar a remove (o toast é fechado logo que aparecer).
+        let mut toasts = c.call_toasts.lock().unwrap();
+        if toasts.contains_key(&key) {
+            return;
+        }
+        toasts.insert(key.clone(), 0);
+    }
+    let name = call["name"].as_str().filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| call["peer"].as_str().unwrap_or("").split(['@', ':']).next().unwrap_or("").to_string());
+    let t = toast::Toast {
+        title: with_account(&c, id, name),
+        body: "Chamada de voz do WhatsApp".into(),
+        icon: Some(icon_path(&c)),
+        silent: true,
+        urgent: true,
+        mark_read: false,
+        reply: false,
+        // Windows: Tag = id da chamada, Group = conta; `close_call` o retira pelo History.
+        chat: Some((id.to_string(), call_id.clone())),
+        replace: None,
+        call: true,
+    };
+    let (app2, id2, chat_jid) = (app.clone(), id.to_string(), call["chatJid"].as_str().unwrap_or("").to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        let (a3, i3, cid3, jid3) = (app2.clone(), id2.clone(), call_id.clone(), chat_jid.clone());
+        let shown = toast::show(t, move |action| {
+            let origin = ctx(&a3).insts.lock().unwrap().get(&i3).and_then(|i| i.origin.clone());
+            let verb = match action {
+                Action::Accept => "accept",
+                Action::Reject => "reject",
+                _ => {
+                    // Clique no corpo: só abre a janela.
+                    activate(&a3, &i3);
+                    show_window(&a3);
+                    return;
+                }
+            };
+            ctx(&a3).call_toasts.lock().unwrap().remove(&format!("{i3}:{cid3}"));
+            let res = origin.map(|o| post_json(&o, &format!("/api/calls/{}/{verb}", urlenc(&cid3)), &json!({})));
+            match res {
+                Some(Err(e)) => failure(&a3, &i3, &json!({ "jid": jid3 }), format!("Não foi possível {} a chamada", if verb == "accept" { "atender" } else { "recusar" }), e.to_string()),
+                _ if verb == "accept" => {
+                    activate(&a3, &i3);
+                    show_window(&a3);
+                }
+                _ => {}
+            }
+        });
+        // Windows não devolve id (0): lá o toast é retirado pela Tag (id da chamada); a chave serve para
+        // não repetir o toast do mesmo toque.
+        let shown = shown.unwrap_or(0);
+        let c2 = ctx(&app2);
+        let ended = match c2.call_toasts.lock().unwrap().get_mut(&key) {
+            Some(n) => {
+                *n = shown;
+                false
+            }
+            None => true,
+        };
+        if ended {
+            toast::close_call(&id2, &call_id, shown);
+        }
+    });
+}
+
 fn urlenc(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>().replace('+', "%20")
 }
@@ -1008,6 +1117,7 @@ fn remind(app: &AppHandle, id: &str, chat: &Value, reminder: &Value) {
         reply: false,
         chat: None,
         replace: None,
+        call: false,
     };
     let (app2, id2, jid) = (app.clone(), id.to_string(), chat["jid"].as_str().unwrap_or("").to_string());
     let state = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone());
@@ -1522,6 +1632,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
                     reply: false,
                     chat: None,
                     replace: None,
+                    call: false,
                 };
                 tauri::async_runtime::spawn_blocking(move || {
                     toast::show(t, |_| {});
@@ -1603,6 +1714,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         insts: Mutex::new(HashMap::new()),
         counter: Mutex::new(UnreadCounter::default()),
         toasts: Mutex::new(HashMap::new()),
+        call_toasts: Mutex::new(HashMap::new()),
         pending_link: Mutex::new(None),
         early_link: Mutex::new(None),
         links_ready: AtomicBool::new(false),
@@ -1735,4 +1847,30 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod call_toast_tests {
+    use super::call_toast_wanted as wanted;
+
+    #[test]
+    fn janela_na_frente_nao_mostra() {
+        assert!(!wanted("ringing", "in", true, false, true, true));
+    }
+
+    #[test]
+    fn oculta_minimizada_ou_sem_foco_mostra() {
+        assert!(wanted("ringing", "in", false, false, false, true)); // na bandeja
+        assert!(wanted("ringing", "in", true, true, false, true)); // minimizada
+        assert!(wanted("ringing", "in", true, false, false, true)); // sem foco
+        assert!(wanted("ringing", "in", true, false, true, false)); // outra conta na frente
+    }
+
+    #[test]
+    fn so_toca_de_entrada() {
+        assert!(!wanted("ringing", "out", false, false, false, true));
+        assert!(!wanted("calling", "in", false, false, false, true));
+        assert!(!wanted("active", "in", false, false, false, true));
+        assert!(!wanted("ended", "in", false, false, false, true));
+    }
 }

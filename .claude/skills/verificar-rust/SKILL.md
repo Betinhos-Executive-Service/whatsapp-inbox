@@ -1,6 +1,6 @@
 ---
 name: verificar-rust
-description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, inbox-wa, inbox-ai, inbox-desktop) e os scripts de paridade e desempenho em bench/**: testes do workspace, paridade de leitura e escrita contra o servidor Node e benchmark. Use após mudar rust/** ou bench/**."
+description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, inbox-wa, inbox-ai, inbox-audio, inbox-desktop) e os scripts de paridade e desempenho em bench/**: testes do workspace, paridade de leitura e escrita contra o servidor Node e benchmark. Use após mudar rust/** ou bench/**."
 ---
 # Verificar Rust
 
@@ -10,6 +10,7 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 ## Preparar ambiente
 - Rust estável com `cargo`; Node 24+ para o servidor de referência (`node server/main.ts`) e os scripts de `bench/`.
 - `pnpm install --frozen-lockfile` (o servidor Node de referência precisa do `node_modules`).
+- Linux: o build precisa de `cmake` (libopus do `voip`) e `libasound2-dev` (cpal do `inbox-audio`); o CI já instala. Sem sudo: `pip install --user cmake` e um `alsa.pc` em `PKG_CONFIG_PATH` bastam para compilar e testar (não para tocar som).
 - Disco: `rust/target` passa de 10 GB com debug; prefira `--release` e apague `rust/target/debug` se faltar espaço.
 - Banco para paridade e benchmark: uma CÓPIA de `inbox.db` (o real só na máquina do Renan, nunca no repositório nem na nuvem). `bench/parity-ai-setup.sh <db> <pasta>` cria `dataN` e `dataR` e apaga as chaves de IA das cópias.
 
@@ -35,9 +36,12 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - "Salvar como" (`save_as` em `inbox-desktop/src/main.rs`): o diálogo mostra o tipo do arquivo (ex.: `Arquivo PDF (*.pdf)`, nunca "All Files") e o arquivo gravado sempre tem extensão (`files::with_extension`; nome vindo de `download_name`, em que ponto no meio do nome não vale como extensão). Testes: `files::tests::save_keeps_extension` e `media::tests::nomes_e_tipos`. No Windows, com "Extensões de nomes de arquivos" ocultas no Explorer: baixe um PDF chamado `Booking #38.155 receipt`, salve e abra com dois cliques.
 - Link `whatsapp://send` (wa.me no navegador) com o app ainda subindo: a 2ª instância guarda o link em `early_link` até `links_ready` e ele abre na conta ativa com o `text` no rascunho. Testar no Windows: feche o app, clique o link e clique de novo logo em seguida.
 
+- Chamadas de voz (`inbox-core/src/calls.rs`, `inbox-wa/src/calls.rs`, `client/voice.rs`, `inbox-server/src/calls.rs`): testes cobrem estados, 2ª oferta recusada, rotas 409/503/400 e o registro no chat (`ingest::tests::chamada_feita_*`: chamada feita sai como mensagem minha; "não atendida" não soma não lida).
+- `inbox-audio`: testes do conversor (48k/2ch, 44.1k/1ch → 960 amostras a 16 kHz) e do AEC em eco sintético. Som real só com `cargo run -p inbox-audio --example eco_local` na máquina do Renan (fala → ouve de volta sem microfonia).
+
 ## Evidência obrigatória
 - Saída do `cargo test` e das duas paridades em `.verificacao/<data>-<branch>/`.
 
 ## Limites
-- Não verificável aqui nem na nuvem: WhatsApp real (`inbox-wa`, QR, envio, mídia, `ServerAck`), app Tauri no Windows (bandeja, instalador, atualização), IA real, MCP registrado no Claude Code real.
+- Não verificável aqui nem na nuvem: áudio real e chamadas com WhatsApp real (cenários da `docs/features/chamadas-voz-video/spec.md`), WhatsApp real (`inbox-wa`, QR, envio, mídia, `ServerAck`), app Tauri no Windows (bandeja, instalador, atualização), IA real, MCP registrado no Claude Code real.
 - Trocar do Baileys para o whatsapp-rust exige parear de novo (sessão em `DATA_DIR/wa-rust/`).

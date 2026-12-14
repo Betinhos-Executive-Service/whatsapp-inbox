@@ -51,11 +51,15 @@ pub type Shared = Arc<AppState>;
 
 /// Cliente do WhatsApp: o `inbox-wa` (sessão em `data_dir/wa-rust`); com WA_DISABLED=1, `DisabledWa`
 /// (as ações falham com o aviso de "iniciando").
-pub fn make_wa(wa_disabled: bool, store: &Arc<Store>, data_dir: &std::path::Path) -> Arc<dyn WaClient> {
+pub fn make_wa(wa_disabled: bool, store: &Arc<Store>, data_dir: &std::path::Path, audio: Option<Arc<dyn inbox_core::call_audio::CallAudio>>) -> Arc<dyn WaClient> {
     if wa_disabled {
         return Arc::new(DisabledWa::new());
     }
-    Arc::new(inbox_wa::WhatsApp::new(store.clone(), data_dir))
+    // Sem áudio do aparelho (servidor sozinho) não há chamadas: `calls_supported` fica falso.
+    match audio {
+        Some(audio) => Arc::new(inbox_wa::WhatsApp::with_audio(store.clone(), data_dir, audio)),
+        None => Arc::new(inbox_wa::WhatsApp::new(store.clone(), data_dir)),
+    }
 }
 
 pub fn data_media_dir(data_dir: &std::path::Path) -> PathBuf {

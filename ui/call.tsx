@@ -1,0 +1,293 @@
+// Chamadas de voz na interface: hook de estado, faixa no topo e botões de "Ligar".
+// Só aparece quando o servidor anuncia o recurso (`GET /api/calls`); Node/Electron não tem (cenário 9).
+import { ChevronDown, Mic, MicOff, Phone, PhoneOff } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { api } from "./api.ts";
+import { Avatar } from "./avatar.tsx";
+import {
+  applyCallEvent, callName, canStartCall, ENDED_SHOW_MS, endReasonText, formatElapsed, QUICK_REJECT_MESSAGES,
+  type Call, type CallDevice, type CallsInfo,
+} from "./call-state.ts";
+
+/** Evento enviado por main.tsx a cada `call` do SSE. */
+export const CALL_EVENT = "inbox:call";
+
+export type CallController = {
+  supported: boolean;
+  call: Call | null;
+  /** A faixa começou a sair (fade). */
+  leaving: boolean;
+  devices: CallDevice[];
+  device: string | null;
+  busy: boolean;
+  error: string | null;
+  start: (jid: string) => void;
+  accept: () => void;
+  reject: (message?: string) => void;
+  hangup: () => void;
+  toggleMute: () => void;
+  pickDevice: (id: string | null) => void;
+};
+
+export function useCalls(): CallController {
+  const [info, setInfo] = useState<Omit<CallsInfo, "current">>({ supported: false, devices: [], device: null });
+  const [call, setCall] = useState<Call | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const callRef = useRef<Call | null>(null);
+  callRef.current = call;
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  const clearTimers = () => {
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+  };
+  const clearCall = () => {
+    clearTimers();
+    callRef.current = null;
+    setLeaving(false);
+    // Sem faixa, um erro velho viraria aviso do app (main.tsx).
+    setError(null);
+    setCall(null);
+  };
+
+  // Aplica o `Call` recebido (evento ou resposta de ação) e agenda o fim da faixa depois de `ended`.
+  const apply = useCallback((incoming: Call) => {
+    const next = applyCallEvent(callRef.current, incoming);
+    if (next === callRef.current) return;
+    callRef.current = next;
+    clearTimers();
+    setLeaving(false);
+    setError(null);
+    setCall(next);
+    if (next?.state === "ended") {
+      timers.current.push(setTimeout(() => setLeaving(true), ENDED_SHOW_MS - 200));
+      timers.current.push(setTimeout(clearCall, ENDED_SHOW_MS));
+    }
+  }, []);
+
+  // Descoberta: 404 (Node/Electron) ou `supported: false` = nada aparece. Repete quando o SSE reconecta.
+  useEffect(() => {
+    let alive = true;
+    const discover = () => {
+      api.calls().then((r) => {
+        if (!alive) return;
+        setInfo({ supported: r.supported, devices: r.devices, device: r.device });
+        if (r.supported && r.current && r.current.state !== "ended") apply(r.current);
+        // O servidor já não tem chamada (ex.: caiu a conexão): limpa a faixa que ficou presa.
+        else if (r.supported && !r.current && callRef.current && callRef.current.state !== "ended") clearCall();
+      }).catch(() => alive && setInfo((i) => (i.supported ? { ...i, supported: false } : i)));
+    };
+    discover();
+    const onEvent = (e: Event) => apply((e as CustomEvent<Call>).detail);
+    window.addEventListener(CALL_EVENT, onEvent);
+    window.addEventListener("inbox:agent-sync", discover);
+    return () => {
+      alive = false;
+      clearTimers();
+      window.removeEventListener(CALL_EVENT, onEvent);
+      window.removeEventListener("inbox:agent-sync", discover);
+    };
+  }, [apply]);
+
+  // Botões ficam desabilitados enquanto a requisição corre; erro HTTP vira aviso na própria faixa.
+  const act = useCallback(async (run: () => Promise<Call>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      apply(await run());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Não deu certo. Tente de novo.");
+      // 409: a chamada que bloqueia pode não estar na tela (evento perdido); busca para a faixa aparecer.
+      api.calls().then((r) => r.current && r.current.state !== "ended" && apply(r.current)).catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  }, [apply]);
+
+  const id = call?.id ?? "";
+  // Estável: a lista e o cabeçalho só renderizam de novo quando o recurso ou a chamada em si mudam.
+  const start = useCallback((jid: string) => void act(() => api.startCall(jid)), [act]);
+  return useMemo<CallController>(() => ({
+    supported: info.supported, call, leaving, devices: info.devices, device: info.device, busy, error,
+    start,
+    accept: () => void act(() => api.acceptCall(id)),
+    reject: (message) => void act(() => api.rejectCall(id, message)),
+    hangup: () => void act(() => api.hangupCall(id)),
+    toggleMute: () => void act(() => api.muteCall(id, !callRef.current?.muted)),
+    pickDevice: (deviceId) => {
+      setBusy(true);
+      setError(null);
+      api.setCallDevice(deviceId)
+        .then((r) => setInfo((i) => ({ ...i, device: r.device })))
+        .catch((e) => setError(e instanceof Error ? e.message : "Não consegui trocar o áudio."))
+        .finally(() => setBusy(false));
+    },
+  }), [info, call, leaving, busy, error, act, id, start]);
+}
+
+/** O que a lista e o cabeçalho precisam saber para mostrar "Ligar". */
+type CallAccess = { supported: boolean; connected: boolean; busy: boolean; start: (jid: string) => void };
+const CallAccessContext = createContext<CallAccess>({ supported: false, connected: false, busy: false, start: () => undefined });
+export const CallAccessProvider = CallAccessContext.Provider;
+
+export function useCallAccess(jid: string) {
+  const a = useContext(CallAccessContext);
+  return {
+    canCall: canStartCall({ supported: a.supported, connected: a.connected, jid }),
+    /** Já há chamada: o botão fica desabilitado em vez de sumir (a rota daria 409). */
+    inCall: a.busy,
+    start: () => a.start(jid),
+  };
+}
+
+/** Ícone de telefone no cabeçalho da conversa. */
+export function CallButton({ jid }: { jid: string }) {
+  const { canCall, inCall, start } = useCallAccess(jid);
+  if (!canCall) return null;
+  const label = inCall ? "Já há uma chamada em andamento" : "Ligar (voz)";
+  return (
+    <button type="button" className="call-icon-btn" aria-label="Ligar (voz)" title={label} disabled={inCall} onClick={start}>
+      <Phone size={18} aria-hidden />
+    </button>
+  );
+}
+
+/** Atalho de telefone na linha da lista: irmão do botão da conversa, nunca filho dele. */
+export function CallRowShortcut({ jid, name }: { jid: string; name: string }) {
+  const { canCall, inCall, start } = useCallAccess(jid);
+  if (!canCall || inCall) return null;
+  return (
+    <button type="button" className="chat-row__call" aria-label={`Ligar para ${name} (voz)`} title="Ligar (voz)" onClick={start}>
+      <Phone size={15} aria-hidden />
+    </button>
+  );
+}
+
+function Elapsed({ startedAt }: { startedAt: number | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [startedAt]);
+  return <span className="call-bar__timer">{formatElapsed(startedAt, now)}</span>;
+}
+
+/** Menu curto do "Mensagem": recusa e já manda o texto pronto. Esc fecha só o menu. */
+function QuickRejectMenu({ onPick, onClose, disabled }: { onPick: (text: string) => void; onClose: () => void; disabled: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    // A âncora inclui o botão "Mensagem": clicar nele fecha pelo próprio toggle, sem reabrir.
+    const down = (e: MouseEvent) => !ref.current?.parentElement?.contains(e.target as Node) && onClose();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        // O foco volta ao botão que abriu o menu, não cai no body.
+        ref.current?.parentElement?.querySelector<HTMLButtonElement>("button[aria-haspopup]")?.focus();
+        onClose();
+        return;
+      }
+      const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+      const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+      if (!step || !items.length) return;
+      e.preventDefault();
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      items[(at + step + items.length) % items.length]?.focus();
+    };
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("mousedown", down);
+      document.removeEventListener("keydown", key, true);
+    };
+  }, [onClose]);
+  return (
+    <div className="call-bar__menu" role="menu" aria-label="Recusar com mensagem" ref={ref}>
+      {QUICK_REJECT_MESSAGES.map((text) => (
+        <button key={text} type="button" role="menuitem" disabled={disabled} onClick={() => onPick(text)}>{text}</button>
+      ))}
+    </div>
+  );
+}
+
+/** Faixa no topo da janela. Empurra o app para baixo (grid), sem cobrir nada. */
+export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: (jid: string) => void }) {
+  const { call, busy, error } = ctl;
+  const [menu, setMenu] = useState(false);
+  // Estável: o menu registra os listeners e foca o 1º item uma vez, não a cada render da faixa.
+  const closeMenu = useCallback(() => setMenu(false), []);
+  const callId = call?.id;
+  useEffect(() => setMenu(false), [callId, call?.state]);
+  if (!ctl.supported || !call) return null;
+
+  const label = callName(call);
+  const incoming = call.state === "ringing";
+  const ended = call.state === "ended";
+  const dialing = call.state === "calling" || call.state === "connecting";
+  const tone = incoming ? "incoming" : ended ? "ended" : "live";
+  const name = (
+    <button type="button" className="call-bar__name" onClick={() => onOpenChat(call.chatJid)} title="Abrir a conversa">{label}</button>
+  );
+
+  return (
+    <section className={`call-bar call-bar--${tone}${ctl.leaving ? " call-bar--leaving" : ""}`} role="region" aria-label="Chamada de voz" aria-live="polite">
+      <span className={`call-bar__who${incoming ? " call-bar__who--ring" : ""}`}>
+        {incoming ? <Avatar jid={call.chatJid} name={label} className="call-bar__avatar" /> : <span className={`call-bar__dot${dialing ? " call-bar__dot--pulse" : ""}`} aria-hidden />}
+      </span>
+      <span className="call-bar__text">
+        {incoming && <>{name} <span className="call-bar__muted">está ligando · chamada de voz</span></>}
+        {call.state === "calling" && <>Chamando {name}…</>}
+        {call.state === "connecting" && <>Conectando com {name}…</>}
+        {call.state === "active" && <>Em chamada com {name}</>}
+        {ended && <>{label} <span className="call-bar__muted">· {endReasonText(call.endReason)}</span></>}
+      </span>
+      {call.state === "active" && <Elapsed startedAt={call.startedAt} />}
+      {error && <span className="call-bar__error" role="alert">{error}</span>}
+      <span className="call-bar__actions">
+        {incoming && (
+          <>
+            <button type="button" className="call-pill" disabled={busy} onClick={() => ctl.reject()}>Recusar</button>
+            <span className="call-bar__menu-anchor">
+              <button type="button" className="call-pill" disabled={busy} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
+                Mensagem
+              </button>
+              {menu && <QuickRejectMenu disabled={busy} onClose={closeMenu} onPick={(t) => { closeMenu(); ctl.reject(t); }} />}
+            </span>
+            <button type="button" className="call-pill call-pill--accept" disabled={busy} onClick={ctl.accept}>
+              <Phone size={15} className="call-pill__ring" aria-hidden /> Atender
+            </button>
+          </>
+        )}
+        {dialing && (
+          <button type="button" className="call-pill call-pill--end" disabled={busy} onClick={ctl.hangup}>
+            <PhoneOff size={15} aria-hidden /> Cancelar
+          </button>
+        )}
+        {call.state === "active" && (
+          <>
+            <button type="button" className="call-pill call-pill--glass" aria-pressed={call.muted} disabled={busy} onClick={ctl.toggleMute}>
+              {call.muted ? <MicOff size={15} aria-hidden /> : <Mic size={15} aria-hidden />} {call.muted ? "Mudo ligado" : "Mudo"}
+            </button>
+            {ctl.devices.length > 0 && (
+              <label className="call-pill call-pill--glass call-pill--select">
+                <span className="sr-only">Saída de áudio</span>
+                <select value={ctl.device ?? ""} disabled={busy} onChange={(e) => ctl.pickDevice(e.target.value || null)}>
+                  {/* Sempre presente: depois de escolher uma saída dá para voltar ao padrão. */}
+                  <option value="">Padrão do sistema</option>
+                  {ctl.devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+                <ChevronDown size={13} aria-hidden />
+              </label>
+            )}
+            <button type="button" className="call-pill call-pill--end" disabled={busy} onClick={ctl.hangup}>
+              <PhoneOff size={15} aria-hidden /> Encerrar
+            </button>
+          </>
+        )}
+      </span>
+    </section>
+  );
+}

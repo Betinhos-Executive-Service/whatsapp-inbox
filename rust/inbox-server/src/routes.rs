@@ -58,7 +58,7 @@ impl Ctx {
         }
         serde_json::from_str(&String::from_utf8_lossy(&bytes)).map_err(|_| HttpError::new(400, "JSON inválido."))
     }
-    async fn body(&mut self) -> R<Value> {
+    pub(crate) async fn body(&mut self) -> R<Value> {
         self.read(64 * 1024).await
     }
 }
@@ -228,6 +228,19 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
 
     if path == "/api/events" && get {
         return Ok(crate::http::events(&app));
+    }
+    if path == "/api/calls" && get {
+        return json(&crate::calls::info(&app));
+    }
+    if path == "/api/calls/device" && post {
+        return crate::calls::device(ctx).await;
+    }
+    if let ["api", "calls", id, verb] = segs.as_slice() {
+        if post && !id.is_empty() {
+            if let Some(res) = crate::calls::act(ctx, &decode(id)?, verb).await {
+                return res;
+            }
+        }
     }
     if path == "/api/state" && get {
         return state_json(&app);
@@ -729,6 +742,7 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             app.wa.send_contacts(jid, &cards).await?;
             chat_json(&app, jid)
         }
+        ("/call", "POST") => crate::calls::start(&app, jid).await,
         ("/send", "POST") => {
             let v = ctx.body().await?;
             let s = sc::send(&v)?;
