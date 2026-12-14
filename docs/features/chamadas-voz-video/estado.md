@@ -2,12 +2,12 @@
 
 - Nível: 2 (integração nova de protocolo, áudio e câmera; não cabe numa sessão)
 - Etapa: 2 de 7 Protótipo
-- Próximo passo: protótipo da tela de chamada (recebida, em curso, botão Ligar) · sozinho, depois escolha com você
+- Próximo passo: Renan escolhe uma das 3 variações (card) · com você
 - Branch e PR: t3/chamadas-voz-video (de origin/t3/transicao-tauri-main) · ainda não
-- Protótipo: pendente
+- Protótipo: 3 variações em `docs/features/chamadas-voz-video/prototipo/` (A superfície Zeus, B cartão flutuante, C faixa no topo), aguardando escolha
 - Go: pendente
 - PROD: ainda não
-- Atualizado: 14/12/2026 10:56
+- Atualizado: 14/12/2026 11:00
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
