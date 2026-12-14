@@ -13,4 +13,4 @@ tokio.workspace = true
 base64 = "0.22"
 qrcodegen = "1.8"
 rand = "0.10"
-whatsapp-rust = { version = "0.8", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native"] }
+whatsapp-rust = { version = "0.8", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "voip"] }

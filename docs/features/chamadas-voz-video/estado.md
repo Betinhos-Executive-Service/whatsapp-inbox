@@ -1,13 +1,13 @@
 # Chamadas de voz e vídeo (portadas do Zeus)
 
 - Nível: 2 (integração nova de protocolo, áudio e câmera; não cabe numa sessão)
-- Etapa: 4 de 7 Go
-- Próximo passo: Go no card (spec.md e plano abaixo) · com você
+- Etapa: 5 de 7 Construir
+- Próximo passo: tarefa 1, voip ligado e CI verde nos dois sistemas · sozinho
 - Branch e PR: t3/chamadas-voz-video (de origin/t3/transicao-tauri-main) · ainda não
 - Protótipo: C Faixa no topo, em `docs/features/chamadas-voz-video/prototipo/c-faixa-topo.html` (A e B descartadas; ficam no commit 0288e52)
-- Go: pendente
+- Go: 14/12/2026 11:13 por Renan (card)
 - PROD: ainda não
-- Atualizado: 14/12/2026 11:12
+- Atualizado: 14/12/2026 11:13
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
