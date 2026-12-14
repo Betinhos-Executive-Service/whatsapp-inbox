@@ -154,17 +154,6 @@ export function CallButton({ jid }: { jid: string }) {
   );
 }
 
-/** Atalho de telefone na linha da lista: irmão do botão da conversa, nunca filho dele. */
-export function CallRowShortcut({ jid, name }: { jid: string; name: string }) {
-  const { canCall, inCall, start } = useCallAccess(jid);
-  if (!canCall || inCall) return null;
-  return (
-    <button type="button" className="chat-row__call" aria-label={`Ligar para ${name} (voz)`} title="Ligar (voz)" onClick={start}>
-      <Phone size={15} aria-hidden />
-    </button>
-  );
-}
-
 function Elapsed({ startedAt }: { startedAt: number | null }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
