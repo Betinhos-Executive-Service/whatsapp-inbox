@@ -27,16 +27,26 @@ pub fn outputs() -> Vec<AudioDevice> {
     match host.output_devices() {
         Ok(devices) => devices
             .filter_map(|d| {
-                Some(AudioDevice {
-                    id: device_id(&d)?,
-                    name: device_name(&d),
-                })
+                let id = device_id(&d)?;
+                let name = listed_name(&id, device_name(&d))?;
+                Some(AudioDevice { id, name })
             })
             .collect(),
         Err(e) => {
             log(format!("não deu para listar as saídas: {e}"));
             Vec::new()
         }
+    }
+}
+
+/// No Linux o ALSA lista ~50 entradas (plugins, `hw:`, `dmix:`, HDMI repetido): só o padrão
+/// (PipeWire/Pulse decide a saída) e uma por placa (`sysdefault:`) vão para o seletor.
+fn listed_name(id: &str, name: String) -> Option<String> {
+    match id.strip_prefix("alsa:") {
+        None => Some(name),
+        Some("default") => Some("Padrão do sistema".into()),
+        Some(rest) if rest.starts_with("sysdefault:") => Some(name),
+        Some(_) => None,
     }
 }
 
@@ -165,4 +175,20 @@ where
             None,
         )
         .context("abrir o microfone")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::listed_name;
+
+    #[test]
+    fn alsa_so_padrao_e_uma_por_placa() {
+        let n = |id: &str| listed_name(id, "Placa".into());
+        assert_eq!(n("alsa:default").as_deref(), Some("Padrão do sistema"));
+        assert_eq!(n("alsa:sysdefault:CARD=PCH").as_deref(), Some("Placa"));
+        for id in ["alsa:hw:CARD=0,DEV=0", "alsa:plughw:CARD=1,DEV=3", "alsa:dmix:CARD=NVidia,DEV=3", "alsa:hdmi:CARD=NVidia,DEV=0", "alsa:pulse", "alsa:null", "alsa:speex"] {
+            assert_eq!(n(id), None, "{id}");
+        }
+        assert_eq!(n("wasapi:{0.0.0.00000000}.{abc}").as_deref(), Some("Placa"));
+    }
 }
