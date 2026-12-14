@@ -6,6 +6,8 @@ export type IncomingActions = {
   classify(jid: string): void;
   /** Baixa o áudio e, com `ai`, transcreve se a conversa pedir. Resolve quando termina. */
   audio(chat: Chat, message: Message, ai: boolean): Promise<unknown>;
+  /** Tradução automática de mensagem de texto (o app decide se a conversa pede). Opcional. */
+  text?(chat: Chat, message: Message, ai: boolean): Promise<unknown>;
   /** Mensagem ao vivo (fora da fila offline): notificação, se a conversa não estiver arquivada nem silenciada. */
   notify(chat: Chat, message: Message): void;
   /** A fila offline (o que chegou com o app fechado) ainda está chegando. */
@@ -28,9 +30,10 @@ export const offlineAiAllowed = (before: ChatHead | null | undefined): boolean =
  * (transcrevendo os das abertas), sem disputar o servidor com a rajada.
  */
 export function incomingRouter(actions: IncomingActions) {
-  type Deferred = { chat: Chat; ai: boolean; classify: boolean; audios: Message[] };
+  type Deferred = { chat: Chat; ai: boolean; classify: boolean; audios: Message[]; texts: Message[] };
   const deferred = new Map<string, Deferred>();
   let audios: Promise<unknown> = Promise.resolve();
+  let texts: Promise<unknown> = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   /** Fim da fila: solta o que esperava. Devolve a promessa dos áudios (para quem quiser esperar, como os testes). */
@@ -42,6 +45,8 @@ export function incomingRouter(actions: IncomingActions) {
     deferred.clear();
     for (const d of jobs) if (d.ai && d.classify) actions.classify(d.chat.jid);
     for (const d of jobs) for (const m of d.audios) audios = audios.then(() => actions.audio(d.chat, m, d.ai)).catch(() => undefined);
+    // Tradução só nas conversas que a IA da fila pode tocar, uma por vez e sem atrasar os áudios.
+    for (const d of jobs) if (d.ai) for (const m of d.texts) texts = texts.then(() => actions.text?.(d.chat, m, d.ai)).catch(() => undefined);
     return audios;
   }
 
@@ -52,19 +57,23 @@ export function incomingRouter(actions: IncomingActions) {
       // Ligação e avisos não mudam o assunto da conversa: não pedem classificação.
       const asks = message.kind !== "call" && message.kind !== "system";
       const audio = message.media?.type === "audio";
+      const plain = message.kind === "text" && !message.media && !!message.text?.trim();
       if (offline) {
         let d = deferred.get(chat.jid);
         // A 1ª mensagem da conversa na fila diz como ela estava antes; as seguintes já a veem reaberta.
-        if (!d) deferred.set(chat.jid, (d = { chat, ai: offlineAiAllowed(event.before), classify: false, audios: [] }));
+        if (!d) deferred.set(chat.jid, (d = { chat, ai: offlineAiAllowed(event.before), classify: false, audios: [], texts: [] }));
         d.chat = chat;
         d.classify ||= asks;
         if (audio) d.audios.push(message);
+        if (plain) d.texts.push(message);
         // Chegou atrasada, depois do fim da fila: solta no próximo giro (junta as do mesmo lote).
         if (!actions.syncing()) timer ??= setTimeout(flush, 0);
         return;
       }
       if (asks) actions.classify(chat.jid);
       if (audio) actions.audio(chat, message, true).catch(() => undefined);
+      // Uma tradução por vez (mesma cadeia da fila offline); não bloqueia o recebimento nem a classificação.
+      if (plain && actions.text) texts = texts.then(() => actions.text?.(chat, message, true)).catch(() => undefined);
       actions.notify(chat, message);
     },
     /** Estado da conexão: a fila terminou (ou a conexão caiu), solta o que esperava. */

@@ -209,6 +209,7 @@ impl Store {
     pub fn open(path: &str) -> Result<Self> {
         let writer = Connection::open(path)?;
         writer.execute_batch(SCHEMA)?;
+        drop_vigilancia(&writer)?;
         tune(&writer)?;
         for (table, column, ddl) in COLUMNS {
             let exists: bool = {
@@ -595,12 +596,24 @@ impl Store {
     }
 }
 
+/// A Vigilância da operação saiu do app: apaga as tabelas e as configurações dela, inclusive os acessos
+/// guardados (Dataverse, Infleet, TomTom). O uso antigo de IA com kind 'vigilancia' fica no histórico de gastos.
+fn drop_vigilancia(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "drop table if exists vigilancia_alertas;
+         drop table if exists vigilancia_geocache;
+         delete from settings where key like 'vigilancia\\_%' escape '\\'
+           or key in ('dv_environment_url', 'dv_tenant_id', 'dv_client_id', 'dv_client_secret', 'infleet_token', 'tomtom_key');",
+    )?;
+    Ok(())
+}
+
 fn migrate_usage_providers(conn: &Connection) -> Result<()> {
     let sql: Option<String> = conn
         .query_row("select sql from sqlite_master where type = 'table' and name = 'ai_usage'", [], |r| r.get(0))
         .optional()?;
     let Some(sql) = sql else { return Ok(()) };
-    if sql.contains("'claude'") && sql.contains("'vigilancia'") {
+    if sql.contains("'claude'") && sql.contains("'vigilancia'") && sql.contains("'traduzir'") {
         return Ok(());
     }
     let start = SCHEMA.find("create table if not exists ai_usage").unwrap();
@@ -717,6 +730,7 @@ pub fn to_chat(r: &Row) -> rusqlite::Result<Chat> {
     extra_labels.sort_by(|a, b| locale_cmp(a, b));
     let ephemeral = opt_i64(r, 25)?.filter(|e| *e > 0);
     let auto_transcribe = opt_str(r, 23)?.filter(|s| s == "on" || s == "off");
+    let auto_translate = opt_str(r, 33)?.filter(|s| s == "on" || s == "off");
     Ok(Chat {
         saved: !is_group && saved_name.is_some_and(|s| !s.is_empty()),
         jid,
@@ -745,6 +759,8 @@ pub fn to_chat(r: &Row) -> rusqlite::Result<Chat> {
         muted_until: opt_i64(r, 21)?,
         snoozed_until: opt_i64(r, 22)?,
         auto_transcribe,
+        auto_translate,
+        translate_lang: non_empty(opt_str(r, 34)?),
         marked_unread: is_one(r, 24)?,
         ephemeral,
         pins: parse_pins(opt_str(r, 27)?.as_deref()),

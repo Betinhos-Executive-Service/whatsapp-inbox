@@ -13,11 +13,43 @@ use sha2::{Digest, Sha256};
 /// Nome válido no Windows: sem caracteres reservados, nomes de dispositivo nem ponto/espaço no fim.
 pub fn safe_file_name(name: &str) -> String {
     let replaced: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || (c as u32) < 32 { '_' } else { c }).collect();
-    let clean: String = replaced.trim_end_matches(['.', ' ']).trim().chars().take(150).collect();
+    let clean = replaced.trim_end_matches(['.', ' ']).trim();
+    // O corte do nome longo preserva a extensão: sem ela o arquivo não abre.
+    let clean: String = match extension(clean) {
+        Some(ext) if clean.chars().count() > 150 => clean.chars().take(149 - ext.len()).chain(['.']).chain(ext.chars()).collect(),
+        _ => clean.chars().take(150).collect(),
+    };
     let stem = clean.split('.').next().unwrap_or("").to_lowercase();
     let reserved = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
         || ((stem.starts_with("com") || stem.starts_with("lpt")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
     if clean.is_empty() || reserved { format!("arquivo{}", if clean.is_empty() { String::new() } else { format!("_{clean}") }) } else { clean }
+}
+
+/// Extensão para o filtro do "Salvar como" (sem o ponto). `None` quando o que vem depois do último
+/// ponto não parece extensão (só números, como em "Fatura 12.2026", é parte do nome).
+pub fn extension(name: &str) -> Option<&str> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    (!stem.is_empty() && (1..=10).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()) && ext.chars().any(|c| c.is_ascii_alphabetic())).then_some(ext)
+}
+
+/// Garante a extensão do original no caminho escolhido: com as extensões ocultas no Windows (ou no
+/// Linux, onde o diálogo não completa o nome) o caminho volta sem ela e o arquivo não abre.
+/// Extensão conhecida que a pessoa digitou fica como está, no caminho que ela confirmou.
+/// O nome completado não foi confirmado no diálogo: se já existir, ganha um número em vez de sobrescrever.
+pub fn with_extension(path: PathBuf, ext: Option<&str>) -> PathBuf {
+    let Some(ext) = ext else { return path };
+    let keep = |e: &str| e.eq_ignore_ascii_case(ext) || inbox_server::KNOWN_EXT.contains(&format!(".{}", e.to_lowercase()).as_str());
+    if path.extension().and_then(|e| e.to_str()).is_some_and(keep) {
+        return path;
+    }
+    let stem = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut full = path.with_file_name(format!("{stem}.{ext}"));
+    let mut n = 2;
+    while full.exists() {
+        full = path.with_file_name(format!("{stem} ({n}).{ext}"));
+        n += 1;
+    }
+    full
 }
 
 /// Nome vindo do content-disposition do servidor local (filename*=UTF-8''...).
@@ -147,7 +179,33 @@ mod tests {
         assert_eq!(safe_file_name("a<b>:c.txt. "), "a_b__c.txt");
         assert_eq!(safe_file_name("CON.txt"), "arquivo_CON.txt");
         assert_eq!(safe_file_name("   "), "arquivo");
+        assert_eq!(safe_file_name(&format!("{}.pdf", "ç".repeat(200))), format!("{}.pdf", "ç".repeat(146)));
         assert_eq!(bundle_names(&["foto.jpg".into(), "FOTO.jpg".into(), "x".into(), "x".into()]), ["foto.jpg", "FOTO (2).jpg", "x", "x (2)"]);
+    }
+
+    #[test]
+    fn save_keeps_extension() {
+        assert_eq!(extension("Recibo.pdf"), Some("pdf"));
+        assert_eq!(extension("Booking #38.155 receipt"), None);
+        assert_eq!(extension("Fatura 12.2026"), None);
+        assert_eq!(extension("sem"), None);
+        let dir = tempfile_dir();
+        let p = |n: &str| dir.join(n);
+        assert_eq!(with_extension(p("Recibo"), Some("pdf")), p("Recibo.pdf"));
+        assert_eq!(with_extension(p("Booking #38.155"), Some("pdf")), p("Booking #38.155.pdf"));
+        assert_eq!(with_extension(p("Recibo.PDF"), Some("pdf")), p("Recibo.PDF"));
+        assert_eq!(with_extension(p("foto.jpeg"), Some("jpg")), p("foto.jpeg"));
+        assert_eq!(with_extension(p("Recibo.pdf"), Some("com")), p("Recibo.pdf"));
+        assert_eq!(with_extension(p("x"), None), p("x"));
+        std::fs::write(p("Recibo.pdf"), "antigo").unwrap();
+        assert_eq!(with_extension(p("Recibo"), Some("pdf")), p("Recibo (2).pdf"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn tempfile_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("inbox-salvar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]

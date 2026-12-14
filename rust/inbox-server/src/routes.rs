@@ -1,6 +1,6 @@
 //! Todas as rotas da API em um despachante só, na mesma ordem de verificação do `createHandler`
 //! de `server/http.ts` (a primeira que casa responde; as que não casam caem em 404).
-//! Rotas de IA, MCP, vigilância e transcrição vão para `ai::handle`.
+//! Rotas de IA, MCP e transcrição vão para `ai::handle`.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -130,6 +130,21 @@ fn re(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
 fn is_jid(s: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
     re(&R, sc::JID_RE).is_match(s)
+}
+
+/// Anexo vindo da tela, com a prévia de foto/vídeo quando veio; miniatura ilegível é ignorada.
+fn outgoing_file(f: sc::FileIn) -> R<OutgoingFile> {
+    Ok(OutgoingFile {
+        body: base64_body(&f.data)?,
+        mimetype: f.mimetype,
+        file_name: f.file_name,
+        caption: f.caption,
+        seconds: f.seconds.map(|x| x.round() as u32),
+        width: f.width,
+        height: f.height,
+        thumbnail: f.thumbnail.map(|t| sc::base64_lenient(&t)).filter(|b| !b.is_empty()),
+        ..Default::default()
+    })
 }
 
 fn base64_body(data: &str) -> R<Vec<u8>> {
@@ -366,16 +381,13 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         }
     }
 
-    // MCP, agente, IA, transcrição e vigilância
+    // MCP, IA e transcrição
     if path == "/api/mcp/status" && get {
         return ai(ctx, "mcp.status", None, None, Value::Null).await;
     }
     if (path == "/api/mcp/register" || path == "/api/mcp/unregister") && post {
         let v = ctx.body().await?;
         return ai(ctx, if path.ends_with("/register") { "mcp.register" } else { "mcp.unregister" }, None, None, v).await;
-    }
-    if path == "/api/agent" && get {
-        return ai(ctx, "agent.list", None, None, Value::Null).await;
     }
     if path == "/api/ai" && get {
         return ai(ctx, "ai.status", None, None, Value::Null).await;
@@ -420,6 +432,30 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         let v = ctx.read((25usize * 1024 * 1024 * 4).div_ceil(3) + 1024).await?;
         sc::transcribe_recording(&v)?;
         return ai(ctx, "transcribe.recording", None, None, v).await;
+    }
+    // Tradução: cache da conversa, idioma do contato, botão "Traduzir" e texto do campo de mensagem.
+    if let ["api", "translations", a] = segs.as_slice()
+        && !a.is_empty()
+        && get
+    {
+        return ai(ctx, "translations.get", Some(&decode(a)?), None, Value::Null).await;
+    }
+    if let ["api", "translations", a, b] = segs.as_slice()
+        && !a.is_empty()
+        && !b.is_empty()
+        && post
+    {
+        return ai(ctx, "translations.run", Some(&decode(a)?), Some(&decode(b)?), Value::Null).await;
+    }
+    if let ["api", "chat-language", a] = segs.as_slice()
+        && !a.is_empty()
+        && get
+    {
+        return ai(ctx, "chat-language", Some(&decode(a)?), None, Value::Null).await;
+    }
+    if path == "/api/translate" && post {
+        let v = ctx.body().await?;
+        return ai(ctx, "translate", None, None, v).await;
     }
     if let ["api", "transcribe", a, b, "summary"] = segs.as_slice() {
         if !a.is_empty() && !b.is_empty() && post {
@@ -491,17 +527,6 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         let v = ctx.body().await?;
         actions::save_settings(&app, sc::settings(&v)?).await?;
         return state_json(&app);
-    }
-    if path == "/api/vigilancia" && get {
-        return ai(ctx, "vigilancia.status", None, None, Value::Null).await;
-    }
-    if path == "/api/vigilancia" && m == "PUT" {
-        let v = ctx.body().await?;
-        sc::vigilancia(&v)?;
-        return ai(ctx, "vigilancia.save", None, None, v).await;
-    }
-    if path == "/api/vigilancia/ciclo" && post {
-        return ai(ctx, "vigilancia.ciclo", None, None, Value::Null).await;
     }
     if path == "/api/reconnect" && post {
         if app.wa.enabled() {
@@ -686,17 +711,12 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
         ("/send-media", "POST") => {
             let v = ctx.read(json_limit(MAX_MEDIA)).await?;
             let s = sc::send_media(&v)?;
-            let body = base64_body(&s.file.data)?;
             let file = OutgoingFile {
-                body,
-                mimetype: s.file.mimetype,
-                file_name: s.file.file_name,
-                caption: s.file.caption,
                 ptt: s.ptt.unwrap_or(false),
-                seconds: s.seconds.map(|x| x.round() as u32),
                 sticker: s.sticker.unwrap_or(false),
                 view_once: s.view_once.unwrap_or(false),
                 waveform: s.waveform,
+                ..outgoing_file(s.file)?
             };
             actions::send_media(&app, jid, file, s.quoted_id.as_deref(), None).await?;
             chat_json(&app, jid)
@@ -706,11 +726,11 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             let (files, quoted) = sc::album(&v)?;
             let mut decoded = Vec::with_capacity(files.len());
             for f in files {
-                let body = base64_body(&f.data)?;
-                if album_kind(&f.mimetype).is_none() {
+                let file = outgoing_file(f)?;
+                if album_kind(&file.mimetype).is_none() {
                     return Err(HttpError::new(400, "Álbum só leva fotos e vídeos."));
                 }
-                decoded.push(OutgoingFile { body, mimetype: f.mimetype, file_name: f.file_name, caption: f.caption, ..Default::default() });
+                decoded.push(file);
             }
             actions::send_album(&app, jid, decoded, quoted.as_deref()).await?;
             chat_json(&app, jid)
@@ -936,11 +956,6 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             let v = ctx.body().await?;
             ai(ctx, "chat.draft", Some(jid), None, v).await
         }
-        ("/agent", "POST") => {
-            let v = ctx.body().await?;
-            ai(ctx, "chat.agent.start", Some(jid), None, v).await
-        }
-        ("/agent", "DELETE") => ai(ctx, "chat.agent.dismiss", Some(jid), None, Value::Null).await,
         ("/voucher", "POST") => {
             let v = ctx.body().await?;
             let (legenda, voucher) = sc::voucher_body(&v)?;

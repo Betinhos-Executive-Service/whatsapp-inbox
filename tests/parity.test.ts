@@ -98,6 +98,18 @@ test("reações mostram quem reagiu: contato salvo, LID pelo número, desconheci
   assert.deepEqual(s.getMessage(GROUP, "g")?.reactions.map((r) => r.name), ["Ana", "Bruno", "Participante"]);
 });
 
+test("reação de LID sem contato usa o nome de perfil já visto nas mensagens do grupo", () => {
+  const s = new Store(":memory:");
+  s.addMessage(msg({ chatJid: GROUP, rawJid: GROUP, participant: "777@lid", id: "c1", at: 1, text: "Carol: Bom dia!" }), true);
+  s.addMessage(msg({ chatJid: GROUP, rawJid: GROUP, participant: "888@lid", id: "c2", at: 2, text: "Participante: oi" }), true);
+  s.setReaction(GROUP, "c1", "777@lid", "👍", 3);
+  s.setReaction(GROUP, "c1", "888@lid", "❤️", 4);
+  assert.deepEqual(s.getMessage(GROUP, "c1")?.reactions.map((r) => r.name), ["Carol", "Participante"]);
+  // O nome de perfil gravado na reação vale mais que o autor antigo.
+  s.setNames("888@lid", { push: "Diego" });
+  assert.deepEqual(s.getMessage(GROUP, "c1")?.reactions.map((r) => r.name), ["Carol", "Diego"]);
+});
+
 test("markRead devolve exatamente as não lidas, mesmo fora de ordem", () => {
   const s = new Store(":memory:");
   s.addMessage(msg({ id: "nova", at: Date.now() }), true);

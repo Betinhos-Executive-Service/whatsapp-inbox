@@ -29,6 +29,7 @@ struct Deferred {
     ai: bool,
     classify: bool,
     audios: Vec<Message>,
+    texts: Vec<Message>,
 }
 
 /// Mensagens recebidas (`incomingRouter` do Node). Ao vivo: classifica e baixa/transcreve o áudio na hora.
@@ -41,6 +42,8 @@ struct Incoming {
     audios: Arc<tokio::sync::Mutex<()>>,
     /// Chegou mensagem da fila já sem sincronizar: solta quando acabar o lote que está no canal.
     flush_due: bool,
+    /// Traduções automáticas, uma por vez e na ordem de chegada (ao vivo e da fila), sem atrasar os áudios.
+    texts: Option<tokio::sync::mpsc::UnboundedSender<(Chat, Message)>>,
 }
 
 /// Baixa o áudio e, com `ai`, transcreve se a conversa pedir.
@@ -55,6 +58,21 @@ async fn audio(app: &Shared, chat: &Chat, message: &Message, ai: bool) {
 }
 
 impl Incoming {
+    /// Põe a recebida na fila de tradução (um único consumidor, criado na primeira vez).
+    fn translate(&mut self, app: &Shared, chat: &Chat, message: &Message) {
+        let tx = self.texts.get_or_insert_with(|| {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(Chat, Message)>();
+            let app = app.clone();
+            tokio::spawn(async move {
+                while let Some((chat, message)) = rx.recv().await {
+                    app.ai.auto_translate(&chat, &message, true).await;
+                }
+            });
+            tx
+        });
+        let _ = tx.send((chat.clone(), message.clone()));
+    }
+
     fn message(&mut self, app: &Shared, event: &MessageEvent) {
         let (m, chat) = (&event.message, &event.chat);
         if !event.live || m.from_me {
@@ -63,13 +81,17 @@ impl Incoming {
         // Ligação e avisos não mudam o assunto da conversa: não pedem classificação.
         let asks = m.kind != "call" && m.kind != "system";
         let is_audio = m.media.as_ref().and_then(|x| x.get("type")).and_then(Value::as_str) == Some("audio");
+        let plain = m.kind == "text" && m.media.is_none() && !m.text.trim().is_empty();
         if event.offline {
             // A 1ª mensagem da conversa na fila diz como ela estava antes; as seguintes já a veem reaberta.
-            let d = self.deferred.entry(chat.jid.clone()).or_insert_with(|| Deferred { chat: chat.clone(), ai: offline_ai_allowed(event.before.as_ref()), classify: false, audios: Vec::new() });
+            let d = self.deferred.entry(chat.jid.clone()).or_insert_with(|| Deferred { chat: chat.clone(), ai: offline_ai_allowed(event.before.as_ref()), classify: false, audios: Vec::new(), texts: Vec::new() });
             d.chat = chat.clone();
             d.classify |= asks;
             if is_audio {
                 d.audios.push(m.clone());
+            }
+            if plain {
+                d.texts.push(m.clone());
             }
             if !app.wa_state().syncing.unwrap_or(false) {
                 self.flush_due = true;
@@ -83,6 +105,10 @@ impl Incoming {
             let (app, chat, m) = (app.clone(), chat.clone(), m.clone());
             tokio::spawn(async move { audio(&app, &chat, &m, true).await });
         }
+        // Uma tradução por vez (mesma fila da offline); não bloqueia o recebimento nem a classificação.
+        if plain {
+            self.translate(app, chat, m);
+        }
     }
 
     /// Fim da fila: solta o que esperava (classificações já, áudios um por vez sem travar o consumo dos eventos).
@@ -94,6 +120,12 @@ impl Incoming {
         let jobs: Vec<Deferred> = self.deferred.drain().map(|(_, d)| d).collect();
         for d in jobs.iter().filter(|d| d.ai && d.classify) {
             app.ai.schedule_classify(&d.chat.jid);
+        }
+        // Tradução só nas conversas que a IA da fila pode tocar, uma por vez e sem atrasar os áudios.
+        for d in jobs.iter().filter(|d| d.ai) {
+            for m in &d.texts {
+                self.translate(app, &d.chat, m);
+            }
         }
         let (app, turn) = (app.clone(), self.audios.clone());
         tokio::spawn(async move {

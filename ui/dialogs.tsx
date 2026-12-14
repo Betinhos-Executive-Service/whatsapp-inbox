@@ -5,6 +5,7 @@ import { Avatar } from "./avatar.tsx";
 import { Alert, Button, Dialog, Field, Input, SearchBox, Switch, Textarea } from "./ds/index.ts";
 import { formatTime, listTime, normalize } from "./format.ts";
 import { parseLocation } from "./location.ts";
+import { exitAttrs, useClosing, useReturnFocus } from "./exit.tsx";
 
 /**
  * Caixa de formulário: fecha por X, Esc ou clique fora. Com alteração não salva, pergunta antes
@@ -22,24 +23,31 @@ export function FormModal({ title, icon, dirty, busy, onClose, children, footer,
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [asking, setAsking] = useState(false);
+  // Saindo (o pai já fechou): não recebe clique nem tecla; Esc repetido não faz nada.
+  const closing = useClosing();
+  const closingRef = useRef(closing);
+  closingRef.current = closing;
   const tryClose = () => {
-    if (busy) return;
+    if (busy || closingRef.current) return;
     if (dirty) setAsking(true);
     else onClose();
   };
   const tryCloseRef = useRef(tryClose);
   tryCloseRef.current = tryClose;
 
+  useReturnFocus(panel, closing);
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
     requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>("input, textarea, button:not([aria-label='Fechar'])")?.focus());
-    return () => previous?.focus();
   }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // A confirmação (dialog nativo) cuida do próprio Esc.
       if (asking) return;
+      if (closingRef.current) {
+        if (e.key === "Escape") e.preventDefault();
+        return;
+      }
       if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
         tryCloseRef.current();
@@ -62,7 +70,7 @@ export function FormModal({ title, icon, dirty, busy, onClose, children, footer,
   }, [asking]);
 
   return (
-    <div className="modal">
+    <div className="modal" {...exitAttrs(closing)}>
       <div className="modal__overlay" onClick={tryClose} />
       <div ref={panel} className={`modal__panel surface form-dialog${wide ? " form-dialog--wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="form-dialog__head">

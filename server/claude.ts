@@ -38,7 +38,6 @@ export const CLAUDE_API_IDS: Record<ClaudeModel, string> = {
 
 /** "plan" = Claude Code logado neste PC; "api" = API da Anthropic com chave (cobra por token). */
 export const CLAUDE_BACKENDS = ["plan", "api"] as const;
-export type ClaudeBackend = (typeof CLAUDE_BACKENDS)[number];
 
 export const claudeOptionsSchema = z.object({
   backend: z.enum(CLAUDE_BACKENDS).catch("plan"),
@@ -141,16 +140,6 @@ export class ClaudePlanAI {
     return { messages: o.contextMessages, chars: o.messageChars };
   }
 
-  /** Execução com ferramentas próprias (agente): `disallowed` vence permissões globais do Claude Code. */
-  async agent(prompt: Prompt, tools: { allowed: string[]; disallowed: string[]; timeoutMs: number }): Promise<{ text: string; usage: TokenUsage }> {
-    return this.completePlan(prompt, { ...tools, hint: "" });
-  }
-
-  /** Modelo efetivamente usado, para o registro de uso (`claude-sonnet` no plano, ID da API na API). */
-  get usedModel(): string {
-    return this.options().backend === "api" ? CLAUDE_API_IDS[this.model()] : `claude-${this.model()}`;
-  }
-
   private complete(prompt: Prompt): Promise<{ text: string; usage: TokenUsage }> {
     return this.options().backend === "api" ? this.completeApi(prompt) : this.completePlan(prompt);
   }
@@ -200,7 +189,8 @@ export class ClaudePlanAI {
       "--output-format", "json",
       "--model", this.model(),
       "--append-system-prompt", system + (tools ? tools.hint : DATAVERSE_HINT),
-      "--allowedTools", (tools?.allowed ?? CLAUDE_ALLOWED_TOOLS).join(","),
+      // Lista vazia (tradução): nenhum MCP carregado, o que também deixa a chamada mais rápida.
+      ...((tools?.allowed ?? CLAUDE_ALLOWED_TOOLS).length ? ["--allowedTools", (tools?.allowed ?? CLAUDE_ALLOWED_TOOLS).join(",")] : ["--strict-mcp-config"]),
       ...(tools?.disallowed.length ? ["--disallowedTools", tools.disallowed.join(",")] : []),
       ...(effort === "default" ? [] : ["--effort", effort]),
     ];
@@ -226,6 +216,13 @@ export class ClaudePlanAI {
     }
     const { text, usage } = await this.complete(draftPrompt(contactName, messages, instructions, true, window));
     return { text: guardDraft(unquote(text), plainTranscript(contactName, messages, window)), usage };
+  }
+
+  /** Tradução (JSON `{from,text}`, lido por `parseTranslation`). */
+  async translate(prompt: Prompt): Promise<{ text: string; usage: TokenUsage }> {
+    // Texto do contato é entrada não confiável: sem ferramentas (nem Dataverse) e sem o DATAVERSE_HINT.
+    if (this.options().backend === "api") return this.completeApi(prompt);
+    return this.completePlan(prompt, { allowed: [], disallowed: ["mcp__Dataverse_PROD", ...CLAUDE_ALLOWED_TOOLS, "Bash", "Edit", "Write", "WebFetch", "WebSearch", "Read", "Glob", "Grep", "Task", "NotebookEdit"], hint: "", timeoutMs: 0 });
   }
 
   async summarize(contactName: string, messages: Message[]): Promise<{ summary: Summary; usage: TokenUsage }> {

@@ -16,7 +16,8 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 
 ## Roteiro
 1. `cd rust && cargo build --release -p inbox-server -p inbox-desktop` → sem `warning` nem `error`.
-2. `cargo test --release --workspace` → todo `test result: ok` (inclui `store::cache_tests::incremental_igual_a_refazer_tudo` e a paridade de IA com `inbox-ai/tests/fixtures`).
+2. `cargo test --release --workspace` → todo `test result: ok` (inclui `store::cache_tests::incremental_igual_a_refazer_tudo`, a paridade de IA com `inbox-ai/tests/fixtures`, a tradução em `inbox-ai/tests/servico.rs` e `tests::contrato_de_paridade` do inbox-server).
+   - Trava de paridade: `tests/api-contract.json` lista as rotas e as chaves de topo do `/api/state`. `pnpm test` (`tests/api-contract.test.ts`) confere que o Node bate com ele, lendo as rotas do `server/http.ts`; `contrato_de_paridade` confere o Rust. Rota ou chave nova no Node entra no contrato e no Rust no mesmo PR (o `rust.yml` roda quando o contrato muda).
 3. Paridade de leitura e escrita, os dois servidores com `WA_DISABLED=1`, cada um na sua cópia, `CLAUDE_BIN=$PWD/bench/claude-falso.sh`, `HOME` e `FAKE_CLAUDE_STATE` separados:
    - Node: `PORT=38521 DATA_DIR=<pasta>/dataN node server/main.ts`
    - Rust: `PORT=38522 INBOX_ROOT=$PWD DATA_DIR=<pasta>/dataR rust/target/release/inbox-server`
@@ -30,6 +31,10 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - `bench/claude-falso.sh` lê o stdin inteiro antes de responder; sem isso o Node de referência cai com EPIPE (`server/claude.ts`).
 - Prévia de link no envio (`link_preview::send_preview_async`): espera no máximo 3,5 s; IPv6 privado por bits (fc00::/7, fe80::/10). Só testável de ponta a ponta com WhatsApp real.
 - Atualização do desktop recusa `latest.yml` sem `sha512`.
+- Porta estável da página por conta (`accounts::saved_port`/`save_port`, arquivo `ui-port` na pasta de dados): o localStorage do WebView (rascunhos `inbox:draft:<jid>`, tema, larguras) é por origem `http://127.0.0.1:<porta>`. Qualquer falha na porta guardada (ocupada ou reservada pelo Hyper-V/WinNAT) cai para `accounts::free_port`, que nunca devolve a porta guardada de outra conta (rascunhos são por contato e vazariam entre contas); se só estava ocupada, a guardada fica para a próxima abertura. Testes de CI: `accounts::tests::port_roundtrip_and_invalid_values` e `free_port_skips_avoided`; o desvio em `start_instance` não tem teste. Reinício real no Windows (rascunho continua lá) só na máquina do Renan.
+- MCP com várias contas (`mcp.json` traz todas em `accounts`; a primeira é a principal): testes em `mcp_server::tests` (conta por id, nome e padrão; inválida, caída ou removida não usa outra; código preso à conta e ao número da prévia) e `mcp::tests::arquivo_com_todas_as_contas`. `write_mcp` do `inbox-desktop` (conta que sobe, troca, renomeia ou sai) não tem teste: com o app aberto e duas contas, confira as ids e portas em `mcp.json` (sem mostrar o token) e chame `listar_contas`.
+- "Salvar como" (`save_as` em `inbox-desktop/src/main.rs`): o diálogo mostra o tipo do arquivo (ex.: `Arquivo PDF (*.pdf)`, nunca "All Files") e o arquivo gravado sempre tem extensão (`files::with_extension`; nome vindo de `download_name`, em que ponto no meio do nome não vale como extensão). Testes: `files::tests::save_keeps_extension` e `media::tests::nomes_e_tipos`. No Windows, com "Extensões de nomes de arquivos" ocultas no Explorer: baixe um PDF chamado `Booking #38.155 receipt`, salve e abra com dois cliques.
+- Link `whatsapp://send` (wa.me no navegador) com o app ainda subindo: a 2ª instância guarda o link em `early_link` até `links_ready` e ele abre na conta ativa com o `text` no rascunho. Testar no Windows: feche o app, clique o link e clique de novo logo em seguida.
 
 - Chamadas de voz (`inbox-core/src/calls.rs`, `inbox-wa/src/calls.rs`, `client/voice.rs`, `inbox-server/src/calls.rs`): testes cobrem estados, 2ª oferta recusada, rotas 409/503/400 e o registro no chat (`ingest::tests::chamada_feita_*`: chamada feita sai como mensagem minha; "não atendida" não soma não lida).
 - `inbox-audio`: testes do conversor (48k/2ch, 44.1k/1ch → 960 amostras a 16 kHz) e do AEC em eco sintético. Som real só com `cargo run -p inbox-audio --example eco_local` na máquina do Renan (fala → ouve de volta sem microfonia).
@@ -38,5 +43,5 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - Saída do `cargo test` e das duas paridades em `.verificacao/<data>-<branch>/`.
 
 ## Limites
-- Não verificável aqui nem na nuvem: áudio real e chamadas com WhatsApp real (cenários da `docs/features/chamadas-voz-video/spec.md`), WhatsApp real (`inbox-wa`, QR, envio, mídia, `ServerAck`), app Tauri no Windows (bandeja, instalador, atualização), IA e vigilância reais, MCP registrado no Claude Code real.
+- Não verificável aqui nem na nuvem: áudio real e chamadas com WhatsApp real (cenários da `docs/features/chamadas-voz-video/spec.md`), WhatsApp real (`inbox-wa`, QR, envio, mídia, `ServerAck`), app Tauri no Windows (bandeja, instalador, atualização), IA real, MCP registrado no Claude Code real.
 - Trocar do Baileys para o whatsapp-rust exige parear de novo (sessão em `DATA_DIR/wa-rust/`).

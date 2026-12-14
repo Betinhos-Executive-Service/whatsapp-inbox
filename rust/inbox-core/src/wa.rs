@@ -95,6 +95,11 @@ pub struct OutgoingFile {
     pub sticker: bool,
     pub view_once: bool,
     pub waveform: Option<Vec<u8>>,
+    /// Foto e vídeo: tamanho em pixels e miniatura JPEG, gerados pela tela; sem eles o celular
+    /// de quem recebe mostra a bolha cinza e sem proporção até baixar o arquivo.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub thumbnail: Option<Vec<u8>>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
@@ -310,7 +315,7 @@ pub fn event_channel() -> broadcast::Sender<WaEvent> {
 
 // ---- cliente
 
-/// Métodos públicos da classe WhatsApp usados por app.ts (e vigilância), mesmas semânticas.
+/// Métodos públicos da classe WhatsApp usados por app.ts, mesmas semânticas.
 /// Erros em português, prontos para a tela (sem conexão: `WA_NOT_CONNECTED_ERROR`).
 #[async_trait]
 pub trait WaClient: Send + Sync {

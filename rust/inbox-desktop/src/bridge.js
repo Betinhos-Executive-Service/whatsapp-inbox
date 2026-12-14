@@ -52,6 +52,20 @@
     onRemind: on("update:remind"),
   };
   Object.defineProperty(window, "desktop", { value: Object.freeze(desktop), enumerable: true });
+  // Links externos (target=_blank, Ctrl+clique, botão do meio) abrem no navegador padrão pelo app.
+  // Substitui o script de cliques do tauri-plugin-opener (desligado em main.rs), que não tem permissão nas contas.
+  const openLink = (e) => {
+    if (e.defaultPrevented || (e.type === "click" && e.button !== 0) || (e.type === "auxclick" && e.button !== 1)) return;
+    const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+    if (!a) return;
+    const url = new URL(a.href, location.href);
+    if (!/^https?:$/.test(url.protocol) || url.origin === location.origin) return;
+    if (e.type === "click" && a.target !== "_blank" && !e.ctrlKey && !e.shiftKey && !e.metaKey) return;
+    e.preventDefault();
+    call("app:open-url", url.href).catch((err) => console.error(err));
+  };
+  addEventListener("click", openLink);
+  addEventListener("auxclick", openLink);
   // Ctrl+1…9 troca de conta, de qualquer lugar da janela.
   addEventListener("keydown", (e) => {
     if (e.ctrlKey && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {

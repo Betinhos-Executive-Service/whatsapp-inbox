@@ -35,7 +35,7 @@ pub struct AppState {
     pub wa_disabled: bool,
     /// Cliente do WhatsApp (o `wa` do app.ts); `DisabledWa` com WA_DISABLED=1.
     pub wa: Arc<dyn WaClient>,
-    /// Recursos de IA (classificação, transcrição, resumo, agente, vigilância): ver `ai.rs`.
+    /// Recursos de IA (classificação, transcrição, resumo, agente): ver `ai.rs`.
     pub ai: Arc<Ai>,
     /// Registro do servidor MCP no Claude Code e arquivo de descoberta (porta e token).
     pub mcp: Arc<McpSetup>,

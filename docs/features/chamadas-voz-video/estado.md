@@ -41,9 +41,9 @@
 - Microfone fica no padrão do sistema; o seletor troca só a saída.
 - AEC: outro lado falando sem parar pode cortar a voz local (teste de ruído contínuo).
 - Atualizar a skill `verificar-rust` com o crate `inbox-audio` (no `verificacao-manter`).
-- Toast de chamada no Windows (`IncomingCall`) não some sozinho quando a chamada acaba; no Linux some pelo reenvio com o mesmo id. Toast ignora o horário de silêncio.
+- Toast de chamada no Windows (`scenario="incomingCall"`, XML próprio via crate `windows` após o merge da main) leva Tag = id da chamada e Group = conta e sai pelo `History` quando a chamada acaba (`toast::close_call`; não verificado no Windows real, só compilação no CI); no Linux some pelo reenvio com o mesmo id. Toast ignora o horário de silêncio.
 - Build local precisa de `cmake` e `libasound2-dev` (o CI já instala).
-- Revisão Opus (14/12/2026): corrigidos 1-6, 8, 10, 12; pendentes: remoção do toast `IncomingCall` no Windows (item 7: tauri-winrt-notification 0.8 não expõe tag/group, exigiria usar `windows` direto), corrida do `call_toasts` no desktop e AEC com `try_lock`/alocação na thread de áudio (`inbox-audio/src/lib.rs`).
+- Revisão Opus (14/12/2026): corrigidos 1-6, 8, 10, 12; item 7 (remoção do toast `IncomingCall` no Windows) resolvido no merge da main pelo toast WinRT com Tag/Group; pendentes: corrida do `call_toasts` no desktop e AEC com `try_lock`/alocação na thread de áudio (`inbox-audio/src/lib.rs`).
 - Assumido na spec: áudio no Rust com `cpal` + `sonora` (não o `fastframe-audio` do Zeus, que é git sem release e puxa PipeWire); 3 textos prontos no "Mensagem"; UI só mostra Ligar quando o backend anuncia `calls`.
 - Modelos: tarefas 1, 2, 4, 5 em Sonnet; 3 em Opus (áudio em tempo real); 6 com o Renan.
 - Desenho da chamada de vídeo (2º PR): a faixa no topo não tem tela grande; precisa de protótipo próprio.

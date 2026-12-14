@@ -1,0 +1,68 @@
+<!doctype html><meta charset=utf-8><style>
+*{box-sizing:border-box}
+.app{display:grid;grid-template-columns:190px 1fr;height:420px;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;background:var(--card);position:relative;font:13px var(--font-sans)}
+.list{position:relative;border-right:1px solid var(--border)}
+.chat{position:absolute;left:6px;right:6px;top:6px;height:50px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:8px;cursor:pointer}
+.chat.on{background:var(--secondary)}
+.av{width:30px;height:30px;border-radius:50%;background:var(--primary);opacity:.75;flex:none}
+.nm{flex:1;min-width:0}.nm b{display:block}.nm span{display:block;color:var(--muted-foreground);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bd{min-width:18px;height:18px;border-radius:9px;background:var(--primary);color:var(--primary-foreground);font:600 11px var(--font-sans);display:grid;place-items:center;transform:scale(0)}
+.conv{display:flex;flex-direction:column;min-width:0}
+.msgs{flex:1;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:10px}
+.in{display:flex;flex-direction:column;gap:6px}
+.b{max-width:72%;padding:7px 10px;border-radius:12px;background:var(--secondary);align-self:flex-start;transform-origin:left bottom}
+.b.me{align-self:flex-end;background:var(--primary);color:var(--primary-foreground);transform-origin:right bottom}
+.ph,.big{background:linear-gradient(135deg,var(--chart-1),var(--chart-3));border-radius:8px}
+.ph{display:block;width:150px;height:96px;border:0;padding:0;cursor:zoom-in}
+.cmp{display:flex;gap:8px;padding:8px;border-top:1px solid var(--border)}
+.cmp div{flex:1;border:1px solid var(--border);border-radius:16px;padding:6px 12px;color:var(--muted-foreground)}
+.ov{position:absolute;inset:0;background:rgba(0,10,30,.86);opacity:0;pointer-events:none;cursor:zoom-out}
+.big{position:absolute;display:none;transform-origin:0 0;cursor:zoom-out}
+.toast{position:absolute;top:10px;left:50%;margin-left:-110px;width:220px;padding:8px 12px;border-radius:10px;background:var(--foreground);color:var(--background);text-align:center;opacity:0;pointer-events:none}
+.bar{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.bar button,.cmp button{font:500 12px var(--font-sans);padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--secondary);color:var(--foreground);cursor:pointer;transition:transform .12s ease-out}
+.bar button:active,.cmp button:active{transform:scale(.96)}
+.cmp button{background:var(--primary);color:var(--primary-foreground);border:0;border-radius:16px}
+p.d{margin:0 0 8px;font:12px var(--font-sans);color:var(--muted-foreground)}
+</style>
+<p class="d" id="desc"></p>
+<div class="app">
+  <div class="list"></div>
+  <div class="conv"><div class="msgs"><div class="in"></div></div><div class="cmp"><div>Mensagem</div><button onclick="send()">Enviar</button></div></div>
+  <div class="ov"></div><div class="big"></div><div class="toast">Mensagem copiada</div>
+</div>
+<div class="bar"><button onclick="demo()">▶ Demonstração</button><button onclick="send()">Enviar</button><button onclick="recv()">Receber</button><button onclick="other()">Mensagem em outra conversa</button><button onclick="zoom()">Abrir imagem</button><button onclick="toast()">Aviso</button></div>
+<script>
+const C={"desc":"Fluida: 260 ms com desaceleração suave. O balão sobe do campo, a lista desliza e a imagem cresce a partir da miniatura.","d":260,"ease":"cubic-bezier(.23,1,.32,1)","easeOut2":"cubic-bezier(.4,0,.6,1)","shift":true,"from":"scale(.92)","list":340,"pop":0.4,"sw":"translateY(8px)","stag":25,"img":"zoom","toast":"translateY(-14px) scale(.96)"};
+const $=s=>document.querySelector(s),inn=$('.in');
+$('#desc').textContent=C.desc;
+const names=['Mariana','Carlos','João','Fernanda'],texts=['Bom dia! Confirmado para 14h.','Pode mandar a cotação?','Cheguei no aeroporto.','Obrigada!','Perfeito, combinado.','Qual o valor para Guarulhos?'];
+let order=[0,1,2,3],cur=0,n=0,busy=0;const un=[0,0,0,0];
+const chats=names.map((nm,i)=>{const e=document.createElement('div');e.className='chat';e.innerHTML='<i class="av"></i><div class="nm"><b>'+nm+'</b><span>'+texts[i]+'</span></div><i class="bd"></i>';e.onclick=()=>openChat(i);$('.list').append(e);return e});
+function place(){order.forEach((id,p)=>{const e=chats[id];e.style.transition='transform '+C.list+'ms '+C.ease;e.style.transform='translateY('+p*54+'px)';e.style.zIndex=p?0:1;e.classList.toggle('on',id===cur)})}
+function toTop(id){order=[id,...order.filter(x=>x!==id)];place()}
+function bubble(me,photo){const b=document.createElement('div');b.className='b'+(me?' me':'');if(photo)b.innerHTML='<button class="ph" onclick="zoom()"></button>';else b.textContent=texts[n++%texts.length];return b}
+function add(me,photo){const b=bubble(me,photo);inn.append(b);const h=b.offsetHeight+6;
+  if(C.shift)inn.animate([{transform:'translateY('+h+'px)'},{transform:'none'}],{duration:C.d,easing:C.ease});
+  b.animate([{opacity:0,transform:C.from},{opacity:1,transform:'none'}],{duration:C.d,easing:C.ease});
+  while(inn.children.length>6)inn.firstChild.remove();
+  chats[cur].querySelector('span').textContent=photo?'Foto':b.textContent;toTop(cur)}
+function send(){add(true)}function recv(){add(false)}
+function other(){const id=order.find(x=>x!==cur&&x!==order[0])??order[1];un[id]++;const bd=chats[id].querySelector('.bd');bd.textContent=un[id];bd.style.transform='none';
+  bd.animate([{transform:'scale('+C.pop+')'},{transform:'none'}],{duration:C.d,easing:C.ease});chats[id].querySelector('span').textContent=texts[n++%texts.length];toTop(id)}
+function openChat(id){if(id===cur)return;cur=id;un[id]=0;chats[id].querySelector('.bd').style.transform='scale(0)';place();
+  inn.animate([{opacity:1},{opacity:0}],{duration:C.d*.3}).onfinish=()=>{inn.replaceChildren(bubble(false),bubble(true),bubble(false));
+    [...inn.children].forEach((b,i)=>b.animate([{opacity:0,transform:C.sw},{opacity:1,transform:'none'}],{duration:C.d,easing:C.ease,delay:i*C.stag,fill:'backwards'}))}}
+function zoom(){const t=$('.ph');if(!t||busy)return;busy=1;const a=$('.app').getBoundingClientRect(),r=t.getBoundingClientRect(),big=$('.big'),ov=$('.ov');
+  const W=Math.min(a.width-90,400),H=W*.64,L=(a.width-W)/2,T=(a.height-H)/2,z=C.img==='zoom';
+  Object.assign(big.style,{width:W+'px',height:H+'px',left:L+'px',top:T+'px',display:'block'});
+  const k=[{opacity:z?1:0,transform:z?'translate('+(r.left-a.left-L)+'px,'+(r.top-a.top-T)+'px) scale('+r.width/W+','+r.height/H+')':'scale(.97)'},{opacity:1,transform:'none'}];
+  if(z)t.style.visibility='hidden';ov.style.pointerEvents='auto';
+  ov.animate([{opacity:0},{opacity:1}],{duration:C.d,fill:'forwards'});big.animate(k,{duration:C.d*1.2,easing:C.ease});
+  ov.onclick=big.onclick=()=>{ov.onclick=big.onclick=null;ov.style.pointerEvents='none';ov.animate([{opacity:1},{opacity:0}],{duration:C.d*.8,fill:'forwards'});
+    big.animate(k,{duration:C.d*.9,easing:C.easeOut2,direction:'reverse',fill:'forwards'}).onfinish=e=>{e.target.cancel();big.style.display='none';t.style.visibility='';busy=0}}}
+function toast(){const t=$('.toast'),k=[{opacity:0,transform:C.toast},{opacity:1,transform:'none'}];t.animate(k,{duration:C.d,easing:C.ease,fill:'forwards'}).onfinish=()=>setTimeout(()=>t.animate(k,{duration:C.d*.75,direction:'reverse',fill:'forwards',easing:'ease-in'}),1500)}
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function demo(){recv();await wait(900);send();await wait(900);add(false,true);await wait(900);other();await wait(1100);zoom();await wait(1500);$('.ov').onclick?.();await wait(900);toast();await wait(600);send()}
+place();[0,1,0].forEach(m=>inn.append(bubble(!!m)));setTimeout(demo,600);
+</script>

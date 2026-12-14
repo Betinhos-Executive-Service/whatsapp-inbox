@@ -221,10 +221,17 @@ pub fn served_type(mimetype: &str, file_name: Option<&str>) -> String {
     }
 }
 
+/// Igual ao `KNOWN_EXT` de `server/mime.ts`.
+pub const KNOWN_EXT: &[&str] = &[
+    ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".txt", ".csv", ".mp4", ".3gp", ".ogg", ".opus", ".mp3", ".m4a", ".aac", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".json", ".jfif", ".heic", ".mov", ".heif", ".jpe", ".m4v", ".oga", ".mpga", ".m4r", ".rtf", ".xlsm", ".xlsb",
+];
+
+/// Nome do arquivo baixado; sem extensão reconhecida ganha a do tipo, senão o Windows não sabe abrir.
 pub fn download_name(mimetype: &str, file_name: Option<&str>) -> String {
     let trimmed = file_name.map(inbox_core::js::js_trim).filter(|n| !n.is_empty());
     let base = trimmed.unwrap_or("arquivo");
-    if !extname(base).is_empty() {
+    // Ponto no nome ("Booking #38.155 receipt", "Booking.com") não é extensão: só vale a reconhecida.
+    if KNOWN_EXT.contains(&extname(base).to_lowercase().as_str()) {
         return base.to_string();
     }
     let ext = match inbox_core::js::js_trim(mimetype.split(';').next().unwrap_or("")).to_lowercase().as_str() {
@@ -239,6 +246,12 @@ pub fn download_name(mimetype: &str, file_name: Option<&str>) -> String {
         "audio/mp4" => ".m4a",
         "audio/aac" => ".aac",
         "application/pdf" => ".pdf",
+        "application/msword" => ".doc",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => ".docx",
+        "application/vnd.ms-excel" => ".xls",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => ".xlsx",
+        "application/vnd.ms-powerpoint" => ".ppt",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => ".pptx",
         _ => "",
     };
     format!("{base}{ext}")
@@ -255,7 +268,14 @@ mod tests {
         assert_eq!(album_kind("Video/MP4"), Some("video"));
         assert_eq!(served_type("application/octet-stream", Some("a.PDF")), "application/pdf");
         assert_eq!(download_name("image/png", Some("  ")), "arquivo.png");
-        assert_eq!(download_name("image/png", Some("x.bin")), "x.bin");
+        assert_eq!(download_name("image/png", Some("x.bin")), "x.bin.png");
+        assert_eq!(download_name("application/pdf", Some("Booking #38.155 receipt")), "Booking #38.155 receipt.pdf");
+        assert_eq!(download_name("application/pdf", Some("Recibo Booking.com")), "Recibo Booking.com.pdf");
+        assert_eq!(download_name("application/pdf", Some("fatura.PDF")), "fatura.PDF");
+        assert_eq!(download_name("audio/ogg; codecs=opus", Some("voz.opus")), "voz.opus");
+        assert_eq!(download_name("application/octet-stream", Some("planta.dwg")), "planta.dwg");
+        assert_eq!(download_name("application/msword", Some("Proposta 12.2026")), "Proposta 12.2026.doc");
+        assert_eq!(download_name("audio/ogg", Some("voz.oga")), "voz.oga");
         assert_eq!(media_file(Path::new("/m"), "a", "b", "image/jpeg").extension().unwrap(), "jpg");
     }
 }

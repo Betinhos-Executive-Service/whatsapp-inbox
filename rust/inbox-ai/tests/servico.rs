@@ -1,21 +1,13 @@
-//! Fachada `Ai` com um `Store` real em arquivo temporário e servidores falsos (nenhuma chamada externa),
-//! e o ciclo da vigilância com fontes falsas.
+//! Fachada `Ai` com um `Store` real em arquivo temporário e servidores falsos (nenhuma chamada externa).
 
 mod comum;
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use comum::*;
 use inbox_ai::pricing::TokenUsage;
 use inbox_ai::service::{Ai, AiHost, AiPrefs};
-use inbox_ai::vigilancia::dataverse::OsFonte;
-use inbox_ai::vigilancia::geo::{Geocodificar, Rotear};
-use inbox_ai::vigilancia::infleet::FrotaFonte;
-use inbox_ai::vigilancia::job::{ConfigVigilancia, DepsVigilancia, Enviador, EstadoAlertas, Redige, RegistrarUso, Vigilancia};
-use inbox_ai::vigilancia::mensagem::Redacao;
-use inbox_ai::vigilancia::tipos::{Avaliacao, CONFIG_REGRAS_PADRAO, Coord, Nivel, OsVigiada, Posicao, Rota};
 use inbox_core::Store;
 use inbox_core::inputs::IncomingMessage;
 use serde_json::{Value, json};
@@ -37,9 +29,6 @@ impl AiHost for Host {
     }
     async fn read_media(&self, _jid: &str, _id: &str) -> anyhow::Result<(Vec<u8>, String)> {
         anyhow::bail!("sem mídia no teste")
-    }
-    async fn ensure_mcp(&self, _bin: &std::path::Path) -> anyhow::Result<()> {
-        Ok(())
     }
 }
 
@@ -65,7 +54,7 @@ fn ai_com_conversa(nome: &str, prefs: AiPrefs) -> (Arc<Ai>, Arc<Host>, std::path
     (Arc::new(ai), host, dir)
 }
 
-const LIGADO: AiPrefs = AiPrefs { use_ai_classify: true, use_claude_agent: true, use_persona: true };
+const LIGADO: AiPrefs = AiPrefs { use_ai_classify: true, use_persona: true };
 
 fn resposta_jev(etiqueta: &str) -> Reply {
     reply_from(&json!({ "status": 200, "body": { "answers": {
@@ -164,115 +153,48 @@ async fn estado_da_ia_e_ajustes() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-// ---- vigilância: ciclo com fontes falsas
-
-struct Os(Vec<OsVigiada>);
-#[async_trait]
-impl OsFonte for Os {
-    async fn os_na_janela(&self, _agora: i64, _janela: f64) -> Result<Vec<OsVigiada>, String> {
-        Ok(self.0.clone())
-    }
-}
-struct Frota(HashMap<String, Posicao>);
-#[async_trait]
-impl FrotaFonte for Frota {
-    async fn frota(&self) -> Result<HashMap<String, Posicao>, String> {
-        Ok(self.0.clone())
-    }
-}
-struct Geo;
-#[async_trait]
-impl Geocodificar for Geo {
-    async fn localizar(&self, _e: &str) -> Result<Option<Coord>, String> {
-        Ok(Some(Coord { lat: -23.5505, lon: -46.6333 }))
-    }
-}
-struct Rota70;
-#[async_trait]
-impl Rotear for Rota70 {
-    async fn rota(&self, _o: Coord, _d: Coord) -> Option<Rota> {
-        Some(Rota { minutos: 70, km: 40.0, sem_transito: false })
-    }
-}
-struct Texto;
-#[async_trait]
-impl Redige for Texto {
-    async fn redigir(&self, av: &Avaliacao) -> Redacao {
-        Redacao { texto: format!("aviso {} {}", av.fatos.os, av.nivel.as_str()), usage: Some(TokenUsage { input_tokens: 10, output_tokens: 5, cached_tokens: 0 }), reserva: false, erro: None }
-    }
-}
-#[derive(Default)]
-struct Memoria(Mutex<HashMap<String, String>>);
-impl EstadoAlertas for Memoria {
-    fn nivel(&self, os_id: &str) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().get(os_id).cloned())
-    }
-    fn registrar(&self, os_id: &str, nivel: &str, _s: i64, _a: i64) -> Result<(), String> {
-        self.0.lock().unwrap().insert(os_id.into(), nivel.into());
-        Ok(())
-    }
-    fn limpar(&self, _antes: i64) -> Result<i64, String> {
-        Ok(0)
-    }
-}
-#[derive(Default)]
-struct Saida(Mutex<Vec<(String, String)>>);
-#[async_trait]
-impl Enviador for Saida {
-    async fn enviar(&self, jid: &str, texto: &str) -> Result<Option<String>, String> {
-        self.0.lock().unwrap().push((jid.into(), texto.into()));
-        Ok(Some("id".into()))
-    }
-    fn conectado(&self) -> bool {
-        true
-    }
-}
-
-fn vigilancia(ensaio: bool, saida: Arc<Saida>, usos: Arc<Mutex<Vec<(Option<TokenUsage>, bool)>>>) -> Arc<Vigilancia> {
-    let agora = 1_800_000_000_000i64;
-    let os = OsVigiada { id: "os1".into(), numero: Some("OS-1".into()), saida_at: agora + 20 * 60_000, endereco: Some("Hotel Unique".into()), cliente: Some("Ana".into()), passageiros: None, motorista: Some("João".into()), placa: Some("ABC1D23".into()) };
-    let pos = Posicao { placa: "ABC1D23".into(), lat: -23.4356, lon: -46.4731, endereco: Some("Guarulhos".into()), velocidade_kmh: 50.0, ignicao: true, fix_at: agora - 60_000, motorista: None };
-    let registrar: RegistrarUso = Arc::new(move |u, ok| usos.lock().unwrap().push((u, ok)));
-    let deps = DepsVigilancia {
-        dataverse: Arc::new(Os(vec![os])),
-        infleet: Arc::new(Frota(HashMap::from([("ABC1D23".to_string(), pos)]))),
-        geocodificador: Arc::new(Geo),
-        roteador: Arc::new(Rota70),
-        redator: Arc::new(Texto),
-        estado: Arc::new(Memoria::default()),
-        enviador: saida,
-        registrar_uso: Some(registrar),
-        log: Arc::new(|_| {}),
-        agora: Arc::new(move || agora),
-    };
-    Vigilancia::new(deps, ConfigVigilancia { grupo_jid: "grupo@g.us".into(), janela_min: 120.0, cadencia_min: 5.0, ensaio, regras: CONFIG_REGRAS_PADRAO })
-}
-
+/// Mesmo fluxo do teste "botão Traduzir" de `tests/translate.test.ts`, mais o envio e o idioma do contato.
 #[tokio::test]
-async fn ciclo_avisa_atraso_uma_vez_e_conta_o_uso() {
-    let saida = Arc::new(Saida::default());
-    let usos = Arc::new(Mutex::new(vec![]));
-    let v = vigilancia(false, saida.clone(), usos.clone());
-    let r = v.ciclo().await.unwrap();
-    assert_eq!(r.avaliadas.len(), 1);
-    assert_eq!(r.avaliadas[0].nivel, Nivel::Atraso);
-    assert!(r.avaliadas[0].embarque_localizado && r.avaliadas[0].posicao_conhecida);
-    assert_eq!(r.enviadas.len(), 1);
-    assert_eq!(saida.0.lock().unwrap()[0], ("grupo@g.us".to_string(), "aviso OS-1 atraso".to_string()));
-    assert_eq!(usos.lock().unwrap().len(), 1);
-    // Mesmo nível no ciclo seguinte: não repete o aviso.
-    let r2 = v.ciclo().await.unwrap();
-    assert!(r2.enviadas.is_empty());
-    assert_eq!(saida.0.lock().unwrap().len(), 1);
-}
+async fn traducao_sob_demanda_automatica_e_envio() {
+    let (mut ai, host, dir) = ai_com_conversa("traducao", LIGADO);
+    let agora = inbox_ai::js::now_ms();
+    for (id, texto) in [("EN1", "Hello, I need a car tomorrow at the airport please"), ("EN2", "Thanks for the booking, see you tomorrow at the hotel")] {
+        let m = IncomingMessage { chat_jid: JID.into(), id: id.into(), from_me: false, at: agora - 1000, text: texto.into(), kind: "text".into(), raw_jid: JID.into(), ..Default::default() };
+        ai.store.add_message(&m, false).unwrap();
+    }
+    // Sem IA configurada: o botão avisa e a automática não chama nada.
+    assert!(ai.translate_message(JID, "EN1").await.unwrap_err().to_string().contains("Configure a IA"));
+    ai.store.set_setting("deepseek_api_key", Some("ds-key")).unwrap();
+    let corpo = |from: &str, text: &str| reply_from(&json!({ "status": 200, "body": { "choices": [{ "message": { "content": json!({ "from": from, "text": text }).to_string() } }], "usage": { "prompt_tokens": 50, "completion_tokens": 20 } } }));
+    let fake = fake(vec![corpo("en", "Olá, preciso de um carro amanhã no aeroporto"), corpo("en", "Obrigado pela reserva"), corpo("pt", "Good morning, the driver is confirmed")]).await;
+    Arc::get_mut(&mut ai).unwrap().deepseek.endpoint = format!("{}/chat/completions", fake.base);
 
-#[tokio::test]
-async fn ciclo_em_ensaio_nao_envia() {
-    let saida = Arc::new(Saida::default());
-    let usos = Arc::new(Mutex::new(vec![]));
-    let v = vigilancia(true, saida.clone(), usos);
-    let r = v.ciclo().await.unwrap();
-    assert!(r.ensaio);
-    assert_eq!(r.avaliadas.len(), 1);
-    assert!(saida.0.lock().unwrap().is_empty(), "ensaio nunca envia ao grupo");
+    assert!(ai.translate_message(JID, "m1").await.unwrap_err().to_string().contains("Só mensagens recebidas com texto ou legenda"));
+    let r = ai.translate_message(JID, "EN1").await.unwrap();
+    assert_eq!(r, json!({ "from": "en", "text": "Olá, preciso de um carro amanhã no aeroporto" }));
+    // Do cache na segunda vez: sem nova chamada.
+    ai.translate_message(JID, "EN1").await.unwrap();
+    assert_eq!(fake.requests().len(), 1);
+    let pedido = fake.requests()[0]["body"].clone();
+    assert_eq!(pedido["response_format"], json!({ "type": "json_object" }));
+    assert_eq!(pedido["messages"][1]["content"], "Hello, I need a car tomorrow at the airport please");
+    assert!(pedido["messages"][0]["content"].as_str().unwrap().starts_with("Você traduz mensagens de WhatsApp. Traduza para português."));
+
+    // Automática: a conversa segue a opção geral (ligada por padrão).
+    let chat = ai.store.get_chat(JID).unwrap().unwrap();
+    let en2 = ai.store.get_message(JID, "EN2").unwrap().unwrap();
+    ai.auto_translate(&chat, &en2, true).await;
+    assert_eq!(ai.cached_translations(JID).await, json!({ "EN1": { "from": "en", "text": "Olá, preciso de um carro amanhã no aeroporto" }, "EN2": { "from": "en", "text": "Obrigado pela reserva" } }));
+    let eventos: Vec<Value> = host.eventos.lock().unwrap().iter().filter(|(e, _)| e == "translation").map(|(_, v)| v.clone()).collect();
+    assert_eq!(eventos.len(), 3);
+    assert_eq!(eventos[2], json!({ "chatJid": JID, "id": "EN2", "from": "en", "text": "Obrigado pela reserva" }));
+
+    // Envio: contato escreve em inglês; o campo traduz o português para ele.
+    assert_eq!(ai.chat_language(JID), ("en".to_string(), false));
+    assert_eq!(ai.translate_outgoing(JID, "Bom dia, o motorista está confirmado").await.unwrap(), json!({ "to": "en", "text": "Good morning, the driver is confirmed" }));
+    let uso = serde_json::to_value(ai.usage(None, Some("deepseek")).unwrap()).unwrap();
+    assert_eq!(uso["byKind"][0]["kind"], "traduzir");
+    assert_eq!(uso["byKind"][0]["calls"], 3);
+    assert_eq!(ai.state_fragment()["translate"]["lang"], "pt");
+    std::fs::remove_dir_all(dir).ok();
 }

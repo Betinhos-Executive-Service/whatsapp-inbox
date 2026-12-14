@@ -1,6 +1,6 @@
-// Gera os esperados da paridade Rust x TS da camada de IA e vigilância.
+// Gera os esperados da paridade Rust x TS da camada de IA.
 // Uso: node bench/ai-fixtures.ts   (Node 26; escreve rust/inbox-ai/tests/fixtures/ai-cases.json e ai-expected.json)
-// Nenhuma chamada real: Jev, Anthropic e o redator falam com um servidor local; DeepSeek e Groq usam um fetch falso.
+// Nenhuma chamada real: Jev e Anthropic falam com um servidor local; DeepSeek e Groq usam um fetch falso.
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import http from "node:http";
@@ -47,8 +47,6 @@ const { Jev } = await import("../server/jev.ts");
 const { DeepSeekAI, deepseekOptionsSchema } = await import("../server/deepseek.ts");
 const { ClaudePlanAI, claudeOptionsSchema } = await import("../server/claude.ts");
 const { transcribeAudio, GROQ_TRANSCRIBE_MODEL } = await import("../server/groq.ts");
-const reg = await import("../server/vigilancia/regras.ts");
-const msg = await import("../server/vigilancia/mensagem.ts");
 
 // ---- entradas compartilhadas
 const jid = "5511999990000@s.whatsapp.net";
@@ -216,58 +214,9 @@ for (const [name, mime, status, body] of [
 }
 (out.groqMeta as unknown) = { model: GROQ_TRANSCRIBE_MODEL, cacheName: createHash("sha256").update(`${jid}|AUD1`).digest("hex").slice(0, 32) };
 
-// ---- Vigilância (funções puras e redator)
-const cfg = { margemMin: 10, rotaAteMin: 60, paradoAteMin: 30, paradoDistKm: 1, paradoMin: 10, semSinalMin: 10 };
-const agora = AGORA;
-const osBase = { id: "guid-1", numero: "OS-1234", endereco: "Hotel Unique, São Paulo", cliente: "Ana Souza", passageiros: "Ana e Beto", motorista: "João", placa: "ABC1D23" };
-const osVars = [{}, { motorista: null }, { placa: "" }, { motorista: "", placa: null, numero: null, endereco: null, cliente: null, passageiros: null }];
-const saidas = [-5, 20, 45, 120];
-const embarque = { lat: -23.5505, lon: -46.6333 };
-const pos = (extra = {}) => ({ placa: "ABC1D23", lat: -23.5505, lon: -46.6333, endereco: "Av. Paulista, 1000", velocidadeKmh: 40, ignicao: true, fixAt: agora - 60_000, motorista: "João", ...extra });
-const posVars = [null, pos(), pos({ lat: -23.4356, lon: -46.4731, endereco: null }), pos({ fixAt: agora - 25 * 60_000 }), pos({ lat: -23.4356, lon: -46.4731, velocidadeKmh: 0, ignicao: false }), pos({ lat: -23.4356, lon: -46.4731, fixAt: agora - 25 * 60_000, endereco: "Rod. Ayrton Senna, km 20" })];
-const rotaVars = [null, { minutos: 25, km: 18.4, semTransito: false }, { minutos: 70, km: 40.2, semTransito: true }, { minutos: 15, km: 9.9, semTransito: false }];
-const paradaVars = [null, { lat: -23.4356, lon: -46.4731, desdeAt: agora - 16 * 60_000 }];
-const avaliar: unknown[] = [];
-const avaliarCases: unknown[] = [];
-for (const ov of osVars) for (const s of saidas) for (const p of posVars) for (const r of rotaVars) for (const pa of paradaVars) {
-  const input = { os: { ...osBase, ...ov, saidaAt: agora + s * 60_000 }, posicao: p, rota: r, embarque: p ? embarque : null, parada: pa, agora, cfg };
-  const av = reg.avaliar(input as never);
-  avaliarCases.push(input);
-  avaliar.push({ av, template: msg.templateReserva(av) });
-}
-const niveis = [null, "ok", "sem_programacao", "sem_sinal", "parado", "atraso", "atencao"];
-const deveEnviar = niveis.flatMap((a) => niveis.slice(1).map((b) => ({ anterior: a, atual: b, envia: reg.deveEnviar(a as never, b as never) })));
-const pontos = [[-23.5505, -46.6333], [-23.4356, -46.4731], [-22.9068, -43.1729], [0, 0], [-23.5505, -46.6333]];
-const distancias = pontos.flatMap((a) => pontos.map((b) => ({ a, b, km: reg.distanciaKm({ lat: a[0], lon: a[1] }, { lat: b[0], lon: b[1] }) })));
-const paradas = [undefined, { lat: -23.5, lon: -46.6, desdeAt: agora - 600_000 }].flatMap((ant) =>
-  [pos({ velocidadeKmh: 0, ignicao: false, lat: -23.5, lon: -46.6 }), pos({ velocidadeKmh: 0, ignicao: false, lat: -23.5001, lon: -46.6 }), pos({ velocidadeKmh: 0, ignicao: false, lat: -23.51, lon: -46.6 }), pos({ velocidadeKmh: 5, ignicao: false, lat: -23.5, lon: -46.6 }), pos({ velocidadeKmh: 0, ignicao: true, lat: -23.5, lon: -46.6 })].map((atual) => ({ anterior: ant ?? null, atual, resultado: reg.marcarParada(ant as never, atual as never) })),
-);
-out.vigilancia = { avaliar, deveEnviar, distancias, paradas, hora: [agora, agora + 3 * 3600_000, 1_700_000_000_000].map((t) => ({ t, texto: msg.hora(t) })) };
-
-// Redator: um aviso de cada nível + respostas problemáticas
-const redator = new msg.Redator(() => "sk-ant-test");
-const redInputs: unknown[] = [];
-const porNivel = new Map<string, unknown>();
-avaliar.forEach((a, i) => {
-  const nivel = (a as { av: { nivel: string } }).av.nivel;
-  if (!porNivel.has(nivel)) porNivel.set(nivel, i);
-});
-for (const i of porNivel.values()) redInputs.push(i);
-for (const i of redInputs as number[]) {
-  const av = (avaliar[i] as { av: unknown }).av;
-  await run("redator", `ok ${(av as { nivel: string }).nivel}`, [anthOk("*⚠️ Risco de atraso — OS-1234*\n• Cliente: Ana")], () => redator.redigir(av as never));
-}
-const avRed = (avaliar[redInputs[0] as number] as { av: unknown }).av;
-await run("redator", "recusa", [{ status: 200, body: { ...anthOk("x").body, stop_reason: "refusal" } }], () => redator.redigir(avRed as never));
-await run("redator", "vazio", [anthOk(" ")], () => redator.redigir(avRed as never));
-await run("redator", "longo", [anthOk(Array.from({ length: 13 }, (_, i) => `linha ${i}`).join("\n"))], () => redator.redigir(avRed as never));
-await run("redator", "erro 401", [anthErr(401, "authentication_error", "invalid x-api-key")], () => redator.redigir(avRed as never));
-await run("redator", "sem chave", [], () => new msg.Redator(() => null).redigir(avRed as never));
-out.redatorInputs = redInputs.map((i) => ({ index: i }));
-
 const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "rust", "inbox-ai", "tests", "fixtures");
 mkdirSync(dir, { recursive: true });
-writeFileSync(join(dir, "ai-cases.json"), JSON.stringify({ ...cases, avaliar: avaliarCases, redator: redInputs }, null, 1));
+writeFileSync(join(dir, "ai-cases.json"), JSON.stringify(cases, null, 1));
 writeFileSync(join(dir, "ai-expected.json"), JSON.stringify(out, null, 1));
 server.close();
 const resumo = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Array.isArray(v) ? v.length : "obj"]));

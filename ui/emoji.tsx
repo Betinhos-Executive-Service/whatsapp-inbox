@@ -1,3 +1,4 @@
+import { exitAttrs, Exit, useClosing } from "./exit.tsx";
 import { Car, Clock, Coffee, Flag, Heart, Lightbulb, PawPrint, Smile, Trophy, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { Emoji, EmojiCategory } from "./emoji-data.ts";
@@ -92,6 +93,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
   const body = useRef<HTMLDivElement>(null);
   const sections = useRef(new Map<string, HTMLElement>());
   const catalog = useEmojiData(true);
+  const closing = useClosing();
 
   const groups = useMemo(() => {
     if (!catalog) return [];
@@ -172,7 +174,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
   );
 
   return (
-    <div className="emoji-picker" role="dialog" aria-label="Emojis">
+    <div className="emoji-picker" role="dialog" aria-label="Emojis" {...exitAttrs(closing)}>
       <nav className="emoji-picker__tabs" aria-label="Categorias de emoji">
         {groups.map((g) => {
           const Icon = ICONS[g.id];
@@ -260,7 +262,7 @@ export function EmojiButton({ disabled, onPick, onClose }: { disabled: boolean; 
         onClick={() => (open ? close() : setOpen(true))}
         icon={<Smile size={18} aria-hidden />}
       />
-      {open && <EmojiPicker onPick={onPick} onClose={close} />}
+      <Exit value={open}>{() => <EmojiPicker onPick={onPick} onClose={close} />}</Exit>
     </span>
   );
 }

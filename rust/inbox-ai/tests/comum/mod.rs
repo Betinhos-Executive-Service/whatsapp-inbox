@@ -3,7 +3,6 @@
 
 use std::sync::{Arc, Mutex};
 
-pub mod entrada;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};

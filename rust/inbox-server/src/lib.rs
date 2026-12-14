@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use inbox_core::Store;
@@ -21,6 +22,7 @@ mod link_preview;
 pub mod mcp;
 pub mod mcp_server;
 mod media;
+pub use media::KNOWN_EXT;
 mod photos;
 pub mod prefs;
 pub mod routes;
@@ -122,7 +124,7 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
     let (events, _) = broadcast::channel(1024);
     let wa = app::make_wa(config.wa_disabled, &store, &config.data_dir, config.audio.clone());
     let mcp = Arc::new(ai::McpSetup { entry: config.mcp_entry.clone(), file: config.mcp_file.clone() });
-    let (ai, host) = ai::create(&store, &config.data_dir, &events, &wa, config.wa_disabled, &mcp);
+    let (ai, host) = ai::create(&store, &config.data_dir, &events, &wa, config.wa_disabled);
     let state = Arc::new(app::AppState {
         store: store.clone(),
         port,
@@ -146,11 +148,6 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
         let s = state.clone();
         tokio::spawn(async move { events::fire_reminders(&s).await });
     }
-    // Vigilância de viagens: sobe se estiver ativa e configurada (falha só vira aviso).
-    {
-        let ai = state.ai.clone();
-        tokio::spawn(async move { ai.montar_vigilancia().await });
-    }
     if !config.wa_disabled && state.wa.enabled() {
         let wa = state.wa.clone();
         tokio::spawn(async move {
@@ -163,11 +160,26 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
     let (wa, ai) = (state.wa.clone(), state.ai.clone());
     let router = http::router(state.clone());
     let done = tokio::spawn(async move {
-        let _ = axum::serve(listener, router)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
-            .await;
+        // O SSE (/api/events) nunca termina sozinho: sem prazo, o desligamento gracioso esperaria a
+        // página fechar a conexão para sempre e o "Sair" travaria. Depois do aviso, 3 s e corta.
+        let (asked, deadline) = oneshot::channel::<()>();
+        let serve = axum::serve(listener, router).with_graceful_shutdown(async move {
+            let _ = stopped.await;
+            let _ = asked.send(());
+        });
+        // O prazo precisa correr dentro do select: o handler de um braço só roda depois de os outros
+        // futuros (o `serve`) serem descartados, então um sleep ali viraria só espera extra.
+        let prazo = async move {
+            if deadline.await.is_ok() {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            _ = std::future::IntoFuture::into_future(serve) => {}
+            _ = prazo => {}
+        }
         for t in &tasks {
             t.abort();
         }
@@ -184,7 +196,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     println!("WhatsApp Inbox em http://127.0.0.1:{}", running.port);
     // Deixa o servidor MCP achar esta execução (porta e token); o arquivo some ao fechar.
     let file = mcp_file;
-    let info = mcp::McpInfo { port: running.port, token: running.token.clone(), account: "dev".into(), pid: std::process::id() };
+    let info = mcp::McpInfo { port: running.port, token: running.token.clone(), account: "dev".into(), pid: std::process::id(), accounts: Vec::new() };
     if let Err(e) = mcp::write_file(&file, &info) {
         eprintln!("[mcp] não consegui gravar {}: {e}", file.display());
     }
@@ -192,4 +204,85 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     mcp::remove_file(&file);
     running.shutdown().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// "Sair" do desktop: com a página ligada ao SSE, a parada termina em poucos segundos.
+    #[tokio::test]
+    async fn shutdown_with_open_sse() {
+        let dir = std::env::temp_dir().join(format!("inbox-shutdown-{}", std::process::id()));
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None };
+        let running = start(cfg).await.unwrap();
+        let mut sse = tokio::net::TcpStream::connect(("127.0.0.1", running.port)).await.unwrap();
+        sse.write_all(format!("GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", running.port).as_bytes()).await.unwrap();
+        let mut head = [0u8; 64];
+        let n = sse.read(&mut head).await.unwrap();
+        assert!(String::from_utf8_lossy(&head[..n]).starts_with("HTTP/1.1 200"));
+        let stopped = tokio::time::timeout(Duration::from_secs(8), running.shutdown()).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(stopped.is_ok(), "a parada ficou presa no SSE aberto");
+    }
+
+    /// Pedido HTTP/1.1 cru (o servidor não tem cliente HTTP nas dependências): devolve status e corpo.
+    async fn call(port: u16, method: &str, path: &str) -> (u16, String) {
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let body = if method == "GET" { "" } else { "{}" };
+        let req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        if path == "/api/events" {
+            // SSE não termina: basta o cabeçalho.
+            let mut head = [0u8; 64];
+            let n = s.read(&mut head).await.unwrap();
+            raw.extend_from_slice(&head[..n]);
+        } else {
+            tokio::time::timeout(Duration::from_secs(20), s.read_to_end(&mut raw)).await.expect("rota demorou demais").unwrap();
+        }
+        let text = String::from_utf8_lossy(&raw).into_owned();
+        let status = text.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+        (status, text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default())
+    }
+
+    /// Trava de paridade: as rotas e as chaves de topo do `/api/state` de `tests/api-contract.json` (o mesmo
+    /// contrato que `tests/api-contract.test.ts` confere no Node). Rota do Node que falta aqui quebra este teste.
+    #[tokio::test]
+    async fn contrato_de_paridade() {
+        let contract: serde_json::Value = serde_json::from_str(include_str!("../../../tests/api-contract.json")).unwrap();
+        let dir = std::env::temp_dir().join(format!("inbox-contrato-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None };
+        let running = start(cfg).await.unwrap();
+        let port = running.port;
+        let (status, body) = call(port, "GET", "/api/state").await;
+        assert_eq!(status, 200);
+        let state: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let keys: Vec<&str> = state.as_object().unwrap().keys().map(String::as_str).collect();
+        let expected: Vec<&str> = contract["stateKeys"].as_array().unwrap().iter().map(|k| k.as_str().unwrap()).collect();
+        assert_eq!(keys, expected, "chaves de topo do /api/state diferentes do contrato");
+        let mut missing = Vec::new();
+        for route in contract["routes"].as_array().unwrap() {
+            let route = route.as_str().unwrap();
+            let (method, path) = route.split_once(' ').unwrap();
+            // Registrar/remover o MCP roda o `claude mcp add/remove` de verdade: no PC do Renan, chamar a rota aqui
+            // apagaria o registro real. Só confere que o roteador as conhece.
+            if path.starts_with("/api/mcp/") && method == "POST" {
+                if !include_str!("routes.rs").contains(&format!("\"{path}\"")) {
+                    missing.push(route.to_string());
+                }
+                continue;
+            }
+            let url = path.replace(":jid", "5511900000000%40s.whatsapp.net").replace(":id", "X1");
+            let (status, body) = call(port, method, &url).await;
+            if status == 0 || (status == 404 && body.contains("Rota não encontrada")) || body.contains("Rota de IA desconhecida") {
+                missing.push(route.to_string());
+            }
+        }
+        running.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(missing.is_empty(), "rotas do contrato que o servidor Rust não atende: {missing:?}");
+    }
 }

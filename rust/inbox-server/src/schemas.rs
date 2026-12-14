@@ -88,6 +88,8 @@ pub fn chat_patch(v: &Value) -> V<PatchIn> {
     p.muted_until = o.null_num("mutedUntil", n().int().positive())?.map(|x| x.map(|f| f as i64));
     p.snoozed_until = o.null_num("snoozedUntil", n().int().positive())?.map(|x| x.map(|f| f as i64));
     p.auto_transcribe = o.null_enum("autoTranscribe", &["on", "off"])?;
+    p.auto_translate = o.null_enum("autoTranslate", &["on", "off"])?;
+    p.translate_lang = o.null_enum("translateLang", &LANGUAGE_CODES)?;
     p.marked_unread = o.opt_bool("markedUnread")?;
     Ok(PatchIn { patch: p, note })
 }
@@ -248,12 +250,26 @@ pub struct FileIn {
     pub mimetype: String,
     pub data: String,
     pub caption: Option<String>,
+    /// Foto e vídeo: prévia gerada pela tela (pixels, miniatura JPEG em base64, duração do vídeo).
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub thumbnail: Option<String>,
+    pub seconds: Option<f64>,
+}
+
+/// Campos de prévia de foto/vídeo, opcionais; o mesmo formato no envio solto e no álbum.
+fn preview_in(o: &Obj<'_>) -> V<(Option<u32>, Option<u32>, Option<String>, Option<f64>)> {
+    let px = || n().int().positive().max(100_000.0);
+    let width = o.opt_num("width", px())?.map(|x| x as u32);
+    let height = o.opt_num("height", px())?.map(|x| x as u32);
+    let thumbnail = o.opt_str("thumbnail", s().min(1).max(200_000))?;
+    let seconds = o.opt_num("seconds", n().positive().max(86400.0))?;
+    Ok((width, height, thumbnail, seconds))
 }
 
 pub struct SendMediaIn {
     pub file: FileIn,
     pub ptt: Option<bool>,
-    pub seconds: Option<f64>,
     pub view_once: Option<bool>,
     pub quoted_id: Option<String>,
     pub waveform: Option<Vec<u8>>,
@@ -267,7 +283,7 @@ pub fn send_media(v: &Value) -> V<SendMediaIn> {
     let data = o.str("data", s().min(1))?;
     let caption = o.opt_str("caption", s().max(4096))?;
     let ptt = o.opt_bool("ptt")?;
-    let seconds = o.opt_num("seconds", n().positive().max(86400.0))?;
+    let (width, height, thumbnail, seconds) = preview_in(&o)?;
     let view_once = o.opt_bool("viewOnce")?;
     let quoted_id = o.opt_str("quotedId", s().min(1).max(200))?;
     let waveform = match o.arr("waveform")? {
@@ -290,7 +306,7 @@ pub fn send_media(v: &Value) -> V<SendMediaIn> {
         }
     };
     let sticker = o.opt_bool("sticker")?;
-    Ok(SendMediaIn { file: FileIn { file_name, mimetype, data, caption }, ptt, seconds, view_once, quoted_id, waveform, sticker })
+    Ok(SendMediaIn { file: FileIn { file_name, mimetype, data, caption, width, height, thumbnail, seconds }, ptt, view_once, quoted_id, waveform, sticker })
 }
 
 pub fn album(v: &Value) -> V<(Vec<FileIn>, Option<String>)> {
@@ -299,11 +315,16 @@ pub fn album(v: &Value) -> V<(Vec<FileIn>, Option<String>)> {
     let mut files = Vec::new();
     for item in list {
         let f = object(item)?;
+        let (width, height, thumbnail, seconds) = preview_in(&f)?;
         files.push(FileIn {
             file_name: f.str("fileName", s().trim().min(1).max(255))?,
             mimetype: f.str("mimetype", s().trim().min(1).max(128))?,
             data: f.str("data", s().min(1))?,
             caption: f.opt_str("caption", s().max(4096))?,
+            width,
+            height,
+            thumbnail,
+            seconds,
         });
     }
     arr_len(list.len(), 2, Some("Álbum precisa de pelo menos 2 fotos ou vídeos."), 32, Some("Álbum leva no máximo 32 itens."))?;
@@ -500,10 +521,6 @@ pub fn ai_instructions(v: &Value) -> V<Option<String>> {
     }
 }
 
-pub fn agent_step(v: &Value) -> V<String> {
-    object(v)?.enumv("step", &["analisar", "agendar"])
-}
-
 pub fn draft(v: &Value) -> V<String> {
     Ok(object(v)?.opt_str("text", s().max(10000))?.unwrap_or_default())
 }
@@ -518,6 +535,8 @@ pub struct SettingsIn {
     pub auto_summarize: Option<bool>,
     pub auto_classify: Option<bool>,
     pub classify_provider: Option<String>,
+    pub translate_lang: Option<String>,
+    pub auto_translate: Option<bool>,
 }
 
 fn prefs_partial(v: &Value) -> V<serde_json::Map<String, Value>> {
@@ -543,7 +562,19 @@ fn prefs_partial(v: &Value) -> V<serde_json::Map<String, Value>> {
     if let Some(t) = o.opt_enum("theme", &["system", "light", "dark"])? {
         out.insert("theme".into(), Value::String(t));
     }
-    for k in ["useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona", "useClaudeAgent"] {
+    let styles: [(&str, &[&str]); 5] = [
+        ("uiStyle", &["classic", "minimal", "glass"]),
+        ("accent", &["blue", "green", "purple", "orange", "graphite"]),
+        ("textSize", &["small", "normal", "large"]),
+        ("density", &["comfortable", "compact"]),
+        ("corners", &["rounded", "square"]),
+    ];
+    for (k, allowed) in styles {
+        if let Some(t) = o.opt_enum(k, allowed)? {
+            out.insert(k.into(), Value::String(t));
+        }
+    }
+    for k in ["reduceMotion", "useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona"] {
         if let Some(b) = o.opt_bool(k)? {
             out.insert(k.into(), Value::Bool(b));
         }
@@ -568,31 +599,21 @@ pub fn settings(v: &Value) -> V<SettingsIn> {
         auto_summarize: o.opt_bool("autoSummarize")?,
         auto_classify: o.opt_bool("autoClassify")?,
         classify_provider: o.opt_enum("classifyProvider", &["jev", "deepseek"])?,
+        translate_lang: o.opt_enum("translateLang", &LANGUAGE_CODES)?,
+        auto_translate: o.opt_bool("autoTranslate")?,
     })
 }
 
-/// Corpo de `PUT /api/vigilancia`: só valida (a regra em si fica atrás do gancho de IA/vigilância).
-pub fn vigilancia(v: &Value) -> V<()> {
+/// Códigos aceitos (a ordem de `inbox_ai::translate::LANGUAGES`).
+const LANGUAGE_CODES: [&str; 10] = {
+    let l = inbox_ai::translate::LANGUAGES;
+    [l[0].0, l[1].0, l[2].0, l[3].0, l[4].0, l[5].0, l[6].0, l[7].0, l[8].0, l[9].0]
+};
+
+/// Corpo de `POST /api/translate`: `{ jid, text }` (texto aparado, até 4000).
+pub fn translate(v: &Value) -> V<(String, String)> {
     let o = object(v)?;
-    o.opt_bool("ativa")?;
-    o.null_str("grupoJid", Str { trim: true, re: Some((r"^[^@\s]+@g\.us$", Some("Escolha um grupo."))), ..s() })?;
-    o.opt_num("margemMin", n().int().min(1.0).max(120.0))?;
-    o.opt_num("janelaMin", n().int().min(30.0).max(360.0))?;
-    o.opt_num("cadenciaMin", n().int().min(1.0).max(30.0))?;
-    o.opt_bool("ensaio")?;
-    if let Some(Some(url)) = o.null_str("dvEnvironmentUrl", s().trim())? {
-        // z.string().url(): endereço que o `new URL` aceita; depois a regra do https.
-        if url::Url::parse(&url).is_err() {
-            return Err(bad("Invalid URL"));
-        }
-        if !url.starts_with("https://") {
-            return Err(bad("Use https."));
-        }
-    }
-    for k in ["dvTenantId", "dvClientId", "dvClientSecret", "infleetToken", "tomtomKey"] {
-        o.null_str(k, s().trim().min(3).max(500))?;
-    }
-    Ok(())
+    Ok((o.str("jid", s().min(1).max(200))?, o.str("text", s().trim().min(1).max(4000))?))
 }
 
 /// Corpo de `POST /api/calls/:id/reject`: texto opcional enviado no chat junto com a recusa.
@@ -652,5 +673,15 @@ mod tests {
         assert_eq!(call_device(&json!({"id":null})).unwrap(), None);
         assert!(call_device(&json!({})).is_err());
         assert!(call_device(&json!({"id":""})).is_err());
+    }
+
+    #[test]
+    fn prefs_de_aparencia_passam_e_invalidas_falham() {
+        let ok = prefs_partial(&json!({"uiStyle":"glass","accent":"graphite","textSize":"small","density":"compact","corners":"square","reduceMotion":true})).unwrap();
+        assert_eq!(ok["uiStyle"], "glass");
+        assert_eq!(ok["reduceMotion"], true);
+        assert_eq!(ok.len(), 6);
+        assert!(prefs_partial(&json!({"uiStyle":"neon"})).is_err());
+        assert!(prefs_partial(&json!({"density":"x"})).is_err());
     }
 }

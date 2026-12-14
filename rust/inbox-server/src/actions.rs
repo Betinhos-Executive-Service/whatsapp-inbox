@@ -458,6 +458,12 @@ pub async fn save_settings(app: &Shared, s: crate::schemas::SettingsIn) -> R<()>
     if let Some(p) = &s.classify_provider {
         st.set_setting("classify_provider", Some(p))?;
     }
+    if let Some(l) = &s.translate_lang {
+        st.set_setting("translate_lang", Some(l))?;
+    }
+    if let Some(b) = s.auto_translate {
+        st.set_setting("auto_translate", Some(flag(b)))?;
+    }
     app.broadcast("state", &app.public_state());
     Ok(())
 }

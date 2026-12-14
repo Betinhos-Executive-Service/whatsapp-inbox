@@ -1,6 +1,6 @@
 ---
 name: verificar-servidor
-description: "Verifica o servidor local do WhatsApp Inbox (API HTTP, banco SQLite, IA, MCP, voucher, vigilância) e os scripts de build: typecheck, testes e subida sem WhatsApp. Use após mudar server/**, tests/**, scripts/**, voucher/** ou package.json."
+description: "Verifica o servidor local do WhatsApp Inbox (API HTTP, banco SQLite, IA, MCP, voucher) e os scripts de build: typecheck, testes e subida sem WhatsApp. Use após mudar server/**, tests/**, scripts/**, voucher/** ou package.json."
 ---
 # Verificar servidor
 
@@ -9,7 +9,7 @@ description: "Verifica o servidor local do WhatsApp Inbox (API HTTP, banco SQLit
 
 ## Preparar ambiente
 - `pnpm install --frozen-lockfile` (worktree novo não tem `node_modules`).
-- Sem `.env.local`: nenhuma chave de IA, Dataverse ou Infleet é usada.
+- Sem `.env.local`: nenhuma chave de IA é usada.
 
 ## Roteiro
 1. `pnpm typecheck` → sai sem saída e código 0.
@@ -26,12 +26,12 @@ description: "Verifica o servidor local do WhatsApp Inbox (API HTTP, banco SQLit
 - Patch do Baileys (`patches/@whiskeysockets__baileys@7.0.0-rc14.patch`): fila offline pedida em lotes até o aviso de fim, chaves já no 1º recibo de reenvio, migração Número→LID que junta as sessões e gravação atômica dos arquivos de chave. Coberto em `tests/baileys-patch.test.ts`, com criptografia em memória e socket contra um WebSocket local, sem WhatsApp. Para provar que um teste pega o defeito: salve o arquivo de `node_modules/@whiskeysockets/baileys/lib/...`, desfaça a correção nele, veja o teste falhar e restaure a cópia. Chegada real da fila e resposta do contato ao reenvio só com WhatsApp real: `fila offline terminou` e `chegou no reenvio` no `conexao.log`.
 - Patch da libsignal (`patches/libsignal@6.0.0.patch`): com várias sessões no registro (depois da migração Número→LID), cada tentativa de decifrar roda numa cópia e só a que passa no MAC altera o registro. Coberto pelo teste de sessão mesclada em `tests/baileys-patch.test.ts`. A cópia instalada fica em `node_modules/.pnpm/libsignal@6.0.0_patch_hash=*/node_modules/libsignal/src/session_cipher.js` (não em `node_modules/libsignal`); para editar, `pnpm patch libsignal@6.0.0 --edit-dir <pasta>` e `pnpm patch-commit <pasta>`.
 - Lote do `messages.upsert` (fila offline com milhares): fatias de até 200 mensagens ou 50 ms por transação, cedendo o loop entre elas; os eventos do socket que chegam no meio esperam a vez (`ordered`), menos conexão, credenciais e presença. IA e transcrição das mensagens da fila só depois do fim dela e só nas conversas que não estavam resolvidas nem arquivadas (`server/incoming.ts`). Coberto em `tests/upsert-batch.test.ts` (2.000 mensagens: transações, mesmo banco que mensagem a mensagem, pedido HTTP em < 300 ms durante a rajada, ordem entre lotes, `stop()` no meio). Rajada real só com WhatsApp real: `fila offline terminou ... N mensagem(ns)` no `conexao.log`.
-- Encerramento: `WhatsApp.stop()` espera as gravações de chaves e credenciais em andamento (a atualização espera até 25 s, depois dos até 10 s da Vigilância); coberto em `tests/close.test.ts`.
+- Encerramento: `WhatsApp.stop()` espera as gravações de chaves e credenciais em andamento (a atualização espera até 25 s); coberto em `tests/close.test.ts`.
 - Depois de `preview_stop`, conferir com `netstat -ano | grep ":38291 .*LISTEN"`; o filho `node server/main.ts` pode sobrar e precisa de `taskkill /PID <pid> /T /F` (só se o comando for `server/main.ts`).
 
 ## Evidência obrigatória
 - Saída final de `pnpm test` e de `pnpm typecheck` em `.verificacao/<data>-<branch>/`.
 
 ## Limites
-- WhatsApp real (Baileys), Claude Code, Dataverse PROD, Infleet e TomTom não rodam aqui; `tests/fake-api.ts` cobre a API sem eles.
+- WhatsApp real (Baileys), e Claude Code não rodam aqui; `tests/fake-api.ts` cobre a API sem eles.
 - `pnpm dev` incrementa a versão do `package.json`: desfazer com `git checkout -- package.json` fora de release.

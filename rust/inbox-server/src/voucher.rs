@@ -167,7 +167,7 @@ fn digits(s: &str, n: usize) -> Option<(i64, &str)> {
 
 /// `Date.parse` do JS para ISO 8601: ms desde a época, ou `None` (NaN). Sem fuso, data e hora valem -03:00;
 /// só a data vale UTC (regra do ECMAScript).
-fn parse_date_ms(s: &str) -> Option<i64> {
+pub(crate) fn parse_date_ms(s: &str) -> Option<i64> {
     let (year, mut rest) = match s.as_bytes().first()? {
         b'+' | b'-' => {
             let (y, r) = digits(&s[1..], 6)?;

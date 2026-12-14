@@ -28,6 +28,7 @@ pub enum UsageKind {
     Rascunho,
     Resumo,
     Vigilancia,
+    Traduzir,
 }
 
 impl UsageKind {
@@ -37,6 +38,7 @@ impl UsageKind {
             UsageKind::Rascunho => "rascunho",
             UsageKind::Resumo => "resumo",
             UsageKind::Vigilancia => "vigilancia",
+            UsageKind::Traduzir => "traduzir",
         }
     }
 }

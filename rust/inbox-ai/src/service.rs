@@ -1,5 +1,5 @@
-//! Fachada de IA e vigilância para o servidor: o que `server/app.ts` faz com `ai`, `classify`, `transcribe`,
-//! o agente Claude e a vigilância. Lê as configurações do `Store` a cada chamada, como o TypeScript.
+//! Fachada de IA para o servidor: o que `server/app.ts` faz com `ai`, `classify`, `transcribe`
+//! e o resumo. Lê as configurações do `Store` a cada chamada, como o TypeScript.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -16,7 +16,6 @@ use reqwest::Client;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
-use crate::agent::{self, Analysis, AnalysisResult, AGENT_MESSAGES, AgentStep, Scheduled};
 use crate::claude::{CLAUDE_MODELS, Claude, ClaudeCfg, ClaudeOptions, DEFAULT_CLAUDE_MODEL, claude_api_id, is_claude_model};
 use crate::deepseek::{DEEPSEEK_MODELS, DeepSeek, DeepSeekOptions, default_deepseek_model, is_deepseek_model};
 use crate::groq::{self, GROQ_ENDPOINT};
@@ -24,11 +23,8 @@ use crate::http::new_client;
 use crate::jev::{Classification, Jev, jev_model};
 use crate::js::{now_ms, trim};
 use crate::pricing::{DEFAULT_USD_BRL, Provider, TokenUsage, UsageKind, estimate_cost_usd};
-use crate::prompts::{AudioSummary, DEFAULT_INSTRUCTIONS, PERSONA_WINDOW, PersonaRecord, Summary};
-use crate::vigilancia::config::{ConfigLida, ler_config};
-use crate::vigilancia::job::{Enviador, WaEnviador};
-use crate::vigilancia::mensagem::MODELO as MODELO_VIGILANCIA;
-use crate::vigilancia::{PatchVigilancia, ResultadoCiclo, StatusVigilancia, Vigilancia, aplicar_patch, criar_vigilancia};
+use crate::prompts::{AudioSummary, DEFAULT_INSTRUCTIONS, PERSONA_WINDOW, PersonaRecord, Prompt, Summary};
+use crate::translate::{self, Translation};
 
 /// Áudio curto não ganha resumo automático: a transcrição já basta.
 pub const AUTO_SUMMARY_SECONDS: f64 = 15.0;
@@ -39,20 +35,17 @@ pub const CLASSIFY_DELAY: Duration = Duration::from_millis(15_000);
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AiPrefs {
     pub use_ai_classify: bool,
-    pub use_claude_agent: bool,
     pub use_persona: bool,
 }
 
-/// O que a fachada pede ao servidor: eventos para a tela, preferências, mídia e o MCP no Claude Code.
+/// O que a fachada pede ao servidor: eventos para a tela, preferências e mídia.
 #[async_trait]
 pub trait AiHost: Send + Sync {
-    /// `broadcast(evento, payload)` do servidor (eventos "chat", "agent", "ai", "transcript", "audio-status", "audio-summary").
+    /// `broadcast(evento, payload)` do servidor (eventos "chat", "ai", "transcript", "audio-status", "audio-summary").
     fn emit(&self, event: &str, payload: Value);
     fn prefs(&self) -> AiPrefs;
     /// `readMedia(jid, id)`: bytes e mimetype da mídia salva.
     async fn read_media(&self, jid: &str, id: &str) -> Result<(Vec<u8>, String)>;
-    /// `mcpRegistered(bin)` e, se faltar, `registerMcp()`.
-    async fn ensure_mcp(&self, bin: &std::path::Path) -> Result<()>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,49 +83,6 @@ pub struct Target {
     pub model: String,
 }
 
-#[derive(Clone, Debug)]
-pub struct AgentJob {
-    pub jid: String,
-    pub step: AgentStep,
-    /// "rodando", "pronto" ou "erro".
-    pub status: &'static str,
-    pub started_at: i64,
-    pub finished_at: Option<i64>,
-    pub analysis: Option<Analysis>,
-    pub scheduled: Option<Scheduled>,
-    pub error: Option<String>,
-}
-
-impl AgentJob {
-    pub fn to_json(&self) -> Value {
-        let analysis = self.analysis.as_ref().map(|a| {
-            let mut o = json!({ "resultado": a.resultado.as_str(), "resumo": a.resumo, "previa": a.previa, "os": a.os });
-            if let Some(p) = &a.plano {
-                o["plano"] = p.clone();
-            }
-            o
-        });
-        let scheduled = self.scheduled.as_ref().map(|s| json!({ "resultado": s.resultado.as_str(), "resumo": s.resumo, "os": s.os }));
-        json!({
-            "jid": self.jid,
-            "step": step_str(self.step),
-            "status": self.status,
-            "startedAt": self.started_at,
-            "finishedAt": self.finished_at,
-            "analysis": analysis,
-            "scheduled": scheduled,
-            "error": self.error,
-        })
-    }
-}
-
-pub fn step_str(s: AgentStep) -> &'static str {
-    match s {
-        AgentStep::Analisar => "analisar",
-        AgentStep::Agendar => "agendar",
-    }
-}
-
 /// Dados extras gravados com o uso (`UsageExtra`).
 #[derive(Clone, Debug, Default)]
 pub struct UsageExtra {
@@ -141,18 +91,6 @@ pub struct UsageExtra {
     pub confidence: Option<f64>,
     pub needs_reply: Option<f64>,
     pub urgent: Option<f64>,
-}
-
-struct SemWhatsApp;
-
-#[async_trait]
-impl Enviador for SemWhatsApp {
-    async fn enviar(&self, _jid: &str, _texto: &str) -> Result<Option<String>, String> {
-        Ok(None)
-    }
-    fn conectado(&self) -> bool {
-        false
-    }
 }
 
 pub struct Ai {
@@ -170,9 +108,6 @@ pub struct Ai {
     /// Classificações uma por vez, na ordem de chegada.
     queue: tokio::sync::Mutex<()>,
     pending: Mutex<HashMap<String, JoinHandle<()>>>,
-    jobs: Mutex<HashMap<String, AgentJob>>,
-    vigilancia: Mutex<Option<Arc<Vigilancia>>>,
-    remontagem: tokio::sync::Mutex<()>,
 }
 
 fn non_empty(v: Option<String>) -> Option<String> {
@@ -197,9 +132,6 @@ impl Ai {
             wa,
             queue: tokio::sync::Mutex::new(()),
             pending: Mutex::new(HashMap::new()),
-            jobs: Mutex::new(HashMap::new()),
-            vigilancia: Mutex::new(None),
-            remontagem: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -239,6 +171,21 @@ impl Ai {
                 Some(v) if !v.is_empty() => v == "on",
                 _ => self.auto_transcribe_all(),
             }
+    }
+    /// Idioma padrão (ISO 639-1): as recebidas vão para ele e o campo de mensagem traduz a partir dele.
+    pub fn translate_lang(&self) -> String {
+        self.setting("translate_lang").filter(|l| translate::is_language(l)).unwrap_or_else(|| translate::DEFAULT_LANGUAGE.into())
+    }
+    /// Ligada por padrão: só "0" desliga.
+    fn auto_translate_all(&self) -> bool {
+        self.setting("auto_translate").as_deref() != Some("0")
+    }
+    /// A escolha da conversa vale mais que a global.
+    pub fn should_auto_translate(&self, chat: &Chat) -> bool {
+        match chat.auto_translate.as_deref() {
+            Some(v) if !v.is_empty() => v == "on",
+            _ => self.auto_translate_all(),
+        }
     }
     pub fn deepseek_model(&self) -> String {
         self.setting("deepseek_model").filter(|m| is_deepseek_model(m)).unwrap_or_else(default_deepseek_model)
@@ -345,11 +292,12 @@ impl Ai {
         })
     }
 
-    /// Trechos de IA do `publicState()`: `jev`, `classifier` e `groq`.
+    /// Trechos de IA do `publicState()`: `jev`, `classifier`, `translate` e `groq`.
     pub fn state_fragment(&self) -> Value {
         json!({
             "jev": { "configured": self.jev_key().is_some(), "fromEnv": self.env_var("JEV_API_KEY").is_some(), "autoClassify": self.auto_classify() },
             "classifier": { "provider": self.classifier().as_str(), "configured": self.classifier_key().is_some(), "deepseekConfigured": self.deepseek_key().is_some() },
+            "translate": { "lang": self.translate_lang(), "auto": self.auto_translate_all(), "languages": translate::languages_json() },
             "groq": { "configured": self.groq_key().is_some(), "fromEnv": self.env_var("GROQ_API_KEY").is_some(), "autoTranscribe": self.auto_transcribe_all(), "autoSummarize": self.auto_summarize() },
         })
     }
@@ -530,14 +478,10 @@ impl Ai {
         );
     }
 
-    /// Cancela os agendamentos de classificação e para a vigilância (fechamento do servidor).
+    /// Cancela os agendamentos de classificação (fechamento do servidor).
     pub async fn shutdown(&self) {
         for (_, h) in self.pending.lock().unwrap().drain() {
             h.abort();
-        }
-        let v = self.vigilancia.lock().unwrap().clone();
-        if let Some(v) = v {
-            v.parar().await;
         }
     }
 
@@ -715,88 +659,113 @@ impl Ai {
         }
     }
 
-    // ---- agente do botão Claude
+    // ---- tradução (porte do bloco de tradução de `server/app.ts`)
 
-    pub fn agent_list(&self) -> Vec<AgentJob> {
-        self.jobs.lock().unwrap().values().cloned().collect()
-    }
-
-    pub fn agent_dismiss(&self, jid: &str) -> Result<()> {
-        let mut jobs = self.jobs.lock().unwrap();
-        if jobs.get(jid).is_some_and(|j| j.status == "rodando") {
-            bail!("Espere o Claude terminar.");
-        }
-        jobs.remove(jid);
-        drop(jobs);
-        self.host.emit("agent", json!({ "jid": jid, "job": Value::Null }));
-        Ok(())
-    }
-
-    fn set_agent_job(&self, job: AgentJob) {
-        self.jobs.lock().unwrap().insert(job.jid.clone(), job.clone());
-        self.host.emit("agent", json!({ "jid": job.jid, "job": job.to_json() }));
-    }
-
-    /// Começa a análise ou o agendamento em segundo plano (`startAgent`); devolve o job "rodando".
-    pub fn start_agent(self: &Arc<Self>, jid: &str, step: AgentStep) -> Result<AgentJob> {
-        // Desligado em Configurações: o servidor também recusa (não só a tela esconde o botão).
-        if !self.host.prefs().use_claude_agent {
-            bail!("O botão Claude está desligado em Configurações › Geral › Funções.");
-        }
-        let chat = self.store.get_chat(jid)?.ok_or_else(|| anyhow!("Conversa não encontrada."))?;
-        let current = self.jobs.lock().unwrap().get(jid).cloned();
-        if current.as_ref().is_some_and(|c| c.status == "rodando") {
-            bail!("O Claude já está trabalhando nesta conversa.");
-        }
-        // Agendar só com a análise que a pessoa acabou de conferir na tela.
-        let analysis = match &current {
-            Some(c) if step == AgentStep::Agendar && c.step == AgentStep::Analisar && c.status == "pronto" => c.analysis.clone(),
-            _ => None,
-        };
-        if step == AgentStep::Agendar && !analysis.as_ref().is_some_and(|a| matches!(a.resultado, AnalysisResult::Pronto | AnalysisResult::JaExistia)) {
-            bail!("Peça ao Claude para analisar a conversa antes de agendar.");
-        }
-        let job = AgentJob { jid: jid.into(), step, status: "rodando", started_at: now_ms(), finished_at: None, analysis: analysis.clone(), scheduled: None, error: None };
-        self.set_agent_job(job.clone());
-        let this = self.clone();
-        let started = job.clone();
-        tokio::spawn(async move {
-            let outcome = this.run_agent(&chat, step, analysis).await;
-            let mut done = started;
-            done.finished_at = Some(now_ms());
-            match outcome {
-                Ok((a, s)) => {
-                    done.status = "pronto";
-                    if a.is_some() {
-                        done.analysis = a;
-                    }
-                    done.scheduled = s;
-                }
-                Err(e) => {
-                    done.status = "erro";
-                    done.error = Some(e.to_string());
-                }
-            }
-            this.set_agent_job(done);
-        });
-        Ok(job)
-    }
-
-    async fn run_agent(&self, chat: &Chat, step: AgentStep, analysis: Option<Analysis>) -> Result<(Option<Analysis>, Option<Scheduled>)> {
-        let Some(bin) = self.claude.bin_path() else { bail!("Claude Code não encontrado neste PC. Instale e faça login com `claude` no terminal.") };
-        // O agente lê e propõe pela conversa com o MCP deste app: registra se ainda não estiver.
-        self.host.ensure_mcp(&bin).await?;
-        let cfg = self.claude_cfg(&self.claude_model());
-        let tools = agent::agent_tools(step);
-        if step == AgentStep::Analisar {
-            let messages = self.with_transcripts(&chat.jid, self.store.list_messages(&chat.jid, None, AGENT_MESSAGES as i64)?).await;
-            let (text, _) = self.claude.agent(&cfg, &agent::analyze_prompt(chat, &messages, now_ms()), &tools).await?;
-            Ok((Some(agent::parse_analysis(&text)?), None))
+    /// Há IA pronta para traduzir (a mesma do rascunho)?
+    pub fn ai_ready(&self) -> bool {
+        if self.provider() == Provider::Claude {
+            if self.claude_options().backend == crate::claude::Backend::Api { self.anthropic_key().is_some() } else { self.claude.has_bin() }
         } else {
-            let analysis = analysis.ok_or_else(|| anyhow!("Peça ao Claude para analisar a conversa antes de agendar."))?;
-            let (text, _) = self.claude.agent(&cfg, &agent::schedule_prompt(chat, &analysis, now_ms()), &tools).await?;
-            Ok((None, Some(agent::parse_scheduled(&text)?)))
+            self.deepseek_key().is_some()
         }
+    }
+
+    fn translations_dir(&self) -> PathBuf {
+        self.data_dir.join("translations")
+    }
+
+    /// Roda o prompt na IA do rascunho e devolve o JSON bruto (uso registrado como "traduzir").
+    async fn run_translate(&self, jid: &str, prompt: &Prompt) -> Result<String> {
+        let p = self.provider();
+        self.tracked(p, UsageKind::Traduzir, jid, None, || async {
+            if p == Provider::Claude {
+                self.claude.translate(&self.claude_cfg(&self.claude_model()), prompt).await
+            } else {
+                let key = self.require_deepseek_key()?;
+                self.deepseek.translate(&key, &self.deepseek_model(), &self.deepseek_options(), prompt).await
+            }
+        })
+        .await
+    }
+
+    /// Tradução da recebida para o idioma padrão, com cache em disco: devolve a guardada ou chama a IA, grava
+    /// (texto vazio = "já estava no idioma padrão") e avisa a tela pelo evento "translation". Com `check`, só
+    /// chama a IA se `should_translate` deixar (automática); sem, traduz o que pediram (botão).
+    async fn translate_incoming(&self, jid: &str, message: &Message, check: bool) -> Result<Option<Value>> {
+        let to = self.translate_lang();
+        let dir = self.translations_dir();
+        let emit = |from: &str, text: &str| self.host.emit("translation", json!({ "chatJid": jid, "id": message.id, "from": from, "text": text }));
+        if let Some(cached) = translate::cached_translation(&dir, jid, &message.id).await
+            && cached.to == to
+        {
+            if !cached.text.is_empty() {
+                emit(&cached.from, &cached.text);
+            }
+            return Ok(Some(json!({ "from": cached.from, "text": cached.text })));
+        }
+        if check && !translate::should_translate(&message.text, &to) {
+            return Ok(None);
+        }
+        let (from, text) = translate::parse_translation(&self.run_translate(jid, &translate::translate_incoming_prompt(&message.text, &to)).await?)?;
+        let text = if from == to { String::new() } else { text };
+        translate::save_translation(&dir, jid, &message.id, &Translation { from: from.clone(), to, text: text.clone() }).await?;
+        if !text.is_empty() {
+            emit(&from, &text);
+        }
+        Ok(Some(json!({ "from": from, "text": text })))
+    }
+
+    /// Tradução automática da recebida (a fila em `events.rs` chama uma por vez); falha só vai para o log.
+    pub async fn auto_translate(&self, chat: &Chat, message: &Message, ai: bool) {
+        if !ai || !self.should_auto_translate(chat) || !self.ai_ready() {
+            return;
+        }
+        if let Err(e) = self.translate_incoming(&chat.jid, message, true).await {
+            eprintln!("Tradução automática falhou: {e}");
+        }
+    }
+
+    /// POST `/api/translations/:jid/:id`: botão "Traduzir" do balão, sob demanda.
+    pub async fn translate_message(&self, jid: &str, id: &str) -> Result<Value> {
+        let message = self.store.get_message(jid, id)?.ok_or_else(|| anyhow!("Mensagem não encontrada."))?;
+        let text = translate::translatable_text(message.from_me, message.deleted, &message.kind, &message.text, message.media.as_ref());
+        if text.is_empty() {
+            bail!("Só mensagens recebidas com texto ou legenda são traduzidas.");
+        }
+        if !self.ai_ready() {
+            bail!("Configure a IA do rascunho (DeepSeek ou Claude) em Configurações › IA para traduzir.");
+        }
+        // Mídia: traduz só a legenda.
+        let message = Message { text, ..message };
+        Ok(self.translate_incoming(jid, &message, false).await?.unwrap_or(Value::Null))
+    }
+
+    /// GET `/api/translations/:jid`: traduções em cache para o idioma padrão, por id.
+    pub async fn cached_translations(&self, jid: &str) -> Value {
+        Value::Object(translate::cached_translations(&self.translations_dir(), jid, &self.translate_lang()).await)
+    }
+
+    /// Idioma da conversa: o fixado, ou o das últimas recebidas do contato, ou o padrão.
+    pub fn chat_language(&self, jid: &str) -> (String, bool) {
+        if let Ok(Some(chat)) = self.store.get_chat(jid)
+            && let Some(fixed) = chat.translate_lang.filter(|l| translate::is_language(l))
+        {
+            return (fixed, true);
+        }
+        let received: Vec<String> = self.store.list_messages(jid, None, 60).unwrap_or_default().into_iter().filter(|m| !m.from_me && m.kind == "text" && m.media.is_none() && !trim(&m.text).is_empty()).map(|m| m.text).collect();
+        let last = &received[received.len().saturating_sub(10)..];
+        (translate::dominant_language(last).map(String::from).unwrap_or_else(|| self.translate_lang()), false)
+    }
+
+    /// POST `/api/translate`: o que a pessoa escreveu, no idioma do contato.
+    pub async fn translate_outgoing(&self, jid: &str, text: &str) -> Result<Value> {
+        let (lang, _) = self.chat_language(jid);
+        // Contato no idioma padrão: nada a traduzir.
+        if lang == self.translate_lang() {
+            return Ok(json!({ "to": lang, "text": text }));
+        }
+        let (_, translated) = translate::parse_translation(&self.run_translate(jid, &translate::translate_outgoing_prompt(text, &lang)).await?)?;
+        Ok(json!({ "to": lang, "text": if translated.is_empty() { text.to_string() } else { translated } }))
     }
 
     // ---- ajustes (PUT/POST das rotas de IA)
@@ -842,109 +811,5 @@ impl Ai {
     pub fn set_instructions(&self, text: Option<&str>) -> Result<()> {
         let t = text.map(trim).filter(|t| !t.is_empty());
         self.put("ai_instructions", t)
-    }
-
-    // ---- vigilância
-
-    fn config_vigilancia(&self) -> ConfigLida {
-        let store = self.store.clone();
-        let env = self.env.clone();
-        ler_config(&move |k| store.get_setting(k).ok().flatten(), &move |k| env(k))
-    }
-
-    fn enviador(&self) -> Arc<dyn Enviador> {
-        match &self.wa {
-            Some(wa) => Arc::new(WaEnviador(wa.clone())),
-            None => Arc::new(SemWhatsApp),
-        }
-    }
-
-    /// Grava direto (sem `record_usage`): o modelo já é o ID da API.
-    fn registrar_uso_vigilancia(store: &Store, usage: Option<TokenUsage>, ok: bool) {
-        let at = now_ms();
-        let u = usage.unwrap_or_default();
-        let row = AiUsageRow {
-            at,
-            provider: "claude".into(),
-            kind: "vigilancia".into(),
-            chat_jid: store.get_setting("vigilancia_grupo_jid").ok().flatten(),
-            model: MODELO_VIGILANCIA.into(),
-            usage: u.into(),
-            cost_usd: if usage.is_some() { estimate_cost_usd(Provider::Claude, u, at, Some(MODELO_VIGILANCIA)) } else { 0.0 },
-            label: None,
-            confidence: None,
-            needs_reply: None,
-            urgent: None,
-            ok,
-        };
-        if let Err(e) = store.record_ai_usage(&row) {
-            eprintln!("Vigilância: falha ao gravar o uso: {e}");
-        }
-    }
-
-    /// Para o job atual e sobe outro com a configuração de agora (só uma remontagem por vez); `montarVigilancia`.
-    pub async fn montar_vigilancia(self: &Arc<Self>) {
-        let _turn = self.remontagem.lock().await;
-        let antiga = self.vigilancia.lock().unwrap().take();
-        if let Some(v) = antiga {
-            v.parar().await;
-        }
-        let this = self.clone();
-        let chave: Arc<dyn Fn() -> Option<String> + Send + Sync> = Arc::new(move || this.anthropic_key());
-        let store = self.store.clone();
-        let registrar: crate::vigilancia::job::RegistrarUso = Arc::new(move |usage, ok| Self::registrar_uso_vigilancia(&store, usage, ok));
-        let env = self.env.clone();
-        let nova = criar_vigilancia(self.client.clone(), self.store.clone(), &move |k| env(k), chave, self.enviador(), Some(registrar), Arc::new(|m| eprintln!("{m}")));
-        if let Some(v) = &nova
-            && self.setting("vigilancia_ativa").as_deref() == Some("1")
-        {
-            v.iniciar();
-        }
-        *self.vigilancia.lock().unwrap() = nova;
-    }
-
-    /// GET `/api/vigilancia` (`vigilanciaStatus`).
-    pub fn vigilancia_status(&self) -> StatusVigilancia {
-        let c = self.config_vigilancia();
-        let v = self.vigilancia.lock().unwrap().clone();
-        let grupos = self.store.list_chats(5000).unwrap_or_default().into_iter().filter(|ch| ch.is_group).map(|ch| (ch.jid, ch.name)).collect();
-        StatusVigilancia {
-            ativa: c.ativa,
-            em_execucao: v.as_ref().is_some_and(|v| v.em_execucao()),
-            faltando: c.faltando.clone(),
-            grupo_jid: c.valores.grupo_jid.clone(),
-            grupos,
-            margem_min: c.valores.margem_min,
-            janela_min: c.valores.janela_min,
-            cadencia_min: c.valores.cadencia_min,
-            ensaio: c.valores.ensaio,
-            segredos: (self.anthropic_key().is_some(), c.dataverse.is_some(), c.infleet_token.is_some(), c.tomtom_key.is_some()),
-            ultimo: v.and_then(|v| v.ultimo()),
-        }
-    }
-
-    /// PUT `/api/vigilancia` (`vigilanciaSalvar`).
-    pub async fn vigilancia_salvar(self: &Arc<Self>, patch: &PatchVigilancia) -> Result<StatusVigilancia> {
-        let mut erro: Option<anyhow::Error> = None;
-        aplicar_patch(
-            &mut |k, v| {
-                if let Err(e) = self.store.set_setting(k, v) {
-                    erro.get_or_insert(e);
-                }
-            },
-            patch,
-        );
-        if let Some(e) = erro {
-            return Err(e);
-        }
-        self.montar_vigilancia().await;
-        Ok(self.vigilancia_status())
-    }
-
-    /// POST `/api/vigilancia/ciclo` (`vigilanciaCiclo`).
-    pub async fn vigilancia_ciclo(&self) -> Result<ResultadoCiclo> {
-        let v = self.vigilancia.lock().unwrap().clone();
-        let Some(v) = v else { bail!("Vigilância sem configuração: {}.", self.config_vigilancia().faltando.join(", ")) };
-        v.ciclo().await.map_err(|e| anyhow!(e))
     }
 }

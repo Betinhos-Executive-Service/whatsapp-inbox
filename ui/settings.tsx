@@ -1,13 +1,15 @@
-import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Radar, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
+import { EASE_OUT, SWAP_IN, useLinger, usePulse } from "./motion.ts";
+import { exitAttrs } from "./exit.tsx";
+import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type QuickReply, type Theme, type UiStyle, type Accent, type TextSize, type Density, type Corners } from "./api.ts";
 import { desktop, useAccount, type ReleaseInfo, type UpdateState } from "./desktop.ts";
 import { publishAi, useAiStatus } from "./ai-state.ts";
 import { ClaudeOptionsPanel, DeepSeekOptionsPanel, JevContextField } from "./ai-options.tsx";
 import { applyAppearance, applyTheme } from "./theme.ts";
-import { Button, buttonClassName, Checkbox, Field, Input, Radio, SegmentedControl, Textarea } from "./ds/index.ts";
+import { Button, buttonClassName, Checkbox, Field, Input, Radio, SegmentedControl, Select, Textarea } from "./ds/index.ts";
 import { AiUsagePanel } from "./ai-usage.tsx";
-import { VigilanciaPanel } from "./vigilancia.tsx";
+import { languageLabel } from "./organize.tsx";
 import { releaseChanges } from "./update.tsx";
 
 type Props = {
@@ -20,14 +22,13 @@ type Props = {
   notify: (kind: "error" | "success", text: string) => void;
 };
 
-export type Tab = "geral" | "aparencia" | "notificacoes" | "ia" | "gastos" | "vigilancia" | "etiquetas" | "respostas" | "conta";
+export type Tab = "geral" | "aparencia" | "notificacoes" | "ia" | "gastos" | "etiquetas" | "respostas" | "conta";
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "geral", label: "Geral", icon: <Settings2 size={16} aria-hidden /> },
   { id: "aparencia", label: "Aparência", icon: <Palette size={16} aria-hidden /> },
   { id: "notificacoes", label: "Notificações", icon: <Bell size={16} aria-hidden /> },
   { id: "ia", label: "IA", icon: <KeyRound size={16} aria-hidden /> },
   { id: "gastos", label: "Gastos com IA", icon: <ChartColumn size={16} aria-hidden /> },
-  { id: "vigilancia", label: "Vigilância", icon: <Radar size={16} aria-hidden /> },
   { id: "etiquetas", label: "Etiquetas", icon: <Tags size={16} aria-hidden /> },
   { id: "respostas", label: "Respostas rápidas", icon: <Zap size={16} aria-hidden /> },
   { id: "conta", label: "Conta e dados", icon: <Smartphone size={16} aria-hidden /> },
@@ -370,7 +371,7 @@ function AiPanel({ instructions, setInstructions, dsKey, setDsKey, removeDsKey, 
           </Field>
           <p className="hint">
             {ai.claude.options.backend === "api"
-              ? "Usa a API da Anthropic com a sua chave: cobra por token (estimativa em Uso de IA), responde em segundos e não acessa o Dataverse. O agente continua no Claude Code."
+              ? "Usa a API da Anthropic com a sua chave: cobra por token (estimativa em Uso de IA), responde em segundos e não acessa o Dataverse."
               : ai.claude.configured
               ? "Usa o Claude Code deste PC, logado na sua conta: sem chave de API, consome o limite do seu plano e leva cerca de 1 minuto por resposta. Herda suas instruções e MCPs; só a leitura do Dataverse fica liberada."
               : "Claude Code não encontrado neste PC. Instale e faça login rodando claude no terminal."}
@@ -567,8 +568,16 @@ function UpdatePanel() {
   );
 }
 
+// Servidor sem tradução (app Tauri/Rust até ela ser portada): sem isto a tela das Configurações cai em branco.
+const NO_TRANSLATE: NonNullable<AppState["translate"]> = { lang: "pt", auto: false, languages: {} };
+
 export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, notify }: Props) {
+  const translateCfg = state.translate ?? NO_TRANSLATE;
+  // Fechou: o painel fica na tela só até a saída terminar, sem receber clique nem tecla.
+  const [shown, closing] = useLinger(open);
   const [tab, setTab] = useState<Tab>("geral");
+  // O conteúdo da aba entra subindo de leve ao trocar de aba (abrir as Configurações já anima a gaveta).
+  const tabBody = usePulse<HTMLDivElement>(tab, SWAP_IN, { duration: 200, easing: EASE_OUT });
   const [labels, setLabels] = useState<Label[]>(state.labels);
   const [aiText, setAiText] = useState("");
   const [savedAiText, setSavedAiText] = useState("");
@@ -587,6 +596,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   const [removeGroqKey, setRemoveGroqKey] = useState(false);
   const [autoTranscribe, setAutoTranscribe] = useState(state.groq.autoTranscribe);
   const [autoSummarize, setAutoSummarize] = useState(state.groq.autoSummarize);
+  const [translateLang, setTranslateLang] = useState(translateCfg.lang);
+  const [autoTranslate, setAutoTranslate] = useState(translateCfg.auto);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"discard" | "logout" | "reset" | null>(null);
@@ -618,6 +629,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
     setRemoveGroqKey(false);
     setAutoTranscribe(state.groq.autoTranscribe);
     setAutoSummarize(state.groq.autoSummarize);
+    setTranslateLang(translateCfg.lang);
+    setAutoTranslate(translateCfg.auto);
     setAuto(state.jev.autoClassify);
     setClassifier(state.classifier.provider);
     setError(null);
@@ -639,7 +652,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   const lightOnly = prefs.uiStyle === "minimal";
   const quietOn = !!(prefs.quietStart && prefs.quietEnd);
   const dirty =
-    !sameLabels(labels, state.labels) || aiText !== savedAiText || !sameQuick(quick, savedQuick) || !samePrefs(prefs, state.prefs) || key.trim() !== "" || removeKey || dsKey.trim() !== "" || removeDsKey || groqKey.trim() !== "" || removeGroqKey || autoTranscribe !== state.groq.autoTranscribe || autoSummarize !== state.groq.autoSummarize || auto !== state.jev.autoClassify || classifier !== state.classifier.provider;
+    !sameLabels(labels, state.labels) || aiText !== savedAiText || !sameQuick(quick, savedQuick) || !samePrefs(prefs, state.prefs) || key.trim() !== "" || removeKey || dsKey.trim() !== "" || removeDsKey || groqKey.trim() !== "" || removeGroqKey || autoTranscribe !== state.groq.autoTranscribe || autoSummarize !== state.groq.autoSummarize || translateLang !== translateCfg.lang || autoTranslate !== translateCfg.auto || auto !== state.jev.autoClassify || classifier !== state.classifier.provider;
 
   const requestClose = () => {
     if (saving) return;
@@ -674,11 +687,15 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   const keyHandler = useRef(onKeyDown);
   keyHandler.current = onKeyDown;
   useEffect(() => {
-    if (!open) return;
-    const handle = (e: KeyboardEvent) => keyHandler.current(e);
+    if (!shown) return;
+    const handle = (e: KeyboardEvent) => {
+      // Esc repetido durante a saída não faz nada (nem chega ao que está por baixo).
+      if (closing) return void (e.key === "Escape" && e.preventDefault());
+      keyHandler.current(e);
+    };
     document.addEventListener("keydown", handle);
     return () => document.removeEventListener("keydown", handle);
-  }, [open]);
+  }, [shown, closing]);
 
   // Ao sair da confirmação, devolve o foco ao rodapé do painel.
   const previousConfirm = useRef(confirm);
@@ -716,6 +733,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
       else if (removeGroqKey) settings.groqApiKey = null;
       if (autoTranscribe !== state.groq.autoTranscribe) settings.autoTranscribe = autoTranscribe;
       if (autoSummarize !== state.groq.autoSummarize) settings.autoSummarize = autoSummarize;
+      if (translateLang !== translateCfg.lang) settings.translateLang = translateLang;
+      if (autoTranslate !== translateCfg.auto) settings.autoTranslate = autoTranslate;
       if (auto !== state.jev.autoClassify) settings.autoClassify = auto;
       if (classifier !== state.classifier.provider) settings.classifyProvider = classifier;
       if (!samePrefs(prefs, state.prefs)) settings.prefs = prefs;
@@ -743,12 +762,12 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
     }
   };
 
-  if (!open) return null;
+  if (!shown) return null;
   const connected = state.connection.status === "conectado";
   const desktopOnly = isDesktop ? undefined : "Disponível no app instalado.";
 
   return (
-    <div className="drawer">
+    <div className="drawer" {...exitAttrs(closing)}>
       <div className="drawer__overlay" onClick={requestClose} aria-hidden />
       <div className="drawer__panel drawer__panel--settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={panel}>
         <header className="drawer__header">
@@ -776,7 +795,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
           ))}
         </div>
 
-        <div className="drawer__body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        <div ref={tabBody} className="drawer__body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
           {error && (
             <p className="alert alert--danger" role="alert">
               {error}
@@ -833,12 +852,6 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                   onChange={(v) => setPref("usePersona", v)}
                   label="Perfil por IA"
                   hint="Seção “Perfil pela IA” nos dados do contato. Desligado, os perfis já gerados ficam guardados."
-                />
-                <Toggle
-                  checked={prefs.useClaudeAgent}
-                  onChange={(v) => setPref("useClaudeAgent", v)}
-                  label="Botão Claude (agendamento)"
-                  hint="Botão na conversa que lê o pedido e prepara o agendamento com o Claude Code."
                 />
               </section>
               <section className="surface stack">
@@ -1090,6 +1103,27 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                 hint="Só áudios com 15 segundos ou mais; usa a IA do resumo."
               />
               <p className="hint">Só o arquivo do áudio vai para a Groq. O texto fica salvo neste PC e nenhum áudio é cobrado duas vezes.</p>
+              {state.translate && (
+                <>
+              <h3 className="eyebrow">Tradução</h3>
+              <Field label="Idioma padrão" hint="Idioma para onde as mensagens são traduzidas. Cada conversa pode escolher outro em Organizar.">
+                <Select
+                  aria-label="Idioma padrão da tradução"
+                  searchable={false}
+                  clearable={false}
+                  value={translateLang}
+                  onChange={(v) => v && setTranslateLang(v)}
+                  options={Object.entries(translateCfg.languages).map(([code, name]) => ({ value: code, label: languageLabel(code, name) }))}
+                />
+              </Field>
+              <Toggle
+                checked={autoTranslate}
+                onChange={setAutoTranslate}
+                label="Traduzir mensagens recebidas"
+                hint="Mensagens em outro idioma ganham a tradução embaixo, pela IA escolhida acima."
+              />
+                </>
+              )}
             </section>
           )}
 
@@ -1097,13 +1131,6 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
             <section className="surface stack">
               <h3 className="eyebrow">Gastos com IA</h3>
               <AiUsagePanel notify={notify} />
-            </section>
-          )}
-
-          {tab === "vigilancia" && (
-            <section className="surface stack">
-              <h3 className="eyebrow">Vigilância da operação</h3>
-              <VigilanciaPanel notify={notify} />
             </section>
           )}
 

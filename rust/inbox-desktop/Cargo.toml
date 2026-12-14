@@ -23,6 +23,7 @@ tauri-plugin-single-instance = "2"
 auto-launch = "0.6"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-window-state = "2"
 ureq = { version = "3", features = ["json"] }
 sha2 = "0.10"
 base64 = "0.22"
@@ -33,5 +34,14 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 [target.'cfg(unix)'.dependencies]
 notify-rust = "4"
 
+# Só para ligar o enable-media-stream do WebKitGTK; é a mesma versão que o Tauri já usa.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "3", features = ["v2_4"] }
+
+# Toast do WinRT (Tag/Group, campo de resposta e Central de Ações); a mesma versão que o Tauri já usa.
 [target.'cfg(windows)'.dependencies]
-tauri-winrt-notification = "0.8"
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications", "Win32_System", "Win32_System_WindowsProgramming"] }
+# Nível de memória do WebView2 com a janela em segundo plano; a mesma versão que o Tauri já usa.
+webview2-com = "0.39"
+# Lista de arquivos (CF_HDROP) na área de transferência; a mesma versão que o arboard já usa.
+clipboard-win = { version = "5", features = ["std"] }

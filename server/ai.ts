@@ -106,16 +106,6 @@ export function guardDraft(draft: string, conversation: string): string {
   return out;
 }
 
-/** O rascunho é (quase) igual a algo que eu já mandei nesta conversa? */
-export function repeatsMine(draft: string, mine: string[]): boolean {
-  const d = fold(draft);
-  if (!d) return true;
-  return mine.some((m) => {
-    const t = fold(m);
-    return t.length > 10 && (d === t || d.includes(t) || t.includes(d));
-  });
-}
-
 /** Lê o formato "RESUMO: / PEDIDO: / PRÓXIMO PASSO:" com tolerância a variações do modelo. */
 export function parseSummary(raw: string): Summary {
   const grab = (label: RegExp) => {

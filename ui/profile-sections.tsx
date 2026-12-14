@@ -5,6 +5,7 @@ import { aiName, isAiReady, useAiStatus } from "./ai-state.ts";
 import { FileViewer, fileSize, senderLabel } from "./media.tsx";
 import { MediaGallery } from "./gallery.tsx";
 import { ChatMediaPanel } from "./chat-media.tsx";
+import { Exit } from "./exit.tsx";
 import { Button } from "./ds/index.ts";
 
 const PAGE = 60;
@@ -106,7 +107,7 @@ export function MediaSection({ jid, name }: { jid: string; name: string }) {
       )}
       {open && type === "visual" && items && <MediaGallery items={items} startId={open.id} chatName={name} onClose={close} />}
       {open && type === "docs" && items && <FileViewer m={open} items={items} chatName={name} onClose={close} />}
-      {all && <ChatMediaPanel jid={jid} chatName={name} initialTab={type} onClose={() => setAll(false)} />}
+      <Exit value={all}>{() => <ChatMediaPanel jid={jid} chatName={name} initialTab={type} onClose={() => setAll(false)} />}</Exit>
     </section>
   );
 }
@@ -124,7 +125,7 @@ export function MediaTile({ m, onOpen }: { m: Message; onOpen: () => void }) {
   }
   return (
     <button type="button" className="profile-media__item" onClick={onOpen} aria-label={`Abrir ${label}`} title={when(m.at)}>
-      {video ? <video src={mediaUrl(m)} preload="metadata" muted onError={() => setFailed(true)} /> : <img src={mediaUrl(m)} alt="" loading="lazy" onError={() => setFailed(true)} />}
+      {video ? <video src={mediaUrl(m)} preload="metadata" muted onError={() => setFailed(true)} /> : <img src={mediaUrl(m)} data-media-id={m.id} alt="" loading="lazy" onError={() => setFailed(true)} />}
       {video && (
         <span className="profile-media__play" aria-hidden>
           <Play size={14} />

@@ -55,6 +55,10 @@ export type Chat = {
   snoozedUntil: number | null;
   /** Transcrição automática: null segue a opção global. */
   autoTranscribe: "on" | "off" | null;
+  /** Tradução automática das recebidas: null segue a opção global. */
+  autoTranslate: "on" | "off" | null;
+  /** Idioma da conversa fixado (ISO 639-1); null = detectado nas últimas mensagens. */
+  translateLang: string | null;
   /** Marcada como não lida (aqui ou no celular). */
   markedUnread: boolean;
   /** Mensagens temporárias: prazo em segundos; null = desligadas. */
@@ -63,19 +67,6 @@ export type Chat = {
   pins: { id: string; until: number; text: string | null; fromMe: boolean }[];
   /** Resposta proposta por uma IA (Claude Code via MCP) à espera de você enviar, editar ou descartar. */
   pendingDraft: { text: string; hasMedia: boolean; source: string; createdAt: number } | null;
-};
-
-/** Botão Claude: 1) analisar a conversa (só leitura); 2) agendar, depois que você confere o resumo. */
-export type AgentStep = "analisar" | "agendar";
-export type AgentJob = {
-  jid: string;
-  step: AgentStep;
-  status: "rodando" | "pronto" | "erro";
-  startedAt: number;
-  finishedAt: number | null;
-  analysis: { resultado: "pronto" | "faltam_dados" | "ja_existia" | "nao_e_agendamento"; resumo: string; previa: string; os: string[] } | null;
-  scheduled: { resultado: "agendado" | "ja_existia" | "erro"; resumo: string; os: string[] } | null;
-  error: string | null;
 };
 
 export type PendingDraft = {
@@ -98,7 +89,7 @@ export type Extra =
 
 export type PollResult = { options: { name: string; count: number; mine: boolean; voters: string[] }[]; voters: number };
 
-export type UsageKind = "classificar" | "rascunho" | "resumo";
+export type UsageKind = "classificar" | "rascunho" | "resumo" | "traduzir";
 export type UsageProvider = "jev" | "deepseek" | "local" | "claude";
 export type AiUsageSummary = {
   sinceAt: number | null;
@@ -122,31 +113,6 @@ export type AiUsageSummary = {
 
 /** Registro do servidor MCP deste app no Claude Code do PC. */
 export type McpStatus = { claudeFound: boolean; registered: boolean; command: string | null; file: string };
-export type NivelVigilancia = "ok" | "sem_programacao" | "sem_sinal" | "parado" | "atraso" | "atencao";
-export type ResultadoCiclo = {
-  em: number;
-  avaliadas: { osId: string; os: string; nivel: NivelVigilancia; anterior: NivelVigilancia | null; folgaMin: number | null; embarqueLocalizado: boolean; posicaoConhecida: boolean }[];
-  enviadas: { osId: string; nivel: NivelVigilancia; texto: string; reserva: boolean }[];
-  erros: string[];
-  ensaio: boolean;
-};
-export type VigilanciaStatus = {
-  ativa: boolean;
-  emExecucao: boolean;
-  faltando: string[];
-  grupoJid: string | null;
-  grupos: { jid: string; name: string }[];
-  margemMin: number;
-  janelaMin: number;
-  cadenciaMin: number;
-  ensaio: boolean;
-  segredos: { anthropic: boolean; dataverse: boolean; infleet: boolean; tomtom: boolean };
-  ultimo: ResultadoCiclo | null;
-};
-export type VigilanciaPatch = Partial<{
-  ativa: boolean; grupoJid: string | null; margemMin: number; janelaMin: number; cadenciaMin: number; ensaio: boolean;
-  dvEnvironmentUrl: string | null; dvTenantId: string | null; dvClientId: string | null; dvClientSecret: string | null; infleetToken: string | null; tomtomKey: string | null;
-}>;
 
 export type AiStatus = {
   instructions: string;
@@ -186,6 +152,8 @@ export type ChatPatch = {
   mutedUntil?: number | null;
   snoozedUntil?: number | null;
   autoTranscribe?: "on" | "off" | null;
+  autoTranslate?: "on" | "off" | null;
+  translateLang?: string | null;
   markedUnread?: boolean;
 };
 
@@ -237,7 +205,7 @@ export type ContactCard = { name: string; phones: { number: string; wa: string |
 export type LinkPreview = { url: string; title: string; description: string | null; image: string | null; site: string };
 
 /** Anexo saindo: conteúdo em base64 (a API só aceita JSON). */
-export type OutgoingMedia = { fileName: string; mimetype: string; data: string; caption?: string; ptt?: boolean; seconds?: number; viewOnce?: boolean; quotedId?: string; /** Voz: 64 amostras 0..100. */ waveform?: number[]; /** Imagem já convertida em figurinha (WebP 512×512). */ sticker?: boolean };
+export type OutgoingMedia = { fileName: string; mimetype: string; data: string; caption?: string; ptt?: boolean; seconds?: number; viewOnce?: boolean; quotedId?: string; /** Voz: 64 amostras 0..100. */ waveform?: number[]; /** Imagem já convertida em figurinha (WebP 512×512). */ sticker?: boolean; /** Foto e vídeo: pixels e miniatura JPEG em base64 (ver media-preview.ts). */ width?: number; height?: number; thumbnail?: string };
 
 export type Participant = { jid: string; name: string; phone: string | null; admin: boolean; me: boolean };
 export type Profile = {
@@ -262,8 +230,9 @@ export type ParticipantResult = { jid: string; ok: boolean; reason: string | nul
 export const photoUrl = (jid: string, full = false, v = 0) =>
   `/api/photo/${encodeURIComponent(jid)}${full ? "?full=1" : v ? `?v=${v}` : ""}`;
 
+/** `download=2`: a resposta fica um ano no cache com o nome do arquivo; o `=1` guardou nomes sem extensão. */
 export const mediaUrl = (m: Message, download = false) =>
-  `/api/media/${encodeURIComponent(m.chatJid)}/${encodeURIComponent(m.id)}${download ? "?download=1" : ""}`;
+  `/api/media/${encodeURIComponent(m.chatJid)}/${encodeURIComponent(m.id)}${download ? "?download=2" : ""}`;
 /** `waId`: ligada a uma etiqueta do WhatsApp Business (sincroniza com o celular). */
 export type Label = { name: string; description: string; waId?: string | null };
 export type Connection = {
@@ -297,7 +266,6 @@ export type Prefs = {
   useAiClassify: boolean;
   usePriority: boolean;
   usePersona: boolean;
-  useClaudeAgent: boolean;
 };
 export type AppState = {
   prefs: Prefs;
@@ -307,6 +275,9 @@ export type AppState = {
   classifier: { provider: Classifier; configured: boolean; deepseekConfigured: boolean };
   /** Transcrição de áudio (Groq Whisper). */
   groq: { configured: boolean; fromEnv: boolean; autoTranscribe: boolean; autoSummarize: boolean };
+  /** Tradução de mensagens: idioma padrão (ISO 639-1), opção geral e lista de idiomas aceitos com nomes em pt-BR. */
+  /** Ausente no servidor Rust (app Tauri) enquanto ele não traduz: a UI esconde a tradução. */
+  translate?: { lang: string; auto: boolean; languages: Record<string, string> };
   labels: Label[];
 };
 
@@ -413,9 +384,6 @@ export const api = {
   doneReminder: (id: number) => request<Chat>("POST", `/api/reminders/${id}/done`, {}),
   deleteReminder: (id: number) => request<Chat>("DELETE", `/api/reminders/${id}`, {}),
   ai: () => request<AiStatus>("GET", "/api/ai"),
-  vigilancia: () => request<VigilanciaStatus>("GET", "/api/vigilancia"),
-  saveVigilancia: (p: VigilanciaPatch) => request<VigilanciaStatus>("PUT", "/api/vigilancia", p),
-  vigilanciaCiclo: () => request<ResultadoCiclo>("POST", "/api/vigilancia/ciclo", {}),
   mcpStatus: () => request<McpStatus>("GET", "/api/mcp/status"),
   mcpRegister: () => request<McpStatus>("POST", "/api/mcp/register", {}),
   mcpUnregister: () => request<McpStatus>("POST", "/api/mcp/unregister", {}),
@@ -433,9 +401,6 @@ export const api = {
     request<AiUsageSummary>("GET", `/api/ai/usage?days=${days ?? "all"}${provider ? `&provider=${provider}` : ""}`),
   setAiUsageRate: (rate: number) => request<{ ok: true }>("PUT", "/api/ai/usage/rate", { rate }),
   draft: (jid: string, text?: string) => request<{ text: string }>("POST", `${chatPath(jid)}/draft`, text ? { text } : {}),
-  agentJobs: () => request<AgentJob[]>("GET", "/api/agent"),
-  agentStart: (jid: string, step: AgentStep) => request<AgentJob>("POST", `${chatPath(jid)}/agent`, { step }),
-  agentDismiss: (jid: string) => request<{ ok: true }>("DELETE", `${chatPath(jid)}/agent`),
   summary: (jid: string) => request<Summary>("POST", `${chatPath(jid)}/summary`, {}),
   persona: (jid: string) => request<{ persona: Persona | null }>("GET", `${chatPath(jid)}/persona`),
   generatePersona: (jid: string) => request<{ persona: Persona }>("POST", `${chatPath(jid)}/persona`, {}),
@@ -454,13 +419,21 @@ export const api = {
     request<{ text: string | null; summary: AudioSummary | null }>("GET", `/api/transcribe/${encodeURIComponent(jid)}/${encodeURIComponent(id)}`),
   summarizeAudio: (jid: string, id: string, force = false) =>
     request<{ summary: AudioSummary }>("POST", `/api/transcribe/${encodeURIComponent(jid)}/${encodeURIComponent(id)}/summary`, force ? { force } : {}),
+  /** Tradução da mensagem recebida (só do cache); null se não houve ou não precisou. */
+  cachedTranslations: (jid: string) => request<Record<string, { from: string; text: string }>>("GET", `/api/translations/${encodeURIComponent(jid)}`),
+  /** Botão "Traduzir": traduz agora uma recebida (grava no cache e chega também pelo evento "translation"). */
+  translateMessage: (jid: string, id: string) => request<{ from: string; text: string }>("POST", `/api/translations/${encodeURIComponent(jid)}/${encodeURIComponent(id)}`, {}),
+  /** Idioma da conversa: o fixado (`fixed`) ou o detectado nas últimas recebidas (ou o padrão). */
+  chatLanguage: (jid: string) => request<{ lang: string; fixed: boolean }>("GET", `/api/chat-language/${encodeURIComponent(jid)}`),
+  /** Traduz o texto do campo de mensagem para o idioma da conversa. */
+  translate: (jid: string, text: string) => request<{ to: string; text: string }>("POST", "/api/translate", { jid, text }),
   transcribeRecording: (data: string, mimetype: string) => request<{ text: string }>("POST", "/api/transcribe-recording", { data, mimetype }),
   transcribe: (jid: string, id: string) =>
     request<{ text: string }>("POST", `/api/transcribe/${encodeURIComponent(jid)}/${encodeURIComponent(id)}`, {}),
   classify: (jid: string) => request<Chat>("POST", `${chatPath(jid)}/classify`, {}),
   saveLabels: (labels: Label[]) => request<Label[]>("PUT", "/api/labels", labels),
   importLabels: () => request<{ labels: Label[]; found: number; created: number; skipped: number }>("POST", "/api/labels/import", {}),
-  saveSettings: (s: { jevApiKey?: string | null; deepseekApiKey?: string | null; groqApiKey?: string | null; anthropicApiKey?: string | null; autoTranscribe?: boolean; autoSummarize?: boolean; autoClassify?: boolean; classifyProvider?: Classifier; prefs?: Partial<Prefs> }) =>
+  saveSettings: (s: { jevApiKey?: string | null; deepseekApiKey?: string | null; groqApiKey?: string | null; anthropicApiKey?: string | null; autoTranscribe?: boolean; translateLang?: string; autoTranslate?: boolean; autoSummarize?: boolean; autoClassify?: boolean; classifyProvider?: Classifier; prefs?: Partial<Prefs> }) =>
     request<AppState>("PUT", "/api/settings", s),
   logout: () => request<AppState>("POST", "/api/logout", {}),
   reconnect: () => request<AppState>("POST", "/api/reconnect", {}),

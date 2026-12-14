@@ -10,14 +10,14 @@ import { Store, type Chat, type Label, type Message, type QuickReply, type Remin
 import { createHandler } from "./http.ts";
 import { cacheMedia, loadMedia } from "./media.ts";
 import { appendRotated, DeliveryLog, stamp } from "./delivery-log.ts";
-import { DEFAULT_INSTRUCTIONS } from "./ai.ts";
+import { DEFAULT_INSTRUCTIONS, type Prompt } from "./ai.ts";
 import { ClaudePlanAI, CLAUDE_API_IDS, CLAUDE_MODELS, DEFAULT_CLAUDE_MODEL, DEFAULT_CLAUDE_OPTIONS, findClaudeBin, isClaudeModel, parseClaudeOptions, runClaude, type ClaudeModel } from "./claude.ts";
 import { addArgs, displayCommand, getArgs, isRegistered, removeArgs, type McpEntry } from "./mcp-register.ts";
 import { renderVoucherPdf } from "./voucher.ts";
-import { AGENT_TOOLS, AGENT_WINDOW, analysisSchema, analyzePrompt, parseOutcome, scheduleSchema, schedulePrompt, type AgentStep, type Analysis, type Scheduled } from "./agent.ts";
 import { PhotoCache } from "./photos.ts";
 import { cachedAudioSummary, cachedTranscript, saveAudioSummary, saveTranscript, transcribeAudio } from "./groq.ts";
 import { PERSONA_WINDOW, type AudioSummary, type PersonaRecord } from "./ai.ts";
+import { cachedTranslation, cachedTranslations, dominantLanguage, DEFAULT_LANGUAGE, isLanguage, LANGUAGES, parseTranslation, saveTranslation, shouldTranslate, translatableText, translateIncomingPrompt, translateOutgoingPrompt } from "./translate.ts";
 import { DeepSeekAI, DEEPSEEK_MODELS, DEFAULT_DEEPSEEK_MODEL, DEFAULT_DEEPSEEK_OPTIONS, isDeepSeekModel, parseDeepSeekOptions, type DeepSeekModel } from "./deepseek.ts";
 import { readPrefs, savePrefs, type Prefs } from "./prefs.ts";
 import { DEFAULT_USD_BRL, estimateCostUsd, type Provider as UsageProvider, type TokenUsage, type UsageKind } from "./pricing.ts";
@@ -27,9 +27,6 @@ import { FORWARDED_MANY, type MediaRef } from "./text.ts";
 import { exportFileName, renderExport } from "./export.ts";
 import { zipSync } from "./zip.ts";
 import { writeFile } from "node:fs/promises";
-import { aplicarPatch, criarVigilancia, lerConfig, type PatchVigilancia, type StatusVigilancia } from "./vigilancia/index.ts";
-import { MODELO as MODELO_VIGILANCIA } from "./vigilancia/mensagem.ts";
-import type { Vigilancia } from "./vigilancia/job.ts";
 
 // A libsignal (dependência do Baileys) escreve no console o conteúdo das sessões
 // criptográficas ("Closing session: SessionEntry {...}"). Isso não pode ir para log.
@@ -154,6 +151,15 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   const autoTranscribeAll = () => store.getSetting("auto_transcribe") === "1";
   /** A escolha da conversa vale mais que a global. */
   const shouldAutoTranscribe = (chat: Chat) => !!groqKey() && (chat.autoTranscribe ? chat.autoTranscribe === "on" : autoTranscribeAll());
+  /** Idioma padrão (ISO 639-1): as recebidas vão para ele e o campo de mensagem traduz a partir dele. */
+  const translateLang = (): string => {
+    const saved = store.getSetting("translate_lang");
+    return isLanguage(saved) ? saved : DEFAULT_LANGUAGE;
+  };
+  /** Ligada por padrão: só "0" desliga. */
+  const autoTranslateAll = () => store.getSetting("auto_translate") !== "0";
+  /** A escolha da conversa vale mais que a global. */
+  const shouldAutoTranslate = (chat: Chat) => (chat.autoTranslate ? chat.autoTranslate === "on" : autoTranslateAll());
   const claudeModel = (): ClaudeModel => {
     const saved = store.getSetting("claude_model");
     return isClaudeModel(saved) ? saved : DEFAULT_CLAUDE_MODEL;
@@ -246,67 +252,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     }
   }
 
-  // ---- vigilância da operação: a cada N min cruza OS, frota e rota e avisa o grupo só em risco
-
-  let vigilancia: Vigilancia | null = null;
-  const enviarVigilancia = async (jid: string, texto: string): Promise<string | null> => {
-    if (!wa || wa.state.status !== "conectado") return null;
-    return wa.send(jid, texto);
-  };
-  /** Grava direto (sem `recordUsage`): o modelo já é o ID da API e não passa por `claudeUsageModel`. */
-  const registrarUsoVigilancia = (usage: TokenUsage | null, ok: boolean) => {
-    store.recordAiUsage({
-      at: Date.now(), provider: "claude", kind: "vigilancia", chatJid: store.getSetting("vigilancia_grupo_jid"), model: MODELO_VIGILANCIA,
-      usage: usage ?? { inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
-      costUsd: usage ? estimateCostUsd("claude", usage, new Date(), MODELO_VIGILANCIA) : 0,
-      label: null, confidence: null, needsReply: null, urgent: null, ok,
-    });
-  };
-  /** Remontagens em sequência: duas chamadas próximas não deixam instância órfã com timer ativo. */
-  let remontagem: Promise<void> = Promise.resolve();
-  function montarVigilancia(): Promise<void> {
-    remontagem = remontagem.catch(() => undefined).then(async () => {
-      await vigilancia?.parar();
-      vigilancia = criarVigilancia({
-        store,
-        env: process.env,
-        anthropicKey,
-        enviar: enviarVigilancia,
-        conectado: () => wa?.state.status === "conectado",
-        registrarUso: registrarUsoVigilancia,
-        log: (m) => console.warn(m),
-      });
-      if (vigilancia && store.getSetting("vigilancia_ativa") === "1") vigilancia.iniciar();
-    });
-    return remontagem;
-  }
-  const vigilanciaStatus = (): StatusVigilancia => {
-    const c = lerConfig((k) => store.getSetting(k), process.env);
-    return {
-      ativa: c.ativa,
-      emExecucao: !!vigilancia?.emExecucao(),
-      faltando: c.faltando,
-      grupoJid: c.valores.grupoJid,
-      grupos: store.listChats().filter((ch) => ch.isGroup).map((ch) => ({ jid: ch.jid, name: ch.name })),
-      margemMin: c.valores.margemMin,
-      janelaMin: c.valores.janelaMin,
-      cadenciaMin: c.valores.cadenciaMin,
-      ensaio: c.valores.ensaio,
-      segredos: { anthropic: !!anthropicKey(), dataverse: !!c.dataverse, infleet: !!c.infleetToken, tomtom: !!c.tomtomKey },
-      ultimo: vigilancia?.ultimo() ?? null,
-    };
-  };
-  async function vigilanciaSalvar(patch: PatchVigilancia): Promise<StatusVigilancia> {
-    aplicarPatch((k, v) => store.setSetting(k, v), patch);
-    await montarVigilancia();
-    return vigilanciaStatus();
-  }
-  async function vigilanciaCiclo() {
-    if (!vigilancia) throw new Error(`Vigilância sem configuração: ${lerConfig((k) => store.getSetting(k), process.env).faltando.join(", ")}.`);
-    return vigilancia.ciclo();
-  }
-  montarVigilancia().catch((e: unknown) => console.warn(`Vigilância: falha ao montar: ${e instanceof Error ? e.message : String(e)}`));
-
   const requireDeepseekKey = () => {
     const key = deepseekKey();
     if (!key) throw new Error("Cole a chave da DeepSeek em Configurações › IA.");
@@ -344,57 +289,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     // Registrar de novo por cima dá erro no Claude Code: remove antes (ignora se não existia).
     await runClaude(bin, removeArgs(), "", options.dataDir, 30_000).catch(() => undefined);
     await runClaude(bin, addArgs(options.mcpEntry), "", options.dataDir, 30_000).catch(rethrowPlain);
-  }
-
-  // ---- agente do botão Claude: analisa a conversa (só leitura) e, com o OK da pessoa, agenda
-
-  type AgentJob = {
-    jid: string;
-    step: AgentStep;
-    status: "rodando" | "pronto" | "erro";
-    startedAt: number;
-    finishedAt: number | null;
-    analysis: Analysis | null;
-    scheduled: Scheduled | null;
-    error: string | null;
-  };
-  const agentJobs = new Map<string, AgentJob>();
-  const setAgentJob = (job: AgentJob) => {
-    agentJobs.set(job.jid, job);
-    broadcast("agent", { jid: job.jid, job });
-  };
-
-  function startAgent(jid: string, step: AgentStep): AgentJob {
-    // Desligado em Configurações: o servidor também recusa (não só a tela esconde o botão), pelo app ou pelo MCP.
-    if (!readPrefs(store).useClaudeAgent) throw new Error("O botão Claude está desligado em Configurações › Geral › Funções.");
-    const chat = store.getChat(jid);
-    if (!chat) throw new Error("Conversa não encontrada.");
-    const current = agentJobs.get(jid);
-    if (current?.status === "rodando") throw new Error("O Claude já está trabalhando nesta conversa.");
-    // Agendar só com a análise que a pessoa acabou de conferir na tela.
-    const analysis = step === "agendar" && current?.step === "analisar" && current.status === "pronto" ? current.analysis : null;
-    if (step === "agendar" && (analysis?.resultado !== "pronto" && analysis?.resultado !== "ja_existia")) throw new Error("Peça ao Claude para analisar a conversa antes de agendar.");
-    const job: AgentJob = { jid, step, status: "rodando", startedAt: Date.now(), finishedAt: null, analysis, scheduled: null, error: null };
-    setAgentJob(job);
-    void (async () => {
-      try {
-        const bin = findClaudeBin();
-        if (!bin) throw new Error("Claude Code não encontrado neste PC. Instale e faça login com `claude` no terminal.");
-        // O agente lê e propõe pela conversa com o MCP deste app: registra se ainda não estiver.
-        if (!(await mcpRegistered(bin))) await registerMcp();
-        if (step === "analisar") {
-          const messages = await withTranscripts(jid, store.listMessages(jid, null, AGENT_WINDOW.messages));
-          const { text } = await claude.agent(analyzePrompt(chat, messages), AGENT_TOOLS.analisar);
-          setAgentJob({ ...job, status: "pronto", finishedAt: Date.now(), analysis: parseOutcome(analysisSchema, text) });
-        } else {
-          const { text } = await claude.agent(schedulePrompt(chat, analysis!), AGENT_TOOLS.agendar);
-          setAgentJob({ ...job, status: "pronto", finishedAt: Date.now(), scheduled: parseOutcome(scheduleSchema, text) });
-        }
-      } catch (error) {
-        setAgentJob({ ...job, status: "erro", finishedAt: Date.now(), error: error instanceof Error ? error.message : String(error) });
-      }
-    })();
-    return job;
   }
 
   // ---- Jev
@@ -472,10 +366,73 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       : (wa?.state ?? bootingState),
     jev: { configured: !!jevKey(), fromEnv: !!process.env.JEV_API_KEY, autoClassify: autoClassify() },
     classifier: { provider: classifier(), configured: !!classifierKey(), deepseekConfigured: !!deepseekKey() },
+    translate: { lang: translateLang(), auto: autoTranslateAll(), languages: LANGUAGES },
     groq: { configured: !!groqKey(), fromEnv: !!process.env.GROQ_API_KEY, autoTranscribe: autoTranscribeAll(), autoSummarize: autoSummarize() },
     prefs: readPrefs(store),
     labels: store.listLabels(),
   });
+
+  /** Há IA pronta para traduzir (a mesma do rascunho)? */
+  const aiReady = () => (provider() === "claude" ? (claudeOptions().backend === "api" ? !!anthropicKey() : !!findClaudeBin()) : !!deepseekKey());
+  const translationsDir = () => join(options.dataDir, "translations");
+  /** Roda o prompt na IA do rascunho e devolve o JSON bruto. */
+  async function runTranslate(jid: string, prompt: Prompt): Promise<string> {
+    const p = provider();
+    const { text } = await tracked(p, "traduzir", jid, () => (p === "claude" ? claude.translate(prompt) : deepseek.translate(requireDeepseekKey(), prompt)));
+    return text;
+  }
+
+  /**
+   * Tradução da recebida para o idioma padrão, com cache em disco: devolve a guardada ou chama a IA, grava
+   * (texto vazio = "já estava no idioma padrão", para não chamar de novo) e avisa a tela pelo evento "translation".
+   */
+  async function translateIncoming(jid: string, message: Message, check: boolean): Promise<{ from: string; text: string } | null> {
+    const to = translateLang();
+    const cached = await cachedTranslation(translationsDir(), jid, message.id);
+    if (cached && cached.to === to) {
+      if (cached.text) broadcast("translation", { chatJid: jid, id: message.id, from: cached.from, text: cached.text });
+      return { from: cached.from, text: cached.text };
+    }
+    if (check && !shouldTranslate(message.text, to)) return null;
+    const parsed = parseTranslation(await runTranslate(jid, translateIncomingPrompt(message.text, to)));
+    const text = parsed.from === to ? "" : parsed.text;
+    await saveTranslation(translationsDir(), jid, message.id, { from: parsed.from, to, text });
+    if (text) broadcast("translation", { chatJid: jid, id: message.id, from: parsed.from, text });
+    return { from: parsed.from, text };
+  }
+
+  /** Traduz a mensagem recebida para o idioma padrão (cache em disco); a tela acompanha pelo evento "translation". */
+  async function autoTranslate(chat: Chat, message: Message, ai: boolean): Promise<void> {
+    if (!ai || !shouldAutoTranslate(chat) || !aiReady()) return;
+    try {
+      await translateIncoming(chat.jid, message, true);
+    } catch (error) {
+      console.warn(`Tradução automática falhou: ${(error as Error).message}`);
+    }
+  }
+
+  /** Botão "Traduzir" do balão: recebida antiga (ou de conversa sem tradução automática), sob demanda. */
+  async function translateMessage(jid: string, id: string): Promise<{ from: string; text: string }> {
+    const message = store.getMessage(jid, id);
+    if (!message) throw new Error("Mensagem não encontrada.");
+    const text = translatableText(message);
+    if (!text) throw new Error("Só mensagens recebidas com texto ou legenda são traduzidas.");
+    if (!aiReady()) throw new Error("Configure a IA do rascunho (DeepSeek ou Claude) em Configurações › IA para traduzir.");
+    // Mídia: traduz só a legenda.
+    return (await translateIncoming(jid, { ...message, text }, false))!;
+  }
+
+  /** Idioma da conversa: o fixado, ou o das últimas recebidas do contato, ou o padrão. */
+  function chatLanguage(jid: string): { lang: string; fixed: boolean } {
+    const fixed = store.getChat(jid)?.translateLang;
+    if (fixed && isLanguage(fixed)) return { lang: fixed, fixed: true };
+    const received = store
+      .listMessages(jid, null, 60)
+      .filter((m) => !m.fromMe && m.kind === "text" && !m.media && m.text.trim())
+      .slice(-10)
+      .map((m) => m.text);
+    return { lang: dominantLanguage(received) ?? translateLang(), fixed: false };
+  }
 
   /** Transcrição automática do áudio e, se longo, o resumo; a tela acompanha pelos eventos. */
   function autoTranscribe(chat: Chat, message: Message): Promise<void> {
@@ -498,6 +455,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** Classificação, áudio e notificação das mensagens recebidas; as da fila offline esperam o fim dela (ver incoming.ts). */
   const incoming = incomingRouter({
     classify: scheduleClassify,
+    text: autoTranslate,
     audio: (chat, message, ai) =>
       Promise.all([readMedia(chat.jid, message.id).catch(() => undefined), ai && shouldAutoTranscribe(chat) ? autoTranscribe(chat, message) : undefined]),
     // Silenciada ou mantida no arquivo: chega e conta como não lida, só não avisa (como no WhatsApp).
@@ -843,6 +801,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       if (s.groqApiKey !== undefined) store.setSetting("groq_api_key", s.groqApiKey);
       if (s.anthropicApiKey !== undefined) store.setSetting("anthropic_api_key", s.anthropicApiKey);
       if (s.autoTranscribe !== undefined) store.setSetting("auto_transcribe", s.autoTranscribe ? "1" : "0");
+      if (s.translateLang !== undefined) store.setSetting("translate_lang", s.translateLang);
+      if (s.autoTranslate !== undefined) store.setSetting("auto_translate", s.autoTranslate ? "1" : "0");
       if (s.autoSummarize !== undefined) store.setSetting("auto_summarize", s.autoSummarize ? "1" : "0");
       if (s.deepseekApiKey !== undefined) {
         store.setSetting("deepseek_api_key", s.deepseekApiKey);
@@ -878,15 +838,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         const bin = findClaudeBin();
         if (!bin) throw new Error("Claude Code não encontrado neste PC.");
         await runClaude(bin, removeArgs(), "", options.dataDir, 30_000).catch(rethrowPlain);
-      },
-    },
-    agent: {
-      list: () => [...agentJobs.values()],
-      start: startAgent,
-      dismiss: (jid) => {
-        if (agentJobs.get(jid)?.status === "rodando") throw new Error("Espere o Claude terminar.");
-        agentJobs.delete(jid);
-        broadcast("agent", { jid, job: null });
       },
     },
     ai: {
@@ -972,6 +923,16 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     },
     media: (jid, id) => readMedia(jid, id, true),
     transcribe,
+    cachedTranslations: (jid) => cachedTranslations(translationsDir(), jid, translateLang()),
+    chatLanguage,
+    translateMessage,
+    translate: async (jid, text) => {
+      const { lang } = chatLanguage(jid);
+      // Contato no idioma padrão: nada a traduzir.
+      if (lang === translateLang()) return { to: lang, text };
+      const parsed = parseTranslation(await runTranslate(jid, translateOutgoingPrompt(text, lang)));
+      return { to: lang, text: parsed.text || text };
+    },
     transcribeRecording: (body, mimetype) => {
       const key = groqKey();
       if (!key) return Promise.reject(new Error("Configure a chave da Groq em Configurações › IA para transcrever."));
@@ -991,9 +952,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       return chat;
     },
     sendLog: () => ({ file: deliveryLog.file, lines: deliveryLog.tail(200) }),
-    vigilanciaStatus,
-    vigilanciaSalvar,
-    vigilanciaCiclo,
     exportChat: async (jid, withMedia) => {
       const chat = store.getChat(jid);
       if (!chat) throw new Error("Conversa não encontrada.");
@@ -1075,7 +1033,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       clearInterval(heartbeat);
       clearInterval(reminderTimer);
       for (const timer of pending.values()) clearTimeout(timer);
-      await vigilancia?.parar();
       await wa?.stop();
       for (const res of clients) res.end();
       // A janela mantém o SSE aberto: sem derrubar as conexões, close() nunca termina

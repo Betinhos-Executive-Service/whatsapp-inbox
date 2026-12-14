@@ -3,7 +3,6 @@ import type { ContactCard } from "./contacts.ts";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { CLAUDE_API_RATES, claudePlanEquivalentUsd, type Provider, type TokenUsage, type UsageKind } from "./pricing.ts";
 import type { Extra } from "./text.ts";
-import type { Coord, Nivel } from "./vigilancia/tipos.ts";
 
 export const STATUSES = ["aberta", "aguardando", "resolvida"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -57,6 +56,10 @@ export type Chat = {
   snoozedUntil: number | null;
   /** Transcrição automática dos áudios recebidos: null segue a opção global. */
   autoTranscribe: AutoTranscribe | null;
+  /** Tradução automática das recebidas: null segue a opção global. */
+  autoTranslate: AutoTranslate | null;
+  /** Idioma da conversa (ISO 639-1) fixado pela pessoa; null = detectado nas últimas mensagens. */
+  translateLang: string | null;
   /** Marcada como não lida (aqui ou no celular), mesmo sem mensagem nova. */
   markedUnread: boolean;
   /** Mensagens temporárias: prazo em segundos; null = desligadas. */
@@ -83,6 +86,7 @@ export type PendingDraft = {
 };
 
 export type AutoTranscribe = "on" | "off";
+export type AutoTranslate = "on" | "off";
 
 /** Resultado da busca no histórico; `snippet` marca o trecho achado entre \u0002 e \u0003. */
 export type SearchHit = { chatJid: string; id: string; at: number; fromMe: boolean; snippet: string };
@@ -97,6 +101,8 @@ export type ChatPatch = {
   mutedUntil?: number | null;
   snoozedUntil?: number | null;
   autoTranscribe?: AutoTranscribe | null;
+  autoTranslate?: AutoTranslate | null;
+  translateLang?: string | null;
   markedUnread?: boolean;
 };
 
@@ -309,7 +315,7 @@ create table if not exists ai_usage (
   id integer primary key,
   at integer not null,
   provider text not null check (provider in ('jev','deepseek','local','claude')),
-  kind text not null check (kind in ('classificar','rascunho','resumo','vigilancia')),
+  kind text not null check (kind in ('classificar','rascunho','resumo','vigilancia','traduzir')),
   chat_jid text,
   model text not null,
   input_tokens integer not null default 0,
@@ -324,18 +330,6 @@ create table if not exists ai_usage (
 );
 create index if not exists ai_usage_at on ai_usage(at desc);
 create index if not exists ai_usage_chat on ai_usage(chat_jid);
-create table if not exists vigilancia_alertas (
-  os_id text primary key,
-  nivel text not null,
-  saida_at integer not null,
-  enviado_em integer not null
-);
-create table if not exists vigilancia_geocache (
-  endereco text primary key,
-  lat real not null,
-  lon real not null,
-  criado_em integer not null
-);
 create table if not exists reactions (
   chat_jid text not null references chats(jid) on delete cascade on update cascade,
   message_id text not null,
@@ -417,6 +411,8 @@ const COLUMNS: [table: string, column: string, ddl: string][] = [
   ["chats", "muted_until", "integer"],
   ["chats", "snoozed_until", "integer"],
   ["chats", "auto_transcribe", "text"],
+  ["chats", "auto_translate", "text"],
+  ["chats", "translate_lang", "text"],
   ["messages", "extra", "text"],
   ["messages", "starred", "integer not null default 0"],
   ["chats", "marked_unread", "integer not null default 0"],
@@ -483,6 +479,8 @@ function toChat(r: Row): Chat {
     mutedUntil: r.muted_until == null ? null : Number(r.muted_until),
     snoozedUntil: r.snoozed_until == null ? null : Number(r.snoozed_until),
     autoTranscribe: r.auto_transcribe === "on" || r.auto_transcribe === "off" ? r.auto_transcribe : null,
+    autoTranslate: r.auto_translate === "on" || r.auto_translate === "off" ? r.auto_translate : null,
+    translateLang: typeof r.translate_lang === "string" && r.translate_lang ? r.translate_lang : null,
     markedUnread: r.marked_unread === 1,
     ephemeral: r.ephemeral == null || Number(r.ephemeral) <= 0 ? null : Number(r.ephemeral),
     pins: parsePins(r.pins),
@@ -617,15 +615,27 @@ export class Store {
       if (!cols.some((c) => c.name === column)) this.db.exec(`alter table ${table} add column ${column} ${ddl}`);
     }
     this.migrateUsageProviders();
+    this.dropVigilancia();
     this.setupSearch();
     const count = this.q("select count(*) n from labels").get() as Row;
     if (Number(count.n) === 0) this.saveLabels(DEFAULT_LABELS);
   }
 
-  /** Bancos antigos têm os checks de provider/kind sem 'claude' ou 'vigilancia': recria a tabela mantendo os dados. */
+  /**
+   * A Vigilância da operação saiu do app: apaga as tabelas e as configurações dela, inclusive os acessos
+   * guardados (Dataverse, Infleet, TomTom). O uso antigo de IA com kind 'vigilancia' fica no histórico de gastos.
+   */
+  private dropVigilancia() {
+    this.db.exec(`drop table if exists vigilancia_alertas;
+      drop table if exists vigilancia_geocache;
+      delete from settings where key like 'vigilancia\\_%' escape '\\'
+        or key in ('dv_environment_url', 'dv_tenant_id', 'dv_client_id', 'dv_client_secret', 'infleet_token', 'tomtom_key');`);
+  }
+
+  /** Bancos antigos têm os checks de provider/kind sem 'claude', 'vigilancia' ou 'traduzir': recria a tabela mantendo os dados. */
   private migrateUsageProviders() {
     const row = this.db.prepare("select sql from sqlite_master where type = 'table' and name = 'ai_usage'").get() as Row | undefined;
-    if (!row || (String(row.sql).includes("'claude'") && String(row.sql).includes("'vigilancia'"))) return;
+    if (!row || (String(row.sql).includes("'claude'") && String(row.sql).includes("'vigilancia'") && String(row.sql).includes("'traduzir'"))) return;
     this.db.exec(`begin;
       alter table ai_usage rename to ai_usage_old;
       ${SCHEMA.slice(SCHEMA.indexOf("create table if not exists ai_usage"), SCHEMA.indexOf("create index if not exists ai_usage_at"))}
@@ -750,6 +760,8 @@ export class Store {
     if (patch.mutedUntil !== undefined) this.q("update chats set muted_until = ? where jid = ?").run(patch.mutedUntil, jid);
     if (patch.snoozedUntil !== undefined) this.q("update chats set snoozed_until = ? where jid = ?").run(patch.snoozedUntil, jid);
     if (patch.autoTranscribe !== undefined) this.q("update chats set auto_transcribe = ? where jid = ?").run(patch.autoTranscribe, jid);
+    if (patch.autoTranslate !== undefined) this.q("update chats set auto_translate = ? where jid = ?").run(patch.autoTranslate, jid);
+    if (patch.translateLang !== undefined) this.q("update chats set translate_lang = ? where jid = ?").run(patch.translateLang, jid);
     if (patch.markedUnread !== undefined) this.q("update chats set marked_unread = ? where jid = ?").run(patch.markedUnread ? 1 : 0, jid);
     if (patch.extraLabels) {
       const list = [...new Set(patch.extraLabels)];
@@ -1011,7 +1023,7 @@ export class Store {
         if (!picked.length) continue;
         voters++;
         const voter = String(v.voter);
-        const name = this.personName(voter);
+        const name = this.personName(voter, chatJid);
         for (const o of options) {
           if (!picked.includes(o.name)) continue;
           o.count++;
@@ -1250,19 +1262,33 @@ export class Store {
       const id = String(r.message_id);
       if (!out.has(id)) out.set(id, []);
       const sender = String(r.sender);
-      out.get(id)!.push({ emoji: String(r.emoji), fromMe: sender === "me", name: this.personName(sender) });
+      out.get(id)!.push({ emoji: String(r.emoji), fromMe: sender === "me", name: this.personName(sender, chatJid) });
     }
     return out;
   }
 
-  /** Nome de quem reagiu ou votou: "Você", o nome do contato (também pelo número de um LID), o número ou "Participante". */
-  private personName(jid: string): string {
+  /**
+   * Nome de quem reagiu ou votou: "Você", o nome do contato (também pelo número de um LID), o autor que a pessoa
+   * já tem nas mensagens do grupo, o número ou "Participante".
+   */
+  private personName(jid: string, chatJid: string): string {
     if (jid === "me") return "Você";
     const pn = jid.endsWith("@lid") ? this.pnForLid(jid) : null;
-    const name = this.contactName(jid) ?? (pn ? this.contactName(pn) : null);
+    const name = this.contactName(jid) ?? (pn ? this.contactName(pn) : null) ?? this.authorIn(chatJid, pn ? [jid, pn] : [jid]);
     if (name) return name;
     const phone = phoneOf(pn ?? jid);
     return phone ? `+${phone}` : "Participante";
+  }
+
+  /** Autor ("Nome: ") da mensagem mais recente do participante no grupo, quando não é só o número nem "Participante". */
+  private authorIn(chatJid: string, jids: string[]): string | null {
+    const r = this
+      .q("select text from messages where chat_jid = ? and from_me = 0 and participant in (select value from json_each(?)) and instr(text, ': ') > 1 order by at desc limit 1")
+      .get(chatJid, JSON.stringify(jids)) as Row | undefined;
+    if (!r) return null;
+    const text = String(r.text);
+    const author = text.slice(0, text.indexOf(": "));
+    return author.length <= 60 && author !== "Participante" && !author.startsWith("+") ? author : null;
   }
 
   /** Texto sem o "Autor: " que os grupos levam na frente. */
@@ -1965,33 +1991,5 @@ export class Store {
   setSetting(key: string, value: string | null): void {
     if (value === null) this.q("delete from settings where key = ?").run(key);
     else this.q("insert into settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value").run(key, value);
-  }
-
-  // ---- vigilância da operação
-
-  vigilanciaNivel(osId: string): Nivel | null {
-    const row = this.q("select nivel from vigilancia_alertas where os_id = ?").get(osId) as Row | undefined;
-    return row ? (String(row.nivel) as Nivel) : null;
-  }
-
-  vigilanciaRegistrar(osId: string, nivel: Nivel, saidaAt: number, at: number): void {
-    this.q(
-      `insert into vigilancia_alertas (os_id, nivel, saida_at, enviado_em) values (?, ?, ?, ?)
-       on conflict(os_id) do update set nivel = excluded.nivel, saida_at = excluded.saida_at, enviado_em = excluded.enviado_em`,
-    ).run(osId, nivel, saidaAt, at);
-  }
-
-  /** Apaga o estado das OS cuja saída já passou; devolve quantas saíram. */
-  vigilanciaLimpar(saidaAntesDe: number): number {
-    return Number(this.q("delete from vigilancia_alertas where saida_at < ?").run(saidaAntesDe).changes);
-  }
-
-  geocacheGet(endereco: string): Coord | null {
-    const row = this.q("select lat, lon from vigilancia_geocache where endereco = ?").get(endereco) as Row | undefined;
-    return row ? { lat: Number(row.lat), lon: Number(row.lon) } : null;
-  }
-
-  geocacheSet(endereco: string, coord: Coord, at: number): void {
-    this.q("insert or replace into vigilancia_geocache (endereco, lat, lon, criado_em) values (?, ?, ?, ?)").run(endereco, coord.lat, coord.lon, at);
   }
 }

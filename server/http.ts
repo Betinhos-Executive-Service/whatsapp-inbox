@@ -9,17 +9,10 @@ import { deepseekOptionsSchema, type DeepSeekOptions } from "./deepseek.ts";
 import { STATUSES, type Contact, type Store } from "./db.ts";
 import { linkPreview } from "./link-preview.ts";
 import { albumKind } from "./media.ts";
-import { EXT_BY_TYPE, TYPE_BY_EXT } from "./mime.ts";
+import { downloadName, TYPE_BY_EXT } from "./mime.ts";
 import { prefsSchema, type Prefs } from "./prefs.ts";
+import { LANGUAGE_CODES, type LanguageCode } from "./translate.ts";
 import { voucherSchema, type Voucher } from "./voucher.ts";
-import type { PatchVigilancia, ResultadoCiclo, StatusVigilancia } from "./vigilancia/index.ts";
-
-/** Nome do arquivo baixado: o original, ou "arquivo" + extensão do tipo; sem extensão o Windows não sabe abrir. */
-export function downloadName(mimetype: string, fileName: string | null): string {
-  const base = fileName?.trim() || "arquivo";
-  if (extname(base)) return base;
-  return base + (EXT_BY_TYPE[mimetype.split(";")[0].trim().toLowerCase()] ?? "");
-}
 
 export function servedType(mimetype: string, fileName: string | null): string {
   if (mimetype && mimetype !== "application/octet-stream") return mimetype;
@@ -106,7 +99,7 @@ export type Api = {
   syncMute: (jid: string, until: number | null) => void;
   syncPin: (jid: string, pinned: boolean) => void;
   classify: (jid: string) => Promise<unknown>;
-  saveSettings: (s: { jevApiKey?: string | null; deepseekApiKey?: string | null; groqApiKey?: string | null; anthropicApiKey?: string | null; autoTranscribe?: boolean; autoSummarize?: boolean; autoClassify?: boolean; classifyProvider?: "jev" | "deepseek"; prefs?: Partial<Prefs> }) => void;
+  saveSettings: (s: { jevApiKey?: string | null; deepseekApiKey?: string | null; groqApiKey?: string | null; anthropicApiKey?: string | null; autoTranscribe?: boolean; autoSummarize?: boolean; autoClassify?: boolean; classifyProvider?: "jev" | "deepseek"; translateLang?: LanguageCode; autoTranslate?: boolean; prefs?: Partial<Prefs> }) => void;
   logout: () => Promise<void>;
   /** Reconecta o WhatsApp na hora: o servidor reenvia o que chegou enquanto a conexão estava morta. */
   reconnect: () => void;
@@ -115,6 +108,14 @@ export type Api = {
   media: (jid: string, id: string) => Promise<{ body: Buffer; mimetype: string; fileName: string | null }>;
   transcribe: (jid: string, id: string) => Promise<string>;
   transcribeRecording: (body: Buffer, mimetype: string) => Promise<string>;
+  /** Tradução da mensagem recebida, só do cache: `null` se não houve (ou não precisou). */
+  cachedTranslations: (jid: string) => Promise<Record<string, { from: string; text: string }>>;
+  /** Idioma da conversa: o fixado (`fixed`) ou o detectado nas últimas recebidas (ou o padrão). */
+  chatLanguage: (jid: string) => { lang: string; fixed: boolean };
+  /** Traduz o texto do campo de mensagem para o idioma da conversa. */
+  translate: (jid: string, text: string) => Promise<{ to: string; text: string }>;
+  /** Traduz agora uma recebida para o idioma padrão (botão "Traduzir"); grava no cache e emite "translation". */
+  translateMessage: (jid: string, id: string) => Promise<{ from: string; text: string }>;
   /** Só o cache: não chama a Groq. */
   cachedTranscript: (jid: string, id: string) => Promise<{ text: string | null; summary: unknown }>;
   summarizeAudio: (jid: string, id: string, force?: boolean) => Promise<unknown>;
@@ -123,13 +124,6 @@ export type Api = {
     status: () => Promise<McpStatus>;
     register: () => Promise<void>;
     unregister: () => Promise<void>;
-  };
-  /** Botão Claude: analisar (só leitura) e, depois do OK da pessoa, agendar. Um por conversa. */
-  agent: {
-    list: () => unknown[];
-    start: (jid: string, step: "analisar" | "agendar") => unknown;
-    /** Some com o resultado da tela (não cancela execução em andamento). */
-    dismiss: (jid: string) => void;
   };
   ai: {
     status: () => unknown;
@@ -158,9 +152,6 @@ export type Api = {
   exportChat: (jid: string, withMedia: boolean) => Promise<{ file: string; fileName: string; mimetype: string }>;
   /** Log de envios: arquivo e últimas linhas (mais recente primeiro). */
   sendLog: () => { file: string; lines: string[] };
-  vigilanciaStatus: () => StatusVigilancia;
-  vigilanciaSalvar: (patch: PatchVigilancia) => Promise<StatusVigilancia>;
-  vigilanciaCiclo: () => Promise<ResultadoCiclo>;
   subscribe: (res: ServerResponse) => void;
   onChatChanged: (jid: string) => void;
 };
@@ -199,6 +190,8 @@ const chatPatchSchema = z.object({
   mutedUntil: z.number().int().positive().nullable().optional(),
   snoozedUntil: z.number().int().positive().nullable().optional(),
   autoTranscribe: z.enum(["on", "off"]).nullable().optional(),
+  autoTranslate: z.enum(["on", "off"]).nullable().optional(),
+  translateLang: z.enum(LANGUAGE_CODES).nullable().optional(),
   markedUnread: z.boolean().optional(),
 });
 
@@ -281,25 +274,11 @@ const settingsSchema = z.object({
   groqApiKey: z.string().trim().min(10).max(500).nullable().optional(),
   anthropicApiKey: z.string().trim().min(10).max(500).nullable().optional(),
   autoTranscribe: z.boolean().optional(),
+  translateLang: z.enum(LANGUAGE_CODES).optional(),
+  autoTranslate: z.boolean().optional(),
   autoSummarize: z.boolean().optional(),
   autoClassify: z.boolean().optional(),
   classifyProvider: z.enum(["jev", "deepseek"]).optional(),
-});
-
-const segredo = z.string().trim().min(3).max(500).nullable().optional();
-const vigilanciaSchema = z.object({
-  ativa: z.boolean().optional(),
-  grupoJid: z.string().trim().regex(/^[^@\s]+@g\.us$/, "Escolha um grupo.").nullable().optional(),
-  margemMin: z.number().int().min(1).max(120).optional(),
-  janelaMin: z.number().int().min(30).max(360).optional(),
-  cadenciaMin: z.number().int().min(1).max(30).optional(),
-  ensaio: z.boolean().optional(),
-  dvEnvironmentUrl: z.string().trim().url().regex(/^https:\/\//, "Use https.").nullable().optional(),
-  dvTenantId: segredo,
-  dvClientId: segredo,
-  dvClientSecret: segredo,
-  infleetToken: segredo,
-  tomtomKey: segredo,
 });
 
 function json(res: ServerResponse, status: number, body: unknown) {
@@ -312,13 +291,25 @@ const MAX_MEDIA = 100 * 1024 * 1024;
 const MAX_MEDIA_TEXT = "Arquivo maior que 100 MB.";
 /** Tamanho do JSON com `bytes` de arquivo em base64 mais folga para os outros campos. */
 const jsonLimit = (bytes: number) => Math.ceil((bytes * 4) / 3) + 64 * 1024;
+/** Foto e vídeo: prévia gerada pela tela (pixels, miniatura JPEG em base64, duração do vídeo). */
+const previewFields = {
+  width: z.number().int().positive().max(100_000).optional(),
+  height: z.number().int().positive().max(100_000).optional(),
+  thumbnail: z.string().min(1).max(200_000).optional(),
+  seconds: z.number().positive().max(24 * 3600).optional(),
+};
+/** Miniatura em base64 vira Buffer; ilegível ou vazia é ignorada. */
+const withThumbnail = <T extends { thumbnail?: string }>({ thumbnail, ...rest }: T) => {
+  const thumb = thumbnail ? Buffer.from(thumbnail, "base64") : null;
+  return { ...rest, ...(thumb?.length ? { thumbnail: thumb } : {}) };
+};
 const sendMediaSchema = z.object({
   fileName: z.string().trim().min(1).max(255),
   mimetype: z.string().trim().min(1).max(128),
   data: z.string().min(1),
   caption: z.string().max(4096).optional(),
   ptt: z.boolean().optional(),
-  seconds: z.number().positive().max(24 * 3600).optional(),
+  ...previewFields,
   viewOnce: z.boolean().optional(),
   quotedId: z.string().min(1).max(200).optional(),
   waveform: z.array(z.number().int().min(0).max(100)).length(64).optional(),
@@ -330,7 +321,7 @@ const MAX_ALBUM = 32;
 const MAX_ALBUM_TOTAL = 1024 * 1024 * 1024;
 const albumSchema = z.object({
   files: z
-    .array(z.object({ fileName: z.string().trim().min(1).max(255), mimetype: z.string().trim().min(1).max(128), data: z.string().min(1), caption: z.string().max(4096).optional() }))
+    .array(z.object({ fileName: z.string().trim().min(1).max(255), mimetype: z.string().trim().min(1).max(128), data: z.string().min(1), caption: z.string().max(4096).optional(), ...previewFields }))
     .min(2, "Álbum precisa de pelo menos 2 fotos ou vídeos.")
     .max(MAX_ALBUM, `Álbum leva no máximo ${MAX_ALBUM} itens.`),
   quotedId: z.string().min(1).max(200).optional(),
@@ -589,7 +580,7 @@ export function createHandler(api: Api) {
         const body = Buffer.from(data, "base64");
         if (!body.length) throw new HttpError(400, "Arquivo vazio.");
         if (body.length > MAX_MEDIA) throw new HttpError(413, MAX_MEDIA_TEXT);
-        await api.sendMedia(jid, { ...file, body }, quotedId);
+        await api.sendMedia(jid, { ...withThumbnail(file), body }, quotedId);
         return json(res, 200, store.getChat(jid));
       }
       if (action === "/album" && method === "POST") {
@@ -599,7 +590,7 @@ export function createHandler(api: Api) {
           if (!body.length) throw new HttpError(400, "Arquivo vazio.");
           if (body.length > MAX_MEDIA) throw new HttpError(413, MAX_MEDIA_TEXT);
           if (!albumKind(file.mimetype)) throw new HttpError(400, "Álbum só leva fotos e vídeos.");
-          return { ...file, body };
+          return { ...withThumbnail(file), body };
         });
         await api.sendAlbum(jid, decoded, quotedId);
         return json(res, 200, store.getChat(jid));
@@ -767,14 +758,6 @@ export function createHandler(api: Api) {
         const body = parse(draftSchema, await readJson(req));
         return json(res, 200, { text: await api.ai.draft(jid, body.text) });
       }
-      if (action === "/agent" && method === "POST") {
-        const { step } = parse(z.object({ step: z.enum(["analisar", "agendar"]) }), await readJson(req));
-        return json(res, 202, api.agent.start(jid, step));
-      }
-      if (action === "/agent" && method === "DELETE") {
-        api.agent.dismiss(jid);
-        return json(res, 200, { ok: true });
-      }
       if (action === "/voucher" && method === "POST") {
         const { legenda, voucher } = parse(z.object({ legenda: z.string().max(4096).default(""), voucher: voucherSchema }), await readJson(req));
         return json(res, 200, await api.proposeVoucher(jid, legenda.trim(), voucher));
@@ -824,7 +807,6 @@ export function createHandler(api: Api) {
       });
       return json(res, 200, await api.mcp.status());
     }
-    if (path === "/api/agent" && method === "GET") return json(res, 200, api.agent.list());
     if (path === "/api/ai" && method === "GET") return json(res, 200, api.ai.status());
     if (path === "/api/ai/usage" && method === "GET") {
       const days = url.searchParams.get("days");
@@ -893,6 +875,28 @@ export function createHandler(api: Api) {
         throw new HttpError(502, error.message);
       });
       return json(res, 200, { text });
+    }
+    const translationsMatch = path.match(/^\/api\/translations\/([^/]+)$/);
+    if (translationsMatch && method === "GET") {
+      return json(res, 200, await api.cachedTranslations(decodeURIComponent(translationsMatch[1])));
+    }
+    const translateMessageMatch = path.match(/^\/api\/translations\/([^/]+)\/([^/]+)$/);
+    if (translateMessageMatch && method === "POST") {
+      const [jid, id] = [decodeURIComponent(translateMessageMatch[1]), decodeURIComponent(translateMessageMatch[2])];
+      if (!store.getMessage(jid, id)) throw new HttpError(404, "Mensagem não encontrada.");
+      return json(res, 200, await api.translateMessage(jid, id).catch((error: Error) => {
+        throw new HttpError(502, error.message);
+      }));
+    }
+    const chatLanguageMatch = path.match(/^\/api\/chat-language\/([^/]+)$/);
+    if (chatLanguageMatch && method === "GET") {
+      return json(res, 200, api.chatLanguage(decodeURIComponent(chatLanguageMatch[1])));
+    }
+    if (path === "/api/translate" && method === "POST") {
+      const { jid, text } = parse(z.object({ jid: z.string().min(1).max(200), text: z.string().trim().min(1).max(4000) }), await readJson(req));
+      return json(res, 200, await api.translate(jid, text).catch((error: Error) => {
+        throw new HttpError(502, error.message);
+      }));
     }
     const audioSummaryMatch = path.match(/^\/api\/transcribe\/([^/]+)\/([^/]+)\/summary$/);
     if (audioSummaryMatch && method === "POST") {
@@ -975,13 +979,6 @@ export function createHandler(api: Api) {
     if (path === "/api/settings" && method === "PUT") {
       api.saveSettings(parse(settingsSchema, await readJson(req)));
       return json(res, 200, api.state());
-    }
-    if (path === "/api/vigilancia" && method === "GET") return json(res, 200, api.vigilanciaStatus());
-    if (path === "/api/vigilancia" && method === "PUT") return json(res, 200, await api.vigilanciaSalvar(parse(vigilanciaSchema, await readJson(req))));
-    if (path === "/api/vigilancia/ciclo" && method === "POST") {
-      const faltando = api.vigilanciaStatus().faltando;
-      if (faltando.length) throw new HttpError(409, `Vigilância sem configuração: ${faltando.join(", ")}.`);
-      return json(res, 200, await api.vigilanciaCiclo());
     }
     if (path === "/api/reconnect" && method === "POST") {
       api.reconnect();
