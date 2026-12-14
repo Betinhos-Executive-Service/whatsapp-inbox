@@ -2725,6 +2725,7 @@ dependencies = [
  "auto-launch",
  "base64 0.22.1",
  "image",
+ "inbox-audio",
  "inbox-core",
  "inbox-server",
  "mimalloc",

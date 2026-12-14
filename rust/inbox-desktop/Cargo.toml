@@ -11,6 +11,7 @@ serde_json.workspace = true
 [dependencies]
 inbox-server.workspace = true
 inbox-core.workspace = true
+inbox-audio.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
