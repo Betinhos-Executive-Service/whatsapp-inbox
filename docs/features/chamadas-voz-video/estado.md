@@ -1,13 +1,13 @@
 # Chamadas de voz e vídeo (portadas do Zeus)
 
 - Nível: 2 (integração nova de protocolo, áudio e câmera; não cabe numa sessão)
-- Etapa: 3 de 7 Spec e plano
-- Próximo passo: spec.md e plano em fatias (API voip da whatsapp-rust, rust/inbox-wa, faixa no topo em React) · sozinho
+- Etapa: 4 de 7 Go
+- Próximo passo: Go no card (spec.md e plano abaixo) · com você
 - Branch e PR: t3/chamadas-voz-video (de origin/t3/transicao-tauri-main) · ainda não
 - Protótipo: C Faixa no topo, em `docs/features/chamadas-voz-video/prototipo/c-faixa-topo.html` (A e B descartadas; ficam no commit 0288e52)
 - Go: pendente
 - PROD: ainda não
-- Atualizado: 14/12/2026 11:04
+- Atualizado: 14/12/2026 11:12
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -28,8 +28,16 @@
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenário (ação → resultado) | Prova | Nível | Resultado |
 |---|---|---|---|---|---|---|
+| 1 | Ligar a feature `voip` no `rust/inbox-wa` e compilar no CI (Windows MSVC e Linux, cmake do libopus) | — | push → `rust.yml` e `tauri.yml` verdes nos dois sistemas | logs do CI | 4 | não provado |
+| 2 | Chamadas no backend sem áudio real: estado da chamada, `WaEvent::Call` → SSE `call`, rotas `call/accept/reject/hangup/mute/device`, flag `calls` no status, recusa automática da 2ª chamada, stub no `WaClient` falso | 1 | testes Rust: oferta → evento `ringing`; accept/reject/hangup mudam o estado; 2ª oferta recusada; registro no chat igual ao de hoje | `cargo test` no CI | 4 | não provado |
+| 3 | Áudio nativo (Opus): `cpal` captura e toca, reamostragem para 16 kHz/960, AEC `sonora`, troca de dispositivo sem derrubar, toque e chamando sintetizados | 1 | teste do conversor (48k/2ch, 44.1k/1ch → 960 amostras); exemplo `eco-local` grava e devolve o microfone no Linux do Renan | `cargo test` + execução local | 4 | não provado |
+| 4 | Faixa no topo, botão Ligar no cabeçalho e atalho na lista (tela: ui-ux-pro-max, emil-design-eng); cria `DESIGN.md` | 2 | dev server com fake-api emitindo `call` → faixas tocando, chamando e em curso; botões chamam as rotas; Electron/grupo sem botão | prints + `pnpm typecheck`/`pnpm test` | 4 | não provado |
+| 5 | Notificação com Atender e Recusar (Windows e Linux) | 2 | chamada com a janela minimizada → toast com os 2 botões; clicar atende/recusa | print no Linux; Windows pelo instalador do PR | 4 | não provado |
+| 6 | Ponta a ponta com WhatsApp real (no Linux do Renan, números da equipe) | 2, 3, 4, 5 | cenários 1 a 10 da spec, um por um | gravação/prints e registro no chat | 5 | não provado |
 
 ## Pendências e fora de escopo
+- Assumido na spec: áudio no Rust com `cpal` + `sonora` (não o `fastframe-audio` do Zeus, que é git sem release e puxa PipeWire); 3 textos prontos no "Mensagem"; UI só mostra Ligar quando o backend anuncia `calls`.
+- Modelos: tarefas 1, 2, 4, 5 em Sonnet; 3 em Opus (áudio em tempo real); 6 com o Renan.
 - Desenho da chamada de vídeo (2º PR): a faixa no topo não tem tela grande; precisa de protótipo próprio.
 - Estilo Zeus da interface: pausado na branch `t3/portar-ui-zeus` (decisão do Renan, 14/12/2026).
 
