@@ -2,12 +2,12 @@
 
 - Nível: 2 (integração nova de protocolo, áudio e câmera; não cabe numa sessão)
 - Etapa: 6 de 7 Verificar
-- Próximo passo: CI verde do PR #199 e teste real com o Renan (tarefa 6, cenários 1 a 10) · com Renan
-- Branch e PR: t3/chamadas-voz-video (de origin/t3/transicao-tauri-main) · PR #199, base t3/transicao-tauri-main
+- Próximo passo: CI verde do PR #199, build instalado no notebook Betinhos-Renan (Windows) e teste real com o Renan (tarefa 6) · com Renan
+- Branch e PR: t3/chamadas-voz-video (main v0.0.207 mesclada em ee0b7e0) · PR #199, base main
 - Protótipo: C Faixa no topo, em `docs/features/chamadas-voz-video/prototipo/c-faixa-topo.html` (A e B descartadas; ficam no commit 0288e52)
 - Go: 14/12/2026 11:13 por Renan (card)
 - PROD: ainda não
-- Atualizado: 14/12/2026 12:14
+- Atualizado: 14/12/2026 12:51
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
