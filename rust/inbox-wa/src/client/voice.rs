@@ -23,10 +23,15 @@ impl Inner {
     }
 
     /// Termina a chamada `id` aqui: para o toque, solta o áudio e avisa a tela. `None` se já tinha acabado.
+    /// Chamada feita: o registro no chat sai aqui, em qualquer fim (o `on_call` ignora se o sinal do outro lado já gravou).
     fn voice_end(&self, id: &str, reason: Option<EndReason>) -> Option<Ended> {
         let ended = self.calls.end(id, reason)?;
         self.calls.audio().ring(None);
         self.emit_call(&ended.call);
+        if ended.call.direction == CallDirection::Out {
+            let status = if ended.call.end_reason == Some(EndReason::Rejected) { CallStatus::Reject } else { CallStatus::Terminate };
+            let _ = self.core.on_call(&call_ev(id, &ended.call.peer, status));
+        }
         Some(ended)
     }
 
@@ -34,7 +39,7 @@ impl Inner {
     fn voice_ended_remotely(self: &Arc<Self>, id: &str, reason: Option<EndReason>) {
         let Some(ended) = self.voice_end(id, reason) else { return };
         if ended.call.end_reason == Some(EndReason::Failed) {
-            if ended.was_active {
+            if ended.was_active && ended.call.direction == CallDirection::In {
                 let _ = self.core.on_call(&call_ev(id, &ended.call.peer, CallStatus::Terminate));
             }
             if let Some(h) = ended.handle {
@@ -197,6 +202,7 @@ impl Inner {
             started_at: None,
             end_reason: None,
         };
+        self.core.dial_call(&id, jid);
         let call = self.calls.finish_dial(call, handle.clone(), guard);
         self.calls.audio().ring(Some(Tone::Ringback));
         self.emit_call(&call);
@@ -256,7 +262,7 @@ impl Inner {
             }
             _ => {}
         }
-        if ended.was_active {
+        if ended.was_active && ended.call.direction == CallDirection::In {
             // Cenário 7: grava "chamada de voz · mm:ss" no chat.
             self.core.on_call(&call_ev(id, &ended.call.peer, CallStatus::Terminate))?;
         }

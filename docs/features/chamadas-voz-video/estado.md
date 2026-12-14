@@ -2,7 +2,7 @@
 
 - Nível: 2 (integração nova de protocolo, áudio e câmera; não cabe numa sessão)
 - Etapa: 5 de 7 Construir
-- Próximo passo: CI do PR #199 verde, registro da chamada feita (cenário 7) e revisão (etapa 6) · sozinho
+- Próximo passo: CI do PR #199 verde e revisão (etapa 6) · sozinho
 - Branch e PR: t3/chamadas-voz-video (de origin/t3/transicao-tauri-main) · PR #199, base t3/transicao-tauri-main
 - Protótipo: C Faixa no topo, em `docs/features/chamadas-voz-video/prototipo/c-faixa-topo.html` (A e B descartadas; ficam no commit 0288e52)
 - Go: 14/12/2026 11:13 por Renan (card)
@@ -36,7 +36,7 @@
 | 6 | Ponta a ponta com WhatsApp real (no Linux do Renan, números da equipe) | 2, 3, 4, 5 | cenários 1 a 10 da spec, um por um | gravação/prints e registro no chat | 5 | não provado |
 
 ## Pendências e fora de escopo
-- Chamada FEITA pelo app não grava registro no chat (`Core::on_call` só reage a ofertas recebidas): resolver antes da tarefa 6 (cenário 7).
+- Chamada feita pelo app agora grava no chat como mensagem minha ("Chamada de voz · mm:ss", "não atendida" sem contar como não lida, "recusada"): `Core::dial_call` + 3 testes em `ingest.rs`.
 - Recusar grava "chamada perdida" (como o cenário 3); 2ª oferta não emite evento para a faixa.
 - Microfone fica no padrão do sistema; o seletor troca só a saída.
 - AEC: outro lado falando sem parar pode cortar a voz local (teste de ruído contínuo).
