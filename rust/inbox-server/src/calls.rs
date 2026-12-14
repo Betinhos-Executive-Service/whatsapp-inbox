@@ -34,9 +34,13 @@ pub fn status_of(f: CallFailure) -> u16 {
     }
 }
 
+fn http(f: CallFailure) -> HttpError {
+    HttpError::new(status_of(f), f.to_string())
+}
+
 fn fail(e: anyhow::Error) -> HttpError {
     match e.downcast_ref::<CallFailure>() {
-        Some(f) => HttpError::new(status_of(*f), f.to_string()),
+        Some(f) => http(*f),
         None => HttpError::from(e),
     }
 }
@@ -44,7 +48,7 @@ fn fail(e: anyhow::Error) -> HttpError {
 /// O recurso existe neste app (501 se não). Encerrar uma chamada só precisa disto: sem conexão ela acaba localmente.
 fn available(app: &Shared) -> R<()> {
     if !supported(app) {
-        return Err(HttpError::new(status_of(CallFailure::Unsupported), CallFailure::Unsupported.to_string()));
+        return Err(http(CallFailure::Unsupported));
     }
     Ok(())
 }
@@ -60,8 +64,8 @@ fn ready(app: &Shared) -> R<()> {
 
 /// Chamada em grupo: 400.
 fn not_group(jid: &str) -> R<()> {
-    if jid.ends_with("@g.us") {
-        return Err(HttpError::new(status_of(CallFailure::Group), CallFailure::Group.to_string()));
+    if inbox_wa::jid::is_group(jid) {
+        return Err(http(CallFailure::Group));
     }
     Ok(())
 }
@@ -71,7 +75,7 @@ pub async fn start(app: &Shared, jid: &str) -> ApiResult {
     not_group(jid)?;
     ready(app)?;
     if app.wa.current_call().is_some() {
-        return Err(HttpError::new(status_of(CallFailure::Busy), CallFailure::Busy.to_string()));
+        return Err(http(CallFailure::Busy));
     }
     json(&app.wa.start_call(jid).await.map_err(fail)?)
 }

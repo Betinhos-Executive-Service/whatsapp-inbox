@@ -18,6 +18,13 @@ impl Inner {
         self.core.emit(WaEvent::Call(Box::new(call.clone())));
     }
 
+    /// Grava a chamada no chat; falha só vai para o diagnóstico (a tela já seguiu).
+    pub(super) fn record_call(&self, ev: &CallEv) {
+        if let Err(e) = self.core.on_call(ev) {
+            self.core.diag(format!("não consegui registrar a chamada no chat: {e:#}"));
+        }
+    }
+
     fn peer_name(&self, chat_jid: &str) -> Option<String> {
         self.store().get_chat(chat_jid).ok().flatten().map(|c| c.name).filter(|n| !n.is_empty())
     }
@@ -30,7 +37,7 @@ impl Inner {
         self.emit_call(&ended.call);
         if ended.call.direction == CallDirection::Out {
             let status = if ended.call.end_reason == Some(EndReason::Rejected) { CallStatus::Reject } else { CallStatus::Terminate };
-            let _ = self.core.on_call(&call_ev(id, &ended.call.peer, status));
+            self.record_call(&call_ev(id, &ended.call.peer, status));
         }
         Some(ended)
     }
@@ -40,7 +47,7 @@ impl Inner {
         let Some(ended) = self.voice_end(id, reason) else { return };
         if ended.call.end_reason == Some(EndReason::Failed) {
             if ended.was_active && ended.call.direction == CallDirection::In {
-                let _ = self.core.on_call(&call_ev(id, &ended.call.peer, CallStatus::Terminate));
+                self.record_call(&call_ev(id, &ended.call.peer, CallStatus::Terminate));
             }
             if let Some(h) = ended.handle {
                 self.spawn(async move {
@@ -122,7 +129,7 @@ impl Inner {
                     {
                         me.core.diag(format!("não consegui recusar a segunda chamada: {e}"));
                     }
-                    let _ = me.core.on_call(&call_ev(&id, &from, CallStatus::Timeout));
+                    me.record_call(&call_ev(&id, &from, CallStatus::Timeout));
                 });
             }
         }

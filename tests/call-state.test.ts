@@ -47,13 +47,12 @@ test("applyCallEvent: ended sem chamada na tela não abre faixa", () => {
   assert.equal(applyCallEvent(null, call())?.id, "A1");
 });
 
-test("canStartCall: grupo, desconectado, sem suporte ou ocupado não ligam", () => {
-  const ok = { supported: true, connected: true, jid: "5521999999999@s.whatsapp.net", busy: false };
+test("canStartCall: grupo, desconectado ou sem suporte não ligam", () => {
+  const ok = { supported: true, connected: true, jid: "5521999999999@s.whatsapp.net" };
   assert.equal(canStartCall(ok), true);
   assert.equal(canStartCall({ ...ok, jid: "120363@g.us" }), false);
   assert.equal(canStartCall({ ...ok, connected: false }), false);
   assert.equal(canStartCall({ ...ok, supported: false }), false);
-  assert.equal(canStartCall({ ...ok, busy: true }), false);
 });
 
 test("applyCallEvent: resposta atrasada não faz a fase da mesma chamada voltar", () => {

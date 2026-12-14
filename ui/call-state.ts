@@ -46,6 +46,8 @@ export function endReasonText(reason: CallEndReason | null): string {
   return reason ? END_TEXT[reason] : "Chamada encerrada";
 }
 
+const PHASE_RANK: Record<CallState, number> = { ringing: 0, calling: 0, connecting: 1, active: 2, ended: 3 };
+
 /**
  * Aplica um evento `call` à chamada atual. A faixa é de uma chamada só: evento de outra chamada
  * (ex.: a segunda, recusada sozinha pelo servidor) não derruba a que está em andamento, e um
@@ -59,13 +61,9 @@ export function applyCallEvent(current: Call | null, incoming: Call): Call | nul
   return incoming;
 }
 
-const PHASE_RANK: Record<CallState, number> = { ringing: 0, calling: 0, connecting: 1, active: 2, ended: 3 };
-
 /** Nome do contato ou, sem ele, o número (de `peer`/`chatJid`, sem o `@...`). */
 export function callName(call: Pick<Call, "name" | "peer" | "chatJid">): string {
-  if (call.name) return call.name;
-  const raw = (call.peer || call.chatJid || "").split("@")[0]?.split(":")[0] ?? "";
-  return raw || "Contato";
+  return call.name || (call.peer || call.chatJid).split(/[@:]/)[0] || "Contato";
 }
 
 /** mm:ss a partir de `startedAt`; passa de uma hora vira h:mm:ss. Nunca negativo. */
@@ -79,17 +77,7 @@ export function formatElapsed(startedAt: number | null, now: number): string {
 }
 
 /** Só conversa individual com WhatsApp conectado e backend com o recurso. */
-export function canStartCall(opts: { supported: boolean; connected: boolean; jid: string; busy: boolean }): boolean {
-  return opts.supported && opts.connected && !opts.busy && !opts.jid.endsWith("@g.us");
+export function canStartCall(opts: { supported: boolean; connected: boolean; jid: string }): boolean {
+  return opts.supported && opts.connected && !opts.jid.endsWith("@g.us");
 }
 
-/** Texto de estado da faixa (sem o timer). */
-export function statusText(call: Call): string {
-  switch (call.state) {
-    case "ringing": return "está ligando · chamada de voz";
-    case "calling": return "Chamando";
-    case "connecting": return "Conectando…";
-    case "active": return "Em chamada com";
-    case "ended": return endReasonText(call.endReason);
-  }
-}

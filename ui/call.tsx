@@ -43,6 +43,12 @@ export function useCalls(): CallController {
     timers.current.forEach(clearTimeout);
     timers.current = [];
   };
+  const clearCall = () => {
+    clearTimers();
+    callRef.current = null;
+    setLeaving(false);
+    setCall(null);
+  };
 
   // Aplica o `Call` recebido (evento ou resposta de ação) e agenda o fim da faixa depois de `ended`.
   const apply = useCallback((incoming: Call) => {
@@ -55,11 +61,7 @@ export function useCalls(): CallController {
     setCall(next);
     if (next?.state === "ended") {
       timers.current.push(setTimeout(() => setLeaving(true), ENDED_SHOW_MS - 200));
-      timers.current.push(setTimeout(() => {
-        callRef.current = null;
-        setCall(null);
-        setLeaving(false);
-      }, ENDED_SHOW_MS));
+      timers.current.push(setTimeout(clearCall, ENDED_SHOW_MS));
     }
   }, []);
 
@@ -71,13 +73,8 @@ export function useCalls(): CallController {
         if (!alive) return;
         setInfo({ supported: !!r.supported, devices: r.devices ?? [], device: r.device ?? null });
         if (r.supported && r.current && r.current.state !== "ended") apply(r.current);
-        else if (r.supported && !r.current && callRef.current && callRef.current.state !== "ended") {
-          // O servidor já não tem chamada (ex.: caiu a conexão): limpa a faixa que ficou presa.
-          clearTimers();
-          callRef.current = null;
-          setLeaving(false);
-          setCall(null);
-        }
+        // O servidor já não tem chamada (ex.: caiu a conexão): limpa a faixa que ficou presa.
+        else if (r.supported && !r.current && callRef.current && callRef.current.state !== "ended") clearCall();
       }).catch(() => alive && setInfo((i) => (i.supported ? { ...i, supported: false } : i)));
     };
     discover();
@@ -134,7 +131,7 @@ export const CallAccessProvider = CallAccessContext.Provider;
 export function useCallAccess(jid: string) {
   const a = useContext(CallAccessContext);
   return {
-    canCall: canStartCall({ supported: a.supported, connected: a.connected, busy: false, jid }),
+    canCall: canStartCall({ supported: a.supported, connected: a.connected, jid }),
     /** Já há chamada: o botão fica desabilitado em vez de sumir (a rota daria 409). */
     inCall: a.busy,
     start: () => a.start(jid),

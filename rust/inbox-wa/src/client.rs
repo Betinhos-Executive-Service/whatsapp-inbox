@@ -731,10 +731,8 @@ impl Inner {
             }
             Event::GroupUpdate(g) => self.on_group_update(g)?,
             Event::IncomingCall(c) => {
-                if let Some(call) = events::call_of(c)
-                    && let Err(e) = self.core.on_call(&call)
-                {
-                    self.core.diag(format!("não consegui registrar a chamada no chat: {e:#}"));
+                if let Some(call) = events::call_of(c) {
+                    self.record_call(&call);
                 }
                 self.voice_signal(c);
             }
@@ -750,9 +748,7 @@ impl Inner {
                     at_secs: Some(m.timestamp.as_secs()),
                     status: CallStatus::Timeout,
                 };
-                if let Err(e) = self.core.on_call(&call) {
-                    self.core.diag(format!("não consegui registrar a chamada perdida no chat: {e:#}"));
-                }
+                self.record_call(&call);
                 self.voice_missed(&m.call_id);
             }
             Event::CallEndedElsewhere(e) => self.voice_elsewhere(&e.call_id),
