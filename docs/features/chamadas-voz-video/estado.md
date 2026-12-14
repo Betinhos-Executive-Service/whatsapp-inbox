@@ -1,8 +1,8 @@
 # Chamadas de voz e vídeo (portadas do Zeus)
 
 - Nível: 2 (integração nova de protocolo, áudio e câmera; não cabe numa sessão)
-- Etapa: 1 de 7 Alinhar
-- Próximo passo: perguntas do alinhamento (escopo das chamadas) · com você
+- Etapa: 2 de 7 Protótipo
+- Próximo passo: protótipo da tela de chamada (recebida, em curso, botão Ligar) · sozinho, depois escolha com você
 - Branch e PR: t3/chamadas-voz-video (de origin/t3/transicao-tauri-main) · ainda não
 - Protótipo: pendente
 - Go: pendente
@@ -14,6 +14,10 @@
 |---|---|---|---|
 | 14/12/2026 | Chamadas só no app Tauri: voip da `whatsapp-rust` no `rust/inbox-wa`, tela de chamada em React | Baileys (app Electron) não faz chamadas; o backend Tauri já usa `whatsapp-rust`, cujo 0.8.0 no crates.io tem os recursos `voip*` | Renan (card) |
 | 14/12/2026 | Não reescrever a UI em Rust (GPUI/egui); janela de chamada em egui só se o vídeo no webview travar | Custo de semanas e perda do Design System, sem ganho para as chamadas | Renan (card) |
+| 14/12/2026 | 1º corte: receber e fazer chamadas | Atender e ligar de dentro da conversa | Renan (card) |
+| 14/12/2026 | Voz primeiro; vídeo e câmera num 2º PR | Menor risco no 1º corte | Renan (card) |
+| 14/12/2026 | Só chamadas 1:1; grupo fora de escopo | Clientes e motoristas individuais | Renan (card) |
+| 14/12/2026 | Windows e Linux | Equipe no Windows, Renan no Linux; câmera terá código por sistema | Renan (card) |
 
 ## Fatos verificados
 - Zeus (MIT) usa `whatsapp-rust` por git rev `3f8915e8` com `voip`, codecs libopus e MLOW, vídeo openh264, AEC do WebRTC e câmera por Video4Linux (só Linux). Código: `src/calls.rs`, `src/call_audio/`, `src/ui/call.rs`, `src/ui/call_pip.rs`, `src/backend/worker/calls.rs`.
