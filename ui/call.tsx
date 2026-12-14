@@ -30,7 +30,7 @@ export type CallController = {
 };
 
 export function useCalls(): CallController {
-  const [info, setInfo] = useState<Pick<CallsInfo, "supported" | "devices" | "device">>({ supported: false, devices: [], device: null });
+  const [info, setInfo] = useState<Omit<CallsInfo, "current">>({ supported: false, devices: [], device: null });
   const [call, setCall] = useState<Call | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -71,7 +71,7 @@ export function useCalls(): CallController {
     const discover = () => {
       api.calls().then((r) => {
         if (!alive) return;
-        setInfo({ supported: !!r.supported, devices: r.devices ?? [], device: r.device ?? null });
+        setInfo({ supported: r.supported, devices: r.devices, device: r.device });
         if (r.supported && r.current && r.current.state !== "ended") apply(r.current);
         // O servidor já não tem chamada (ex.: caiu a conexão): limpa a faixa que ficou presa.
         else if (r.supported && !r.current && callRef.current && callRef.current.state !== "ended") clearCall();
