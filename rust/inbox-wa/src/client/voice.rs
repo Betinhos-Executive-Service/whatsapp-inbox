@@ -50,6 +50,14 @@ impl Inner {
         }
     }
 
+    /// A conexão caiu ou a sessão acabou: a chamada atual não tem mais como seguir. Encerra com falha,
+    /// para o toque e avisa a tela (e tenta avisar o outro lado, se ainda houver cliente).
+    pub(super) fn voice_connection_lost(self: &Arc<Self>) {
+        if let Some(call) = self.calls.current() {
+            self.voice_ended_remotely(&call.id, Some(EndReason::Failed));
+        }
+    }
+
     // ---- eventos da biblioteca
 
     /// Oferta, atendimento, recusa e fim de uma chamada (depois de `Core::on_call` registrar no chat).
@@ -173,11 +181,11 @@ impl Inner {
             return Err(CallFailure::Group.into());
         }
         if !is_conversation(jid) {
-            bail!("Conversa inválida para ligar.");
+            return Err(CallFailure::InvalidJid.into());
         }
+        let peer = jid_of(jid).map_err(|_| CallFailure::InvalidJid)?;
         self.calls.begin_dial()?;
         let started: Result<(CallHandle, Box<dyn Send>)> = async {
-            let peer = jid_of(jid)?;
             let (mic, speaker, guard) = open_ports(&**self.calls.audio())?;
             let handle = client.voip().call(&peer).audio(mic, speaker).start().await.map_err(|e| anyhow!("Não consegui ligar: {e}"))?;
             Ok((handle, guard))
@@ -204,7 +212,10 @@ impl Inner {
         };
         self.core.dial_call(&id, jid);
         let call = self.calls.finish_dial(call, handle.clone(), guard);
-        self.calls.audio().ring(Some(Tone::Ringback));
+        // Um Reject que chegou no meio já encerrou a chamada: não toca o chamando de uma chamada que não existe.
+        if self.calls.phase_of(&id) == Some(CallPhase::Calling) {
+            self.calls.audio().ring(Some(Tone::Ringback));
+        }
         self.emit_call(&call);
         self.voice_watch(id, handle);
         Ok(call)
@@ -224,7 +235,11 @@ impl Inner {
         .await;
         match started {
             Ok((handle, guard)) => {
-                self.calls.attach(id, handle.clone(), guard);
+                if !self.calls.attach(id, handle.clone(), guard) {
+                    // Encerrada durante `Connecting`: o `start()` terminou tarde; derruba o que subiu e devolve o estado final.
+                    let _ = handle.terminate().await;
+                    return Ok(Call { state: CallPhase::Ended, end_reason: Some(EndReason::Hangup), ..connecting });
+                }
                 self.voice_watch(id.to_owned(), handle);
                 Ok(self.calls.current().filter(|k| k.id == id).unwrap_or(connecting))
             }

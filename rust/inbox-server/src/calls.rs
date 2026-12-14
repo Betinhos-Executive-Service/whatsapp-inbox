@@ -28,7 +28,7 @@ fn supported(app: &Shared) -> bool {
 pub fn status_of(f: CallFailure) -> u16 {
     match f {
         CallFailure::Busy => 409,
-        CallFailure::Group => 400,
+        CallFailure::Group | CallFailure::InvalidJid => 400,
         CallFailure::NotFound => 404,
         CallFailure::Unsupported => 501,
     }
@@ -41,11 +41,17 @@ fn fail(e: anyhow::Error) -> HttpError {
     }
 }
 
-/// Recurso existe e o WhatsApp está conectado (503 como nas rotas de envio).
-fn ready(app: &Shared) -> R<()> {
+/// O recurso existe neste app (501 se não). Encerrar uma chamada só precisa disto: sem conexão ela acaba localmente.
+fn available(app: &Shared) -> R<()> {
     if !supported(app) {
         return Err(HttpError::new(status_of(CallFailure::Unsupported), CallFailure::Unsupported.to_string()));
     }
+    Ok(())
+}
+
+/// Recurso existe e o WhatsApp está conectado (503 como nas rotas de envio).
+fn ready(app: &Shared) -> R<()> {
+    available(app)?;
     if !app.wa.state().is_connected() {
         return Err(HttpError::new(503, WA_NOT_CONNECTED_ERROR));
     }
@@ -87,7 +93,7 @@ async fn run(ctx: &mut Ctx, id: &str, verb: &str) -> ApiResult {
         "mute" => (None, sc::call_mute(&ctx.body().await?)?),
         _ => (None, false),
     };
-    ready(&app)?;
+    if verb == "hangup" { available(&app)? } else { ready(&app)? }
     let call: Call = match verb {
         "accept" => app.wa.accept_call(&id).await,
         "reject" => app.wa.reject_call(&id).await,
@@ -121,6 +127,7 @@ mod tests {
     fn falhas_viram_status() {
         assert_eq!(status_of(CallFailure::Busy), 409);
         assert_eq!(status_of(CallFailure::Group), 400);
+        assert_eq!(status_of(CallFailure::InvalidJid), 400);
         assert_eq!(status_of(CallFailure::NotFound), 404);
         let e = fail(anyhow::Error::from(CallFailure::Busy));
         assert_eq!((e.status.as_u16(), e.message.as_str()), (409, "Já existe uma chamada em andamento."));

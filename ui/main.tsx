@@ -3386,6 +3386,10 @@ function App() {
   const connected = online && connection.status === "conectado";
   const calls = useCalls();
   const inCall = calls.call !== null;
+  // Erro ao ligar sem chamada na tela (409/503/500): a faixa não existe, então vai para o aviso do app.
+  useEffect(() => {
+    if (calls.error && !calls.call) push("error", calls.error);
+  }, [calls.error, calls.call, push]);
   const callAccess = useMemo(
     () => ({ supported: calls.supported, connected, busy: inCall, start: calls.start }),
     [calls.supported, connected, inCall, calls.start],

@@ -73,6 +73,8 @@ pub enum CallFailure {
     Group,
     /// Não há chamada com esse id.
     NotFound,
+    /// O JID da conversa não é válido para ligar.
+    InvalidJid,
 }
 
 impl std::fmt::Display for CallFailure {
@@ -82,6 +84,7 @@ impl std::fmt::Display for CallFailure {
             Self::Busy => "Já existe uma chamada em andamento.",
             Self::Group => "Chamadas em grupo não são suportadas.",
             Self::NotFound => "Chamada não encontrada.",
+            Self::InvalidJid => "Conversa inválida para ligar.",
         })
     }
 }

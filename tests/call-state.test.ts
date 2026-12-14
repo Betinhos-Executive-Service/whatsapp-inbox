@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyCallEvent, canStartCall, endReasonText, formatElapsed, type Call } from "../ui/call-state.ts";
+import { applyCallEvent, callName, canStartCall, endReasonText, formatElapsed, type Call } from "../ui/call-state.ts";
 
 const call = (extra: Partial<Call> = {}): Call => ({
   id: "A1", peer: "5521999999999@s.whatsapp.net", chatJid: "5521999999999@s.whatsapp.net", name: "Ana Souza",
@@ -54,4 +54,22 @@ test("canStartCall: grupo, desconectado, sem suporte ou ocupado não ligam", () 
   assert.equal(canStartCall({ ...ok, connected: false }), false);
   assert.equal(canStartCall({ ...ok, supported: false }), false);
   assert.equal(canStartCall({ ...ok, busy: true }), false);
+});
+
+test("applyCallEvent: resposta atrasada não faz a fase da mesma chamada voltar", () => {
+  const live = call({ state: "active", startedAt: 10 });
+  assert.equal(applyCallEvent(live, call({ state: "connecting" })), live);
+  const connecting = call({ state: "connecting" });
+  assert.equal(applyCallEvent(connecting, call({ state: "ringing" })), connecting);
+  const ended = call({ state: "ended", endReason: "hangup" });
+  assert.equal(applyCallEvent(ended, call({ state: "active" })), ended);
+  const active = call({ state: "active" });
+  assert.equal(applyCallEvent(connecting, active), active);
+});
+
+test("callName: sem nome usa o número, sem o sufixo do JID", () => {
+  assert.equal(callName(call()), "Ana Souza");
+  assert.equal(callName(call({ name: null })), "5521999999999");
+  assert.equal(callName(call({ name: "", peer: "", chatJid: "5511988887777@s.whatsapp.net" })), "5511988887777");
+  assert.equal(callName(call({ name: null, peer: "123456:7@lid" })), "123456");
 });

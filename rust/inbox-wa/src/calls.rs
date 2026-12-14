@@ -187,10 +187,16 @@ impl Calls {
     }
 
     /// A atendida passa a ter o `CallHandle` e a guarda das portas de áudio.
-    pub fn attach(&self, id: &str, handle: CallHandle, guard: Box<dyn Send>) {
-        if let Some(s) = self.lock().slot.as_mut().filter(|s| s.call.id == id) {
-            s.handle = Some(handle);
-            s.guard = Some(guard);
+    /// `false` se a chamada já acabou (ex.: a pessoa encerrou durante `Connecting`): quem chamou deve
+    /// derrubar o `handle` e não abrir o acompanhamento.
+    pub fn attach(&self, id: &str, handle: CallHandle, guard: Box<dyn Send>) -> bool {
+        match self.lock().slot.as_mut().filter(|s| s.call.id == id) {
+            Some(s) => {
+                s.handle = Some(handle);
+                s.guard = Some(guard);
+                true
+            }
+            None => false,
         }
     }
 

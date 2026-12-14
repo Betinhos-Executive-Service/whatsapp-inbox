@@ -613,8 +613,9 @@ impl Inner {
         });
     }
 
-    fn on_disconnected(&self, reason: &DisconnectReason) {
+    fn on_disconnected(self: &Arc<Self>, reason: &DisconnectReason) {
         self.fail_pending(DROPPED);
+        self.voice_connection_lost();
         let (code, text) = match reason {
             DisconnectReason::ServerClose { code, reason } => (*code, reason.clone()),
             other => (None, other.to_string()),
@@ -665,6 +666,7 @@ impl Inner {
             Event::LoggedOut(l) => {
                 self.core.diag(format!("sessão encerrada pelo WhatsApp: {:?}", l.reason));
                 self.logged_out.store(true, Ordering::SeqCst);
+                self.voice_connection_lost();
                 if let Some(c) = self.client() {
                     self.spawn(async move {
                         let _ = c.shutdown().await;
@@ -729,8 +731,10 @@ impl Inner {
             }
             Event::GroupUpdate(g) => self.on_group_update(g)?,
             Event::IncomingCall(c) => {
-                if let Some(call) = events::call_of(c) {
-                    self.core.on_call(&call)?;
+                if let Some(call) = events::call_of(c)
+                    && let Err(e) = self.core.on_call(&call)
+                {
+                    self.core.diag(format!("não consegui registrar a chamada no chat: {e:#}"));
                 }
                 self.voice_signal(c);
             }
@@ -746,7 +750,9 @@ impl Inner {
                     at_secs: Some(m.timestamp.as_secs()),
                     status: CallStatus::Timeout,
                 };
-                self.core.on_call(&call)?;
+                if let Err(e) = self.core.on_call(&call) {
+                    self.core.diag(format!("não consegui registrar a chamada perdida no chat: {e:#}"));
+                }
                 self.voice_missed(&m.call_id);
             }
             Event::CallEndedElsewhere(e) => self.voice_elsewhere(&e.call_id),

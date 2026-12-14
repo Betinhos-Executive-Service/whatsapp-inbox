@@ -8,7 +8,8 @@ export type Call = {
   id: string;
   peer: string;
   chatJid: string;
-  name: string;
+  /** `null` quando o contato não tem nome salvo: use `callName`. */
+  name: string | null;
   direction: "in" | "out";
   state: CallState;
   muted: boolean;
@@ -53,7 +54,18 @@ export function endReasonText(reason: CallEndReason | null): string {
 export function applyCallEvent(current: Call | null, incoming: Call): Call | null {
   if (current && current.id !== incoming.id && current.state !== "ended") return current;
   if (!current && incoming.state === "ended") return null;
+  // Resposta HTTP atrasada não desfaz o que o SSE já trouxe: a fase da mesma chamada só avança.
+  if (current && current.id === incoming.id && PHASE_RANK[incoming.state] < PHASE_RANK[current.state]) return current;
   return incoming;
+}
+
+const PHASE_RANK: Record<CallState, number> = { ringing: 0, calling: 0, connecting: 1, active: 2, ended: 3 };
+
+/** Nome do contato ou, sem ele, o número (de `peer`/`chatJid`, sem o `@...`). */
+export function callName(call: Pick<Call, "name" | "peer" | "chatJid">): string {
+  if (call.name) return call.name;
+  const raw = (call.peer || call.chatJid || "").split("@")[0]?.split(":")[0] ?? "";
+  return raw || "Contato";
 }
 
 /** mm:ss a partir de `startedAt`; passa de uma hora vira h:mm:ss. Nunca negativo. */

@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api } from "./api.ts";
 import { Avatar } from "./avatar.tsx";
 import {
-  applyCallEvent, canStartCall, ENDED_SHOW_MS, endReasonText, formatElapsed, QUICK_REJECT_MESSAGES,
+  applyCallEvent, callName, canStartCall, ENDED_SHOW_MS, endReasonText, formatElapsed, QUICK_REJECT_MESSAGES,
   type Call, type CallDevice, type CallsInfo,
 } from "./call-state.ts";
 
@@ -71,6 +71,13 @@ export function useCalls(): CallController {
         if (!alive) return;
         setInfo({ supported: !!r.supported, devices: r.devices ?? [], device: r.device ?? null });
         if (r.supported && r.current && r.current.state !== "ended") apply(r.current);
+        else if (r.supported && !r.current && callRef.current && callRef.current.state !== "ended") {
+          // O servidor já não tem chamada (ex.: caiu a conexão): limpa a faixa que ficou presa.
+          clearTimers();
+          callRef.current = null;
+          setLeaving(false);
+          setCall(null);
+        }
       }).catch(() => alive && setInfo((i) => (i.supported ? { ...i, supported: false } : i)));
     };
     discover();
@@ -202,24 +209,25 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
   useEffect(() => setMenu(false), [callId, call?.state]);
   if (!ctl.supported || !call) return null;
 
+  const label = callName(call);
   const incoming = call.state === "ringing";
   const ended = call.state === "ended";
   const tone = incoming ? "incoming" : ended ? "ended" : "live";
   const name = (
-    <button type="button" className="call-bar__name" onClick={() => onOpenChat(call.chatJid)} title="Abrir a conversa">{call.name}</button>
+    <button type="button" className="call-bar__name" onClick={() => onOpenChat(call.chatJid)} title="Abrir a conversa">{label}</button>
   );
 
   return (
     <section className={`call-bar call-bar--${tone}${ctl.leaving ? " call-bar--leaving" : ""}`} role="region" aria-label="Chamada de voz" aria-live="polite">
       <span className={`call-bar__who${incoming ? " call-bar__who--ring" : ""}`}>
-        {incoming ? <Avatar jid={call.chatJid} name={call.name} className="call-bar__avatar" /> : <span className="call-bar__dot" aria-hidden />}
+        {incoming ? <Avatar jid={call.chatJid} name={label} className="call-bar__avatar" /> : <span className="call-bar__dot" aria-hidden />}
       </span>
       <span className="call-bar__text">
-        {incoming && <><b>{call.name}</b> <span className="call-bar__muted">está ligando · chamada de voz</span></>}
+        {incoming && <><b>{label}</b> <span className="call-bar__muted">está ligando · chamada de voz</span></>}
         {call.state === "calling" && <>Chamando {name}…</>}
         {call.state === "connecting" && <>Conectando com {name}…</>}
         {call.state === "active" && <>Em chamada com {name}</>}
-        {ended && <>{call.name} <span className="call-bar__muted">· {endReasonText(call.endReason)}</span></>}
+        {ended && <>{label} <span className="call-bar__muted">· {endReasonText(call.endReason)}</span></>}
       </span>
       {call.state === "active" && <Elapsed startedAt={call.startedAt} />}
       {error && <span className="call-bar__error" role="alert">{error}</span>}
