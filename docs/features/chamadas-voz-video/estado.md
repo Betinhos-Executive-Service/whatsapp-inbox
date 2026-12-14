@@ -2,12 +2,12 @@
 
 - Nível: 2 (integração nova de protocolo, áudio e câmera; não cabe numa sessão)
 - Etapa: 5 de 7 Construir
-- Próximo passo: CI do PR #199 verde (tarefas 1 a 3) e tarefa 4, tela · sozinho
+- Próximo passo: CI do PR #199 verde, registro da chamada feita (cenário 7) e revisão (etapa 6) · sozinho
 - Branch e PR: t3/chamadas-voz-video (de origin/t3/transicao-tauri-main) · PR #199, base t3/transicao-tauri-main
 - Protótipo: C Faixa no topo, em `docs/features/chamadas-voz-video/prototipo/c-faixa-topo.html` (A e B descartadas; ficam no commit 0288e52)
 - Go: 14/12/2026 11:13 por Renan (card)
 - PROD: ainda não
-- Atualizado: 14/12/2026 11:50
+- Atualizado: 14/12/2026 11:30
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -31,8 +31,8 @@
 | 1 | Ligar a feature `voip` no `rust/inbox-wa` e compilar no CI (Windows MSVC e Linux, cmake do libopus) | — | push → `rust.yml` e `tauri.yml` verdes nos dois sistemas | logs do CI | 4 | não provado |
 | 2 | Chamadas no backend sem áudio real: estado da chamada, `WaEvent::Call` → SSE `call`, rotas `call/accept/reject/hangup/mute/device`, flag `calls` no status, recusa automática da 2ª chamada, stub no `WaClient` falso | 1 | testes Rust: oferta → evento `ringing`; accept/reject/hangup mudam o estado; 2ª oferta recusada; registro no chat igual ao de hoje | `cargo test` no CI | 4 | passou (local): 71 testes em inbox-core/wa/server (a8a0861); CI pendente |
 | 3 | Áudio nativo (Opus): `cpal` captura e toca, reamostragem para 16 kHz/960, AEC `sonora`, troca de dispositivo sem derrubar, toque e chamando sintetizados | 1 | teste do conversor (48k/2ch, 44.1k/1ch → 960 amostras); exemplo `eco-local` grava e devolve o microfone no Linux do Renan | `cargo test` + execução local | 4 | passou (local): 15 testes, AEC −70 dB em eco sintético (6f6acc4); som real e Windows não provados |
-| 4 | Faixa no topo, botão Ligar no cabeçalho e atalho na lista (tela: ui-ux-pro-max, emil-design-eng); cria `DESIGN.md` | 2 | dev server com fake-api emitindo `call` → faixas tocando, chamando e em curso; botões chamam as rotas; Electron/grupo sem botão | prints + `pnpm typecheck`/`pnpm test` | 4 | não provado |
-| 5 | Notificação com Atender e Recusar (Windows e Linux) | 2 | chamada com a janela minimizada → toast com os 2 botões; clicar atende/recusa | print no Linux; Windows pelo instalador do PR | 4 | não provado |
+| 4 | Faixa no topo, botão Ligar no cabeçalho e atalho na lista (tela: ui-ux-pro-max, emil-design-eng); cria `DESIGN.md` | 2 | dev server com fake-api emitindo `call` → faixas tocando, chamando e em curso; botões chamam as rotas; Electron/grupo sem botão | prints + `pnpm typecheck`/`pnpm test` | 4 | passou (local): 13 prints com fake-api em `prints/depois-*.png`, 7 testes de `call-state` (7ee5ce0); typecheck e suíte completa no CI |
+| 5 | Notificação com Atender e Recusar (Windows e Linux) | 2 | chamada com a janela minimizada → toast com os 2 botões; clicar atende/recusa | print no Linux; Windows pelo instalador do PR | 4 | passou (local): 5 testes do toast (defea46); print do toast e Windows não provados |
 | 6 | Ponta a ponta com WhatsApp real (no Linux do Renan, números da equipe) | 2, 3, 4, 5 | cenários 1 a 10 da spec, um por um | gravação/prints e registro no chat | 5 | não provado |
 
 ## Pendências e fora de escopo
@@ -41,6 +41,7 @@
 - Microfone fica no padrão do sistema; o seletor troca só a saída.
 - AEC: outro lado falando sem parar pode cortar a voz local (teste de ruído contínuo).
 - Atualizar a skill `verificar-rust` com o crate `inbox-audio` (no `verificacao-manter`).
+- Toast de chamada no Windows (`IncomingCall`) não some sozinho quando a chamada acaba; no Linux some pelo reenvio com o mesmo id. Toast ignora o horário de silêncio.
 - Build local precisa de `cmake` e `libasound2-dev` (o CI já instala).
 - Assumido na spec: áudio no Rust com `cpal` + `sonora` (não o `fastframe-audio` do Zeus, que é git sem release e puxa PipeWire); 3 textos prontos no "Mensagem"; UI só mostra Ligar quando o backend anuncia `calls`.
 - Modelos: tarefas 1, 2, 4, 5 em Sonnet; 3 em Opus (áudio em tempo real); 6 com o Renan.
