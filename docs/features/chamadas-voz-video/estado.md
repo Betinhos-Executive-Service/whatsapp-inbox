@@ -7,7 +7,7 @@
 - Protótipo: C Faixa no topo, em `docs/features/chamadas-voz-video/prototipo/c-faixa-topo.html` (A e B descartadas; ficam no commit 0288e52)
 - Go: 14/12/2026 11:13 por Renan (card)
 - PROD: ainda não
-- Atualizado: 14/12/2026 12:25
+- Atualizado: 14/12/2026 12:14
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
