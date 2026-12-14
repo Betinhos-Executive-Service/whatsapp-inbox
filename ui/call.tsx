@@ -99,6 +99,8 @@ export function useCalls(): CallController {
       apply(await run());
     } catch (e) {
       setError(e instanceof Error ? e.message : "Não deu certo. Tente de novo.");
+      // 409: a chamada que bloqueia pode não estar na tela (evento perdido); busca para a faixa aparecer.
+      api.calls().then((r) => r.current && r.current.state !== "ended" && apply(r.current)).catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -180,9 +182,17 @@ function QuickRejectMenu({ onPick, onClose, disabled }: { onPick: (text: string)
     ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
     const down = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && onClose();
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      onClose();
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+      const items = [...(ref.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+      if (!step || !items.length) return;
+      e.preventDefault();
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      items[(at + step + items.length) % items.length]?.focus();
     };
     document.addEventListener("mousedown", down);
     document.addEventListener("keydown", key, true);

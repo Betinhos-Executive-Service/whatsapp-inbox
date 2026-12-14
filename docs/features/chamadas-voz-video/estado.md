@@ -1,13 +1,13 @@
 # Chamadas de voz e vídeo (portadas do Zeus)
 
 - Nível: 2 (integração nova de protocolo, áudio e câmera; não cabe numa sessão)
-- Etapa: 5 de 7 Construir
-- Próximo passo: CI do PR #199 verde e revisão (etapa 6) · sozinho
+- Etapa: 6 de 7 Verificar
+- Próximo passo: CI verde do PR #199 e teste real com o Renan (tarefa 6, cenários 1 a 10) · com Renan
 - Branch e PR: t3/chamadas-voz-video (de origin/t3/transicao-tauri-main) · PR #199, base t3/transicao-tauri-main
 - Protótipo: C Faixa no topo, em `docs/features/chamadas-voz-video/prototipo/c-faixa-topo.html` (A e B descartadas; ficam no commit 0288e52)
 - Go: 14/12/2026 11:13 por Renan (card)
 - PROD: ainda não
-- Atualizado: 14/12/2026 11:30
+- Atualizado: 14/12/2026 12:25
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -48,6 +48,8 @@
 - Modelos: tarefas 1, 2, 4, 5 em Sonnet; 3 em Opus (áudio em tempo real); 6 com o Renan.
 - Desenho da chamada de vídeo (2º PR): a faixa no topo não tem tela grande; precisa de protótipo próprio.
 - Estilo Zeus da interface: pausado na branch `t3/portar-ui-zeus` (decisão do Renan, 14/12/2026).
+
+- Qualidade (14/12/2026): 3 passadas de simplificação, `vercel-react-best-practices`, `code-review high --fix` (9 de 10 corrigidos). ux-audit Fluxo: Conditional Pass; corrigidos 409 sem faixa, toast cobrindo a faixa e setas no menu. Abertos (baixo): recusa com mensagem não confirma o envio; nome não clicável enquanto toca.
 
 ## Retro
 -
