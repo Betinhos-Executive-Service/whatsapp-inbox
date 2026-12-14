@@ -1,0 +1,14 @@
+[package]
+name = "inbox-audio"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+inbox-core.workspace = true
+anyhow.workspace = true
+async-channel = "2"
+# Microfone e alto-falante: WASAPI no Windows, ALSA no Linux.
+cpal = "=0.18.2"
+# Cancelamento de eco (AEC3 do WebRTC) e supressão de ruído, em Rust puro.
+sonora = "=0.3.0"
