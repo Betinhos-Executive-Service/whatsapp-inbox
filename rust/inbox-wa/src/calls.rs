@@ -62,6 +62,12 @@ pub fn end_of_terminate(reason: Option<&str>, call: &Call) -> EndReason {
     }
 }
 
+/// `<reject>` de um aparelho só (`busy`: não atende chamada; `enc`: não decifrou a oferta): os
+/// outros aparelhos seguem tocando e a biblioteca mantém a chamada, então não é fim.
+pub fn device_reject(reason: Option<&str>) -> bool {
+    matches!(reason, Some("busy" | "enc"))
+}
+
 /// Motivo do `<reject>` recebido: do outro lado numa chamada feita; de outro aparelho numa recebida.
 pub fn end_of_reject(reason: Option<&str>, call: &Call) -> EndReason {
     if call.state == CallPhase::Ringing {
@@ -88,11 +94,31 @@ struct Slot {
     guard: Option<Box<dyn Send>>,
 }
 
+/// Fim do outro lado que chegou enquanto o `start()` ainda não devolveu o id da chamada feita.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EarlyEnd {
+    Reject(Option<String>),
+    Terminate(Option<String>),
+}
+
 #[derive(Default)]
 struct State {
     slot: Option<Slot>,
     /// Ligando: o `start()` ainda não devolveu o id da chamada.
     dialing: bool,
+    /// Fim guardado durante a discagem, para `finish_dial` aplicar.
+    early: Option<(String, EarlyEnd)>,
+}
+
+/// Vaga reservada por `begin_dial`. Soltar sem `finish_dial` (falha ou pedido cancelado no meio) a libera.
+pub struct Dialing<'a>(&'a Calls);
+
+impl Drop for Dialing<'_> {
+    fn drop(&mut self) {
+        let mut st = self.0.lock();
+        st.dialing = false;
+        st.early = None;
+    }
 }
 
 /// O que sobra de uma chamada que terminou: o objeto final e o que precisa ser solto/avisado.
@@ -128,27 +154,37 @@ impl Calls {
     }
 
     /// Reserva a vaga de uma chamada feita; `Busy` se já há uma (ou outra está discando).
-    pub fn begin_dial(&self) -> Result<(), CallFailure> {
+    pub fn begin_dial(&self) -> Result<Dialing<'_>, CallFailure> {
         let mut st = self.lock();
         if st.slot.is_some() || st.dialing {
             return Err(CallFailure::Busy);
         }
         st.dialing = true;
-        Ok(())
+        st.early = None;
+        Ok(Dialing(self))
     }
 
-    /// Libera a vaga reservada por `begin_dial` quando a discagem falhou.
-    pub fn cancel_dial(&self) {
-        self.lock().dialing = false;
+    /// Guarda um fim que chegou durante a discagem (a chamada ainda não tem id aqui). `false` se não está discando.
+    pub fn stash_early_end(&self, id: &str, end: EarlyEnd) -> bool {
+        let mut st = self.lock();
+        if !st.dialing || st.slot.is_some() {
+            return false;
+        }
+        st.early = Some((id.to_owned(), end));
+        true
     }
 
-    /// A discagem funcionou: a chamada passa a existir (`Calling`) com o seu id.
-    pub fn finish_dial(&self, call: Call, handle: CallHandle, guard: Box<dyn Send>) -> Call {
+    /// A discagem funcionou: a chamada passa a existir (`Calling`) com o seu id. Devolve o fim que
+    /// chegou antes, se era desta chamada.
+    pub fn finish_dial(&self, dialing: Dialing<'_>, call: Call, handle: CallHandle, guard: Box<dyn Send>) -> Option<EarlyEnd> {
         let mut st = self.lock();
         st.dialing = false;
-        let out = call.clone();
+        let early = st.early.take().filter(|(id, _)| *id == call.id).map(|(_, end)| end);
         st.slot = Some(Slot { call, incoming: None, handle: Some(handle), guard: Some(guard) });
-        out
+        drop(st);
+        // A vaga já virou a chamada: o `Drop` não pode mais mexer nela.
+        std::mem::forget(dialing);
+        early
     }
 
     /// Oferta recebida: ocupa a vaga, ou `Busy` se já há chamada (a oferta deve ser recusada).
@@ -305,10 +341,13 @@ mod tests {
     #[test]
     fn discando_ocupa_a_vaga() {
         let c = calls();
-        assert!(c.begin_dial().is_ok());
+        let dialing = c.begin_dial().unwrap();
         assert_eq!(c.begin_dial().err(), Some(CallFailure::Busy));
         assert_eq!(c.begin_incoming(call("A1", CallPhase::Ringing, CallDirection::In), offer()).err(), Some(CallFailure::Busy));
-        c.cancel_dial();
+        assert!(c.stash_early_end("A1", EarlyEnd::Reject(None)));
+        // Soltar sem `finish_dial` (falha ou pedido cancelado) libera a vaga e esquece o fim guardado.
+        drop(dialing);
+        assert!(!c.stash_early_end("A1", EarlyEnd::Reject(None)));
         assert!(c.begin_dial().is_ok());
     }
 
@@ -363,6 +402,8 @@ mod tests {
         assert_eq!(end_of_reject(None, &chamando), EndReason::Rejected);
         assert_eq!(end_of_reject(Some("busy"), &chamando), EndReason::Busy);
         assert_eq!(end_of_reject(None, &tocando), EndReason::Elsewhere);
+        assert!(device_reject(Some("busy")) && device_reject(Some("enc")));
+        assert!(!device_reject(None) && !device_reject(Some("declined")));
     }
 
     #[test]

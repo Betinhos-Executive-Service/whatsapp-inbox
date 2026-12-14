@@ -741,8 +741,14 @@ fn on_call(app: &AppHandle, id: &str, call: &Value) {
     if !call_toast_wanted(state, call["direction"].as_str().unwrap_or(""), visible, minimized, focused, active_id(&c) == id) {
         return;
     }
-    if c.call_toasts.lock().unwrap().contains_key(&key) {
-        return; // o mesmo toque reemitido
+    {
+        // Reserva a chave já: o mesmo toque reemitido não duplica, e um fim que chegue antes do
+        // `show` terminar a remove (o toast é fechado logo que aparecer).
+        let mut toasts = c.call_toasts.lock().unwrap();
+        if toasts.contains_key(&key) {
+            return;
+        }
+        toasts.insert(key.clone(), 0);
     }
     let name = call["name"].as_str().filter(|n| !n.is_empty()).map(String::from).unwrap_or_else(|| call["peer"].as_str().unwrap_or("").split(['@', ':']).next().unwrap_or("").to_string());
     let t = toast::Toast {
@@ -781,8 +787,19 @@ fn on_call(app: &AppHandle, id: &str, call: &Value) {
                 _ => {}
             }
         });
-        // Windows não devolve id (0): serve só para não repetir o toast do mesmo toque.
-        ctx(&app2).call_toasts.lock().unwrap().insert(key, shown.unwrap_or(0));
+        // Windows não devolve id (0): a chave serve só para não repetir o toast do mesmo toque.
+        let shown = shown.unwrap_or(0);
+        let c2 = ctx(&app2);
+        let ended = match c2.call_toasts.lock().unwrap().get_mut(&key) {
+            Some(n) => {
+                *n = shown;
+                false
+            }
+            None => true,
+        };
+        if ended {
+            toast::close(shown);
+        }
     });
 }
 

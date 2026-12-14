@@ -7,7 +7,7 @@ use whatsapp_rust::voip::CallHandle;
 use whatsapp_rust::wacore::types::call::{CallAction, IncomingCall};
 
 use super::*;
-use crate::calls::{Ended, Step, end_of_reject, end_of_terminate, open_ports, step_of_event};
+use crate::calls::{EarlyEnd, Ended, Step, device_reject, end_of_reject, end_of_terminate, open_ports, step_of_event};
 
 fn call_ev(id: &str, from: &str, status: CallStatus) -> CallEv {
     CallEv { id: id.to_owned(), from: from.to_owned(), caller_pn: None, group_jid: None, is_group: false, is_video: false, offline: false, at_secs: None, status }
@@ -30,13 +30,24 @@ impl Inner {
     }
 
     /// Termina a chamada `id` aqui: para o toque, solta o áudio e avisa a tela. `None` se já tinha acabado.
-    /// Chamada feita: o registro no chat sai aqui, em qualquer fim (o `on_call` ignora se o sinal do outro lado já gravou).
+    /// Grava o fim no chat quando o `on_call` ainda conhece a chamada (o sinal do outro lado, se veio,
+    /// já gravou e a esqueceu).
     fn voice_end(&self, id: &str, reason: Option<EndReason>) -> Option<Ended> {
         let ended = self.calls.end(id, reason)?;
         self.calls.audio().ring(None);
         self.emit_call(&ended.call);
-        if ended.call.direction == CallDirection::Out {
-            let status = if ended.call.end_reason == Some(EndReason::Rejected) { CallStatus::Reject } else { CallStatus::Terminate };
+        let known = self.core.calls().contains_key(id);
+        let status = match (ended.call.direction, ended.call.end_reason) {
+            _ if !known => None,
+            (CallDirection::Out, Some(EndReason::Rejected)) => Some(CallStatus::Reject),
+            (CallDirection::Out, _) => Some(CallStatus::Terminate),
+            // Cenário 7: "chamada de voz · mm:ss".
+            (CallDirection::In, _) if ended.was_active => Some(CallStatus::Terminate),
+            // Cenário 3, e atendida que caiu antes de conectar: "chamada perdida" no lugar de "atenda no celular".
+            (CallDirection::In, Some(EndReason::Rejected | EndReason::Hangup | EndReason::Failed)) => Some(CallStatus::Timeout),
+            _ => None,
+        };
+        if let Some(status) = status {
             self.record_call(&call_ev(id, &ended.call.peer, status));
         }
         Some(ended)
@@ -46,9 +57,6 @@ impl Inner {
     fn voice_ended_remotely(self: &Arc<Self>, id: &str, reason: Option<EndReason>) {
         let Some(ended) = self.voice_end(id, reason) else { return };
         if ended.call.end_reason == Some(EndReason::Failed) {
-            if ended.was_active && ended.call.direction == CallDirection::In {
-                self.record_call(&call_ev(id, &ended.call.peer, CallStatus::Terminate));
-            }
             if let Some(h) = ended.handle {
                 self.spawn(async move {
                     let _ = h.terminate().await;
@@ -66,6 +74,20 @@ impl Inner {
     }
 
     // ---- eventos da biblioteca
+
+    /// Sinal que não passa adiante: recusa de um aparelho só (a chamada segue nos outros) ou fim da
+    /// chamada que está sendo discada, antes de ela ter id (o `voice_dial` aplica e grava no chat).
+    pub(super) fn voice_swallow(&self, c: &IncomingCall) -> bool {
+        let (id, end) = match &c.action {
+            CallAction::Reject { reason, .. } if device_reject(reason.as_deref()) => return true,
+            CallAction::Reject { call_id, reason, .. } => (call_id, EarlyEnd::Reject(reason.clone())),
+            CallAction::Terminate { call_id, reason, .. } => (call_id, EarlyEnd::Terminate(reason.clone())),
+            _ => return false,
+        };
+        // Recebida que o chat já conhece (ex.: 2ª oferta recusada durante a discagem) segue o caminho normal.
+        let incoming = self.core.calls().get(id).is_some_and(|k| !k.outgoing);
+        !incoming && self.calls.stash_early_end(id, end)
+    }
 
     /// Oferta, atendimento, recusa e fim de uma chamada (depois de `Core::on_call` registrar no chat).
     pub(super) fn voice_signal(self: &Arc<Self>, c: &IncomingCall) {
@@ -191,20 +213,10 @@ impl Inner {
             return Err(CallFailure::InvalidJid.into());
         }
         let peer = jid_of(jid).map_err(|_| CallFailure::InvalidJid)?;
-        self.calls.begin_dial()?;
-        let started: Result<(CallHandle, Box<dyn Send>)> = async {
-            let (mic, speaker, guard) = open_ports(&**self.calls.audio())?;
-            let handle = client.voip().call(&peer).audio(mic, speaker).start().await.map_err(|e| anyhow!("Não consegui ligar: {e}"))?;
-            Ok((handle, guard))
-        }
-        .await;
-        let (handle, guard) = match started {
-            Ok(x) => x,
-            Err(e) => {
-                self.calls.cancel_dial();
-                return Err(e);
-            }
-        };
+        // Solto sem `finish_dial` (erro ou pedido HTTP cancelado), libera a vaga.
+        let dialing = self.calls.begin_dial()?;
+        let (mic, speaker, guard) = open_ports(&**self.calls.audio())?;
+        let handle = client.voip().call(&peer).audio(mic, speaker).start().await.map_err(|e| anyhow!("Não consegui ligar: {e}"))?;
         let id = handle.call_id().to_owned();
         let call = Call {
             id: id.clone(),
@@ -218,13 +230,20 @@ impl Inner {
             end_reason: None,
         };
         self.core.dial_call(&id, jid);
-        let call = self.calls.finish_dial(call, handle.clone(), guard);
-        // Um Reject que chegou no meio já encerrou a chamada: não toca o chamando de uma chamada que não existe.
-        if self.calls.phase_of(&id) == Some(CallPhase::Calling) {
-            self.calls.audio().ring(Some(Tone::Ringback));
-        }
+        // Toque e aviso antes de a chamada ocupar a vaga: um fim que chegue depois sai depois deles.
+        self.calls.audio().ring(Some(Tone::Ringback));
         self.emit_call(&call);
-        self.voice_watch(id, handle);
+        let early = self.calls.finish_dial(dialing, call.clone(), handle.clone(), guard);
+        self.voice_watch(id.clone(), handle);
+        if let Some(end) = early {
+            let reason = match end {
+                EarlyEnd::Reject(r) => end_of_reject(r.as_deref(), &call),
+                EarlyEnd::Terminate(r) => end_of_terminate(r.as_deref(), &call),
+            };
+            if let Some(ended) = self.voice_end(&id, Some(reason)) {
+                return Ok(ended.call);
+            }
+        }
         Ok(call)
     }
 
@@ -262,12 +281,11 @@ impl Inner {
     pub(super) async fn voice_reject(self: &Arc<Self>, id: &str) -> Result<Call> {
         let client = self.ready()?;
         let incoming = self.calls.pending_offer(id)?;
+        // Cenário 3: o `voice_end` grava a "chamada perdida" que já existe no chat.
         let ended = self.voice_end(id, Some(EndReason::Rejected)).ok_or(CallFailure::NotFound)?;
         if let Err(e) = client.voip().reject(&incoming).await {
             self.core.diag(format!("não consegui recusar a chamada: {e}"));
         }
-        // Cenário 3: entra a "chamada perdida" que já existe no chat.
-        self.core.on_call(&call_ev(id, &ended.call.peer, CallStatus::Timeout))?;
         Ok(ended.call)
     }
 
@@ -283,10 +301,6 @@ impl Inner {
                 }
             }
             _ => {}
-        }
-        if ended.was_active && ended.call.direction == CallDirection::In {
-            // Cenário 7: grava "chamada de voz · mm:ss" no chat.
-            self.core.on_call(&call_ev(id, &ended.call.peer, CallStatus::Terminate))?;
         }
         Ok(ended.call)
     }

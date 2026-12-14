@@ -176,6 +176,8 @@ struct Inner {
     core: Core,
     /// Chamadas de voz: uma por vez, com o áudio do aparelho.
     calls: crate::calls::Calls,
+    /// Há áudio de verdade (`with_audio`): só então as chamadas aparecem na tela.
+    voice: bool,
     dir: PathBuf,
     state: RwLock<ConnectionState>,
     client: RwLock<Option<Arc<Client>>>,
@@ -227,14 +229,19 @@ impl EventHandler for Forward {
 impl WhatsApp {
     /// `data_dir`: pasta de dados do app; a sessão fica em `data_dir/wa-rust/`.
     pub fn new(store: Arc<Store>, data_dir: impl Into<PathBuf>) -> Self {
-        Self::with_audio(store, data_dir, Arc::new(inbox_core::call_audio::NullAudio))
+        Self::build(store, data_dir, Arc::new(inbox_core::call_audio::NullAudio), false)
     }
 
     /// Como `new`, com o áudio do aparelho para as chamadas de voz (os testes passam `NullAudio`).
     pub fn with_audio(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>) -> Self {
+        Self::build(store, data_dir, audio, true)
+    }
+
+    fn build(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>, voice: bool) -> Self {
         let inner = Inner {
             core: Core::new(store, event_channel()),
             calls: crate::calls::Calls::new(audio),
+            voice,
             dir: data_dir.into().join("wa-rust"),
             state: RwLock::new(ConnectionState::booting()),
             client: RwLock::new(None),
@@ -731,6 +738,9 @@ impl Inner {
             }
             Event::GroupUpdate(g) => self.on_group_update(g)?,
             Event::IncomingCall(c) => {
+                if self.voice_swallow(c) {
+                    return Ok(());
+                }
                 if let Some(call) = events::call_of(c) {
                     self.record_call(&call);
                 }
@@ -1459,7 +1469,7 @@ impl WaClient for WhatsApp {
     }
 
     fn calls_supported(&self) -> bool {
-        true
+        self.0.voice
     }
     fn current_call(&self) -> Option<inbox_core::calls::Call> {
         self.0.calls.current()

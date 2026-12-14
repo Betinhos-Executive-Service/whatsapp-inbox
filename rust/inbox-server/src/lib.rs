@@ -43,7 +43,7 @@ pub struct Config {
     pub mcp_entry: Option<mcp::McpEntry>,
     /// Arquivo de descoberta (`mcp.json`) que o processo MCP lê; só o status e o comando de registro o mostram aqui.
     pub mcp_file: PathBuf,
-    /// Áudio do aparelho para as chamadas de voz; `None` usa `NullAudio` (sem som).
+    /// Áudio do aparelho para as chamadas de voz; `None` desliga as chamadas (`supported: false`).
     pub audio: Option<Arc<dyn inbox_core::call_audio::CallAudio>>,
 }
 

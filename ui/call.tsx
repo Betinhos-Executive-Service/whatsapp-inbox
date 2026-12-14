@@ -47,6 +47,8 @@ export function useCalls(): CallController {
     clearTimers();
     callRef.current = null;
     setLeaving(false);
+    // Sem faixa, um erro velho viraria aviso do app (main.tsx).
+    setError(null);
     setCall(null);
   };
 
