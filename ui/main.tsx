@@ -522,6 +522,13 @@ function termRanges(root: HTMLElement, query: string): Range[] {
   return ranges;
 }
 
+/** Busca que é só um número (dígitos, espaço, + ( ) . -): "pedido 12345678" ou um CPF no meio do texto não contam. */
+const PHONE_LIKE = /^[\d\s()+.-]+$/;
+
+/** Dígitos do número da conversa, para achar "(12) 3911-1007" em "+55 12 3911-1007". */
+// Só número de pessoa: id de grupo e LID não são telefone e dariam acerto falso.
+const chatDigits = (c: Chat) => (c.phone ?? (c.jid.endsWith("@s.whatsapp.net") ? c.jid.split("@")[0] : "")).replace(/\D/g, "");
+
 /** Texto de busca já normalizado, uma vez por versão da conversa (objeto novo a cada mudança). */
 const searchCache = new WeakMap<Chat, string>();
 function searchText(c: Chat): string {
@@ -553,7 +560,7 @@ function ChatList(props: {
   onPatch: (jid: string, patch: ChatPatch) => void;
   onNewChat: () => void;
   /** Número digitado na busca sem conversa: abre (ou cria) a conversa sem salvar contato. */
-  onOpenPhone: (phone: string) => void;
+  onOpenPhone: (phone: string) => Promise<boolean>;
   onStarred: () => void;
   /** Reconecta o WhatsApp e relê a lista: traz o que ficou para trás numa queda de internet. */
   onRefresh: () => void;
@@ -696,6 +703,7 @@ function ChatList(props: {
 
   const filtered = useMemo(() => {
     const q = normalize(deferredQuery.trim());
+    const qDigits = PHONE_LIKE.test(deferredQuery.trim()) ? deferredQuery.replace(/\D/g, "") : "";
     const now = Date.now();
     const kept = keptUnread.current;
     const keepUnread = (c: Chat) => {
@@ -709,7 +717,7 @@ function ChatList(props: {
           ? c.archived
           : !c.archived && (tab === "todas" || (c.status === tab && (tab === "resolvida" || !isSnoozed(c, now))))) &&
         (!label || (label === "__none" ? !c.label && !c.extraLabels.length : c.label === label || c.extraLabels.includes(label))) &&
-        (!q || searchText(c).includes(q)),
+        (!q || searchText(c).includes(q) || (qDigits.length >= 4 && chatDigits(c).includes(qDigits))),
     );
     const ordered =
       order === "prioridade"
@@ -761,7 +769,9 @@ function ChatList(props: {
     searchInput.current?.focus();
   };
   // Busca por um número que não tem conversa: dá para falar com ele sem salvar contato.
-  const searchNumber = searching && filtered.length === 0 ? phoneDigits(query) : null;
+  // `deferredQuery`, a mesma que gerou `filtered`, para o botão não piscar com a lista ainda atrasada.
+  const searchNumber =
+    searching && filtered.length === 0 && PHONE_LIKE.test(deferredQuery.trim()) ? phoneDigits(deferredQuery) : null;
   const talkToNumber = searchNumber && (
     <Button
       variant="primary"
@@ -769,8 +779,8 @@ function ChatList(props: {
       disabled={props.connection.status !== "conectado"}
       title={props.connection.status !== "conectado" ? "Conecte o WhatsApp para começar a conversa" : undefined}
       onClick={() => {
-        props.onOpenPhone(`+${searchNumber}`);
-        setQuery("");
+        // Limpa a busca só se abriu: número sem WhatsApp mantém o que foi digitado para corrigir.
+        void props.onOpenPhone(`+${searchNumber}`).then((ok) => ok && setQuery(""));
       }}
     >
       Conversar com +{searchNumber}
@@ -3535,6 +3545,23 @@ function App() {
     }, 30);
   }, []);
 
+  /** Abre (ou cria) a conversa com um número; resolve `false` se falhar (o aviso já saiu). */
+  const openPhone = useCallback(
+    (phone: string): Promise<boolean> =>
+      api
+        .openChat({ phone })
+        .then((chat) => {
+          upsert(chat);
+          openChat(chat.jid);
+          return true;
+        })
+        .catch((e: Error) => {
+          push("error", `Não foi possível abrir a conversa. ${e.message}`);
+          return false;
+        }),
+    [upsert, openChat, push],
+  );
+
   /** Abre uma conversa que pode ser nova (número, contato recebido, grupo em que entrou). */
   const openTarget = useCallback(
     (target: { phone: string } | Chat) => {
@@ -3542,15 +3569,9 @@ function App() {
         upsert(target);
         return openChat(target.jid);
       }
-      api
-        .openChat(target)
-        .then((chat) => {
-          upsert(chat);
-          openChat(chat.jid);
-        })
-        .catch((e: Error) => push("error", `Não foi possível abrir a conversa. ${e.message}`));
+      void openPhone(target.phone);
     },
-    [upsert, openChat, push],
+    [upsert, openChat, openPhone],
   );
 
   /** "Responder em particular": abre a conversa com quem escreveu no grupo, já citando a mensagem. */
@@ -3912,7 +3933,7 @@ function App() {
             loaded={loaded}
             onPatch={patchChat}
             onNewChat={() => setContactsOpen(true)}
-            onOpenPhone={(phone) => openTarget({ phone })}
+            onOpenPhone={openPhone}
             onStarred={() => setDialog("starred")}
             onRefresh={refresh}
             panel={
