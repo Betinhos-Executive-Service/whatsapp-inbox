@@ -52,6 +52,7 @@ import {
 import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { priorityLevel, priorityScore } from "./priority.ts";
+import { phoneDigits } from "./location.ts";
 import { mediaUrl, photoUrl, api, type OutgoingMedia, type AppState, type Chat, type ChatPatch, type Connection, type Message, type Participant, type Presence, type QuickReply, type SearchHit, type Status, type Priority } from "./api.ts";
 import { ChatItemMenu, drafts, isMuted, useDraft, isSnoozed, MessageHits, ShortcutsDialog, untilLabel } from "./organize.tsx";
 import { Avatar, refreshAvatars } from "./avatar.tsx";
@@ -551,6 +552,8 @@ function ChatList(props: {
   /** Arquivar ou fixar pelo clique direito, sem abrir a conversa. */
   onPatch: (jid: string, patch: ChatPatch) => void;
   onNewChat: () => void;
+  /** Número digitado na busca sem conversa: abre (ou cria) a conversa sem salvar contato. */
+  onOpenPhone: (phone: string) => void;
   onStarred: () => void;
   /** Reconecta o WhatsApp e relê a lista: traz o que ficou para trás numa queda de internet. */
   onRefresh: () => void;
@@ -757,6 +760,22 @@ function ChatList(props: {
     setQuery("");
     searchInput.current?.focus();
   };
+  // Busca por um número que não tem conversa: dá para falar com ele sem salvar contato.
+  const searchNumber = searching && filtered.length === 0 ? phoneDigits(query) : null;
+  const talkToNumber = searchNumber && (
+    <Button
+      variant="primary"
+      icon={<MessageSquareText size={16} aria-hidden />}
+      disabled={props.connection.status !== "conectado"}
+      title={props.connection.status !== "conectado" ? "Conecte o WhatsApp para começar a conversa" : undefined}
+      onClick={() => {
+        props.onOpenPhone(`+${searchNumber}`);
+        setQuery("");
+      }}
+    >
+      Conversar com +{searchNumber}
+    </Button>
+  );
 
   return (
     <section className="list-pane" aria-label="Conversas">
@@ -893,11 +912,14 @@ function ChatList(props: {
             ))}
           </ul>
         ) : onlyMessageHits ? (
-          hitsLoading ? null : (
-            <p className="hint list-note">
-              Nenhum contato com <q>{query.trim()}</q>. Veja as mensagens encontradas abaixo.
-            </p>
-          )
+          <>
+            {talkToNumber && <div className="list-note">{talkToNumber}</div>}
+            {hitsLoading ? null : (
+              <p className="hint list-note">
+                Nenhum contato com <q>{query.trim()}</q>. Veja as mensagens encontradas abaixo.
+              </p>
+            )}
+          </>
         ) : filtered.length === 0 ? (
           <div className="empty">
             <Inbox size={36} aria-hidden />
@@ -913,10 +935,13 @@ function ChatList(props: {
             <p className="hint">
               {!props.chats.length
                 ? "Conecte o WhatsApp. As conversas aparecem aqui conforme chegam."
-                : searching
+                : searchNumber
+                  ? "Você pode falar com esse número sem salvar o contato."
+                  : searching
                   ? "Confira a grafia ou limpe a busca para ver todas as conversas."
                   : "Troque a aba de status ou a etiqueta."}
             </p>
+            {talkToNumber}
             {searching && (
               <Button variant="secondary" icon={<X size={16} aria-hidden />} onClick={clearSearch}>
                 Limpar busca
@@ -3887,6 +3912,7 @@ function App() {
             loaded={loaded}
             onPatch={patchChat}
             onNewChat={() => setContactsOpen(true)}
+            onOpenPhone={(phone) => openTarget({ phone })}
             onStarred={() => setDialog("starred")}
             onRefresh={refresh}
             panel={
