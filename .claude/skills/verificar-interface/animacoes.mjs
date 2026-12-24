@@ -7,6 +7,9 @@
 //   PLAYWRIGHT_CORE=<pasta com node_modules/playwright-core> node animacoes.mjs <pasta-de-saída> [--so-medir]
 //   CHROMIUM=<executável> para usar um Chromium já instalado; INBOX_URL para outra porta.
 // Sai com código 1 se alguma conferência falhar (com --so-medir só relata: serve para gravar o "antes").
+// Durações e curvas vêm de ui/motion.ts (MOTION e STAGGER): o roteiro não tem tempo de animação próprio.
+// ESTILO=classico|minimal|glass: estilo visual da passada (padrão classico). O Clássico roda todas as cenas;
+// Minimalista e Vidro rodam só as principais (`principal: true`). A preferência volta ao valor de antes no fim.
 // SEM_VIDEO=1 não grava (a gravação pesa: para medir quadros com folga, rode também sem ela).
 // QUADROS=relatar: o tempo de quadro é só relatado, sem reprovar (máquina do CI, sem placa de vídeo, não
 // serve de régua de fluidez); as conferências de comportamento continuam valendo.
@@ -17,6 +20,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
+import { MOTION, STAGGER } from "../../../ui/motion.ts";
 
 const require = createRequire(`${process.env.PLAYWRIGHT_CORE}/node_modules/`);
 const { chromium } = require("playwright-core");
@@ -30,12 +34,39 @@ mkdirSync(out, { recursive: true });
 const FRAME_MAX = 50;
 const FRAME_P95 = 20;
 const framesStrict = process.env.QUADROS !== "relatar";
+// Folga sobre a ficha: ida e volta do Playwright mais alguns quadros.
+const FOLGA = 130;
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
+const STYLES = { classico: ["classic", "Clássico"], minimal: ["minimal", "Minimalista"], glass: ["glass", "Vidro"] };
+const chosen = STYLES[process.env.ESTILO || "classico"];
+if (!chosen) throw new Error(`ESTILO inválido: ${process.env.ESTILO}. Use ${Object.keys(STYLES).join(", ")}.`);
+const [uiStyle, styleName] = chosen;
+const full = uiStyle === "classic";
+const passName = `estilo ${styleName} (${full ? "todas as cenas" : "cenas principais"})`;
+
+// A preferência de estilo é do servidor: grava a da passada e devolve a anterior no fim, mesmo se o roteiro quebrar.
+async function api(path, body) {
+  const r = await fetch(new URL(path, url), body ? { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+  if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
+  return r.json();
+}
+const originalStyle = (await api("api/state")).prefs.uiStyle;
+const restoreStyle = () => api("api/settings", { prefs: { uiStyle: originalStyle } });
+const abort = async (e) => {
+  console.error(e);
+  await restoreStyle().catch((x) => console.error(`Não devolvi o estilo "${originalStyle}": ${x}`));
+  process.exit(1);
+};
+for (const event of ["uncaughtException", "unhandledRejection", "SIGINT", "SIGTERM"]) process.once(event, abort);
+await api("api/settings", { prefs: { uiStyle } });
+console.log(`Passada: ${passName}.`);
+
+// Sem os tratadores do Playwright: quem encerra é `abort`, depois de devolver o estilo.
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, handleSIGINT: false, handleSIGTERM: false });
 const results = [];
 let failed = 0;
 
-function initScript() {
+function initScript(MOTION) {
   // "Conectado" só na tela, e os ouvintes do SSE guardados para simular eventos do servidor.
   // O estado que chega pelo fluxo de eventos também diz "conectado" e, no modo "app", "Reduzir animações" ligado.
   const fix = (o) => { const c = o.connection ?? o; c.status = "conectado"; if (window.__appReduced && o.prefs) o.prefs.reduceMotion = true; return o; };
@@ -72,6 +103,11 @@ function initScript() {
     const lentos = frames.slow.map((f) => ({ ms: f.ms, etapa: f.etapa, navegador: loaf.filter((e) => e.t < f.ate && e.t + e.ms > f.de).map(({ t, ...e }) => e) }));
     return { list: frames.list, lentos };
   };
+  // Fichas que a animação usa (mesma duração e mesma curva, na escrita do navegador). `exit` e `fade` são iguais.
+  const written = (easing) => new KeyframeEffect(null, null, { easing }).getTiming().easing;
+  // Script leva a curva nas opções; no CSS a `animation-timing-function` fica nos quadros.
+  const curve = (a) => { const e = a.effect.getTiming().easing; return e !== "linear" ? e : (a.effect.getKeyframes()[0]?.easing ?? e); };
+  window.__fichas = (a) => Object.entries(MOTION).filter(([, f]) => Math.round(Number(a.effect.getTiming().duration)) === f.duration && curve(a) === written(f.easing)).map(([n]) => n);
   // Animações em curso, fora as que giram sem fim (spinner) e as zeradas por "Reduzir animações".
   window.__anims = (selector) => document.getAnimations().flatMap((a) => {
     const timing = a.effect?.getTiming?.() ?? {};
@@ -79,7 +115,7 @@ function initScript() {
     if (!el || timing.iterations === Infinity || !(Number(timing.duration) > 1) || a.playState !== "running") return [];
     if (selector && !el.closest(selector)) return [];
     const props = [...new Set((a.effect.getKeyframes?.() ?? []).flatMap((k) => Object.keys(k)))].filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k));
-    return [{ css: typeof CSSAnimation !== "undefined" && a instanceof CSSAnimation, el: `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}`, nome: a.animationName ?? a.transitionProperty ?? "script", props, ms: Number(timing.duration) }];
+    return [{ css: typeof CSSAnimation !== "undefined" && a instanceof CSSAnimation, el: `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}`, nome: a.animationName ?? a.transitionProperty ?? "script", props, ms: Math.round(Number(timing.duration)), fichas: window.__fichas(a) }];
   });
 }
 
@@ -95,15 +131,15 @@ async function open(name, { reduced = false, appReduced = false } = {}) {
   p.on("response", (r) => { if (r.status() >= 500) p.errors.push(`${r.status()} ${r.url().slice(0, 120)}`); });
   p.on("pageerror", (e) => p.errors.push(String(e).slice(0, 200)));
   if (appReduced) await p.addInitScript(() => { window.__appReduced = true; });
-  await p.addInitScript(initScript);
+  await p.addInitScript(initScript, MOTION);
   // Sem WhatsApp (WA_DISABLED) o perfil responde 500; aqui ele vem vazio, como de um contato sem recado.
   await p.route("**/api/profile/**", (r) => r.fulfill({ json: { about: null, aboutAt: null, blocked: false, group: null } }));
-  await p.route("**/api/state", async (r) => { const res = await r.fetch(); const j = await res.json(); j.connection.status = "conectado"; if (appReduced) j.prefs = { ...j.prefs, reduceMotion: true }; await r.fulfill({ response: res, json: j }); });
+  await p.route("**/api/state", async (r) => { const res = await r.fetch({ maxRetries: 2 }); const j = await res.json(); j.connection.status = "conectado"; if (appReduced) j.prefs = { ...j.prefs, reduceMotion: true }; await r.fulfill({ response: res, json: j }); });
   // Mensagens "enviadas" nesta sessão: o servidor não as tem, então entram na releitura do fim da conversa.
   p.sent = [];
   await p.route(/\/api\/chats\/[^/]+\/messages$/, async (r) => {
     if (r.request().method() !== "GET") return r.fallback();
-    const res = await r.fetch();
+    const res = await r.fetch({ maxRetries: 2 }); // o servidor fecha conexão ociosa: sem repetir, um "socket hang up" derruba o roteiro
     const list = await res.json();
     const jid = decodeURIComponent(r.request().url().match(/chats\/([^/]+)\/messages/)[1]);
     await r.fulfill({ response: res, json: [...list, ...(p.media?.jid === jid ? p.media.list : []), ...p.sent.filter((m) => m.chatJid === jid)] });
@@ -138,6 +174,7 @@ async function open(name, { reduced = false, appReduced = false } = {}) {
   });
   await p.goto(url);
   await p.waitForSelector(".chat-item__name");
+  await p.waitForSelector(`html[data-style="${uiStyle}"]`, { state: "attached", timeout: 5000 });
   await p.waitForTimeout(600);
   p.videoName = name;
   return p;
@@ -181,6 +218,42 @@ async function openChat(p, name) {
   return jid;
 }
 
+// ---------- tempos, sempre pelas fichas ----------
+/** `usa(anim, "fast")`: a animação lida por `anims` tem a duração e a curva da ficha. */
+const usa = (anim, ficha) => !!anim?.fichas?.includes(ficha);
+/** `esperaFicha(p, "panel", itens?)`: espera a ficha (mais a cascata de `itens`, `itens` - 1 passos) com folga. */
+const esperaFicha = (p, ficha, itens = 1) => p.waitForTimeout(MOTION[ficha].duration + (itens - 1) * STAGGER.item + FOLGA);
+/** `esperaAnims(p, sel)`: espera acabarem as animações em `sel`; falha se passar da ficha mais longa com cascata. */
+const esperaAnims = (p, sel) => p.waitForFunction((s) => !window.__anims(s).length, sel, { timeout: Math.max(...Object.values(MOTION).map((f) => f.duration)) + 8 * STAGGER.bubble + 10 * FOLGA });
+/** `cascata(p, itens)`: atraso de cada item animado (ordem do documento) e o passo entre vizinhos, para conferir `STAGGER`. */
+const cascata = (p, itens) => p.evaluate((s) => {
+  const atrasos = [...document.querySelectorAll(s)].flatMap((el) => el.getAnimations().slice(0, 1).map((a) => Math.round(Number(a.effect.getTiming().delay))));
+  return { atrasos, passos: atrasos.slice(1).map((d, i) => d - atrasos[i]) };
+}, itens);
+/** `const q = await vigiaQuique(p, sel); ...gatilho...; await q()`: quanto o `transform` passou do alvo (escala, x, y), quadro a quadro. */
+async function vigiaQuique(p, sel) {
+  await p.evaluate(({ sel, max }) => {
+    window.__quique = new Promise((done) => {
+      const t0 = performance.now();
+      const frames = [];
+      const step = () => {
+        const el = document.querySelector(sel);
+        if (el) { const m = new DOMMatrixReadOnly(getComputedStyle(el).transform); frames.push({ escala: m.a, x: m.e, y: m.f }); }
+        if (performance.now() - t0 < max) return requestAnimationFrame(step);
+        const passou = {};
+        for (const k of ["escala", "x", "y"]) {
+          const alvo = frames.at(-1)?.[k];
+          const de = frames.find((f) => Math.abs(f[k] - alvo) > 0.001)?.[k];
+          passou[k] = de === undefined ? 0 : +Math.max(0, ...frames.map((f) => (f[k] - alvo) * Math.sign(alvo - de))).toFixed(4);
+        }
+        done({ quadros: frames.length, passou });
+      };
+      requestAnimationFrame(step);
+    });
+  }, { sel, max: MOTION.detail.duration + FOLGA });
+  return () => p.evaluate(() => window.__quique);
+}
+
 // Conversa `name` com uma foto paisagem, uma retrato e um álbum de duas fotos, mais um texto no fim.
 async function openWithMedia(p, name) {
   const chats = await p.evaluate(() => fetch("/api/chats").then((x) => x.json()));
@@ -191,12 +264,12 @@ async function openWithMedia(p, name) {
   await p.waitForSelector('img[data-media-id="IMG-ALBUM-2"]');
   await p.evaluate(() => Promise.all([...document.querySelectorAll("img[data-media-id]")].map((i) => i.decode().catch(() => undefined))));
   await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await p.waitForTimeout(400);
+  await esperaFicha(p, "fast");
   return jid;
 }
 
 // Abre a mídia `id` clicando na miniatura e grava, quadro a quadro, o retângulo da imagem grande e o recorte.
-const openViewer = (p, id) => p.evaluate((id) => new Promise((done) => {
+const openViewer = (p, id) => p.evaluate(({ id, max }) => new Promise((done) => {
   const thumb = document.querySelector(`img[data-media-id="${id}"]`);
   thumb.scrollIntoView({ block: "center", behavior: "instant" });
   const t = thumb.getBoundingClientRect();
@@ -212,40 +285,46 @@ const openViewer = (p, id) => p.evaluate((id) => new Promise((done) => {
     if (img && getComputedStyle(img).visibility === "visible" && img.getBoundingClientRect().width) {
       const r = img.getBoundingClientRect();
       const a = box.getAnimations()[0];
-      frames.push({ t: performance.now() - t0, x: r.x, y: r.y, w: r.width, h: r.height, anim: !!a && a.playState === "running", props: a ? Object.keys(a.effect.getKeyframes()[0]).filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k)) : [], clip: getComputedStyle(box).clipPath, tf: getComputedStyle(box).transform });
+      frames.push({ t: performance.now() - t0, x: r.x, y: r.y, w: r.width, h: r.height, anim: !!a && a.playState === "running", fichas: a ? window.__fichas(a) : [], props: a ? Object.keys(a.effect.getKeyframes()[0]).filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k)) : [], clip: getComputedStyle(box).clipPath, tf: getComputedStyle(box).transform });
     }
-    if (performance.now() - t0 < 600) requestAnimationFrame(later);
+    if (performance.now() - t0 < max) requestAnimationFrame(later);
     else done({ thumb: { x: t.x, y: t.y, w: t.width, h: t.height }, frames });
   };
   // Mede depois da pintura do quadro (o ResizeObserver do visualizador corrige o voo entre o rAF e a pintura).
   const later = () => setTimeout(step, 0);
   requestAnimationFrame(later);
-}), id);
+}), { id, max: MOTION.move.duration + FOLGA });
 
 // Fecha com Esc e grava os quadros até o visualizador sair do DOM; `extra` repete Esc e clique no meio da saída.
+// `end`: onde o voo de volta pousa, lido adiantando a animação e devolvendo (não depende de quantos quadros a máquina dá).
 async function closeViewer(p, extra = false) {
+  await watchExit(p, ".viewer-shell");
   await p.evaluate(() => {
-    const frames = [];
+    window.__end = null;
     const t0 = performance.now();
-    window.__closing = new Promise((done) => {
-      const step = () => {
-        const box = document.querySelector(".viewer-shell .zoomable");
-        const img = box?.querySelector("img");
-        if (!document.querySelector(".viewer-shell")) return done({ gone: performance.now() - t0, frames });
-        if (img) { const r = img.getBoundingClientRect(); frames.push({ t: performance.now() - t0, x: r.x, y: r.y, w: r.width, h: r.height }); }
-        if (performance.now() - t0 > 1500) return done({ gone: null, frames });
-        requestAnimationFrame(step);
-      };
-      requestAnimationFrame(step);
-    });
+    const step = () => {
+      const box = document.querySelector(".viewer-shell .zoomable");
+      const img = box?.querySelector("img");
+      const a = document.querySelector(".viewer-shell[data-closing]") && box?.getAnimations()[0];
+      if (a && img) {
+        const now = a.currentTime;
+        a.currentTime = Number(a.effect.getTiming().duration) - 0.01;
+        const r = img.getBoundingClientRect();
+        a.currentTime = now;
+        const props = Object.keys(a.effect.getKeyframes()[0]).filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k));
+        window.__end = { x: r.x, y: r.y, w: r.width, h: r.height, props, fichas: window.__fichas(a) };
+      } else if (performance.now() - t0 < 1500) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   });
   await p.keyboard.press("Escape");
   if (extra) {
-    await p.waitForTimeout(60);
+    await p.waitForTimeout(MOTION.exit.duration * 0.3);
     await p.keyboard.press("Escape");
     await p.evaluate(() => document.querySelector(".viewer-shell__close")?.click());
   }
-  return p.evaluate(() => window.__closing);
+  const r = await exitResult(p);
+  return { ...r, end: await p.evaluate(() => window.__end) };
 }
 
 const near = (a, b, tol) => Math.abs(a.x - b.x) <= tol && Math.abs(a.y - b.y) <= tol && Math.abs(a.w - b.w) <= tol && Math.abs(a.h - b.h) <= tol;
@@ -255,7 +334,9 @@ const anims = (p, selector) => p.evaluate((s) => window.__anims(s), selector ?? 
 const atBottom = (p) => p.evaluate(() => { const el = document.querySelector(".messages"); return el.scrollHeight - el.scrollTop - el.clientHeight < 2; });
 
 // `info: true`: os quadros são só relatados (montar uma conversa longa custa um quadro maior e não é animação).
-async function scene(p, name, fn, { info = false } = {}) {
+// `principal: true`: roda também nos estilos Minimalista e Vidro.
+async function scene(p, name, fn, { info = false, principal = false } = {}) {
+  if (!full && !principal) return;
   const checks = [];
   const check = (ok, text, extra) => { checks.push({ ok: !!ok, text, ...(extra === undefined ? {} : { extra }) }); if (!ok) failed++; };
   await p.evaluate(() => window.__framesStart());
@@ -278,25 +359,40 @@ async function scene(p, name, fn, { info = false } = {}) {
 // ---------- saídas animadas (cenário 8) ----------
 // Liga, dentro da página, o acompanhamento da saída do elemento `sel` (quadro a quadro): se ficou no DOM com
 // `data-closing`, quais propriedades animaram e quanto tempo levou para sair. Chame antes da tecla ou do clique.
+// `gone` conta desde a tecla ou o clique; `dur`, desde o `data-closing`. Os dois acabam na mutação que tira o
+// elemento do DOM: não entram a espera do Playwright pelo botão nem o arredondamento para o quadro seguinte.
 const watchExit = (p, sel) => p.evaluate((sel) => {
   window.__exit = new Promise((done) => {
     const t0 = performance.now();
-    const seen = { closing: false, props: new Set(), anims: 0, hit: null, focus: null };
+    const seen = { closing: false, props: new Set(), anims: 0, foraDaFicha: [], hit: null, focus: null };
+    let inputAt, closingAt, goneAt;
+    for (const type of ["keydown", "pointerdown", "click"]) addEventListener(type, () => { inputAt ??= performance.now(); }, { capture: true, once: true });
+    const observer = new MutationObserver(() => {
+      const el = document.querySelector(sel);
+      if (!el) { goneAt ??= performance.now(); observer.disconnect(); }
+      else if (el.closest("[data-closing]") || el.querySelector("[data-closing]")) closingAt ??= performance.now();
+    });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-closing"] });
     const step = () => {
       const el = document.querySelector(sel);
       const t = performance.now() - t0;
-      if (!el) return done({ gone: t, closing: seen.closing, anims: seen.anims, props: [...seen.props], hit: seen.hit, focus: seen.focus });
+      if (!el) return done({ gone: goneAt - (inputAt ?? t0), dur: closingAt === undefined ? null : goneAt - closingAt, closing: seen.closing, anims: seen.anims, foraDaFicha: seen.foraDaFicha, props: [...seen.props], hit: seen.hit, focus: seen.focus });
       // Onde está o foco durante a saída (vale o último quadro antes de sair do DOM).
       if (seen.closing) { const a = document.activeElement; seen.focus = { solto: !a || a === document.body, dentro: !!a && el.contains(a), tag: a?.tagName?.toLowerCase() }; }
       if (el.matches("[data-closing]") || el.closest("[data-closing]") || el.querySelector("[data-closing]")) seen.closing = true;
-      for (const a of window.__anims(sel)) { if (!a.css) continue; seen.anims++; a.props.forEach((k) => seen.props.add(k)); }
+      for (const a of window.__anims(sel)) {
+        if (!a.css) continue;
+        seen.anims++;
+        a.props.forEach((k) => seen.props.add(k));
+        if (seen.closing && !a.fichas.includes("exit")) seen.foraDaFicha.push({ el: a.el, nome: a.nome, ms: a.ms });
+      }
       // Quem está embaixo do centro do painel que sai: o painel não pode receber o clique.
       if (seen.closing && !seen.hit) {
         const r = el.getBoundingClientRect();
         const top = document.elementFromPoint(Math.min(innerWidth - 2, r.x + r.width / 2), Math.min(innerHeight - 2, r.y + r.height / 2));
         seen.hit = { dentro: !!top && el.contains(top), tag: top?.tagName?.toLowerCase() };
       }
-      if (t > 1500) return done({ gone: null, closing: seen.closing, anims: seen.anims, props: [...seen.props], hit: seen.hit, focus: seen.focus });
+      if (t > 1500) return done({ gone: null, dur: null, closing: seen.closing, anims: seen.anims, foraDaFicha: seen.foraDaFicha, props: [...seen.props], hit: seen.hit, focus: seen.focus });
       requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
@@ -304,21 +400,26 @@ const watchExit = (p, sel) => p.evaluate((sel) => {
 }, sel);
 const exitResult = (p) => p.evaluate(() => window.__exit);
 const ALLOWED = ["transform", "opacity", "clipPath"];
+// Saiu no tempo da ficha `exit`: nem antes (sumiu de uma vez) nem muito depois.
+const saiuNaFicha = (ms) => ms !== null && ms >= MOTION.exit.duration - FRAME_MAX && ms <= MOTION.exit.duration + FOLGA;
 
 // Fecha `sel` com `how` (função que dispara o fechamento) e confere o que o cenário 8 pede.
 // `below` confere que um segundo Esc não fechou o que está por baixo; `focus` que o foco voltou ao botão.
 async function exitChecks(p, check, nome, sel, how, { below, focus } = {}) {
+  // A entrada tem de ter assentado: o Playwright só clica em botão parado e essa espera contaria como saída.
+  await esperaAnims(p, sel);
   await p.evaluate((n) => window.__mark(`sair: ${n}`), nome);
   await watchExit(p, sel);
   await how();
   // Durante a saída: mais um Esc.
-  await p.waitForTimeout(50);
+  await p.waitForTimeout(MOTION.exit.duration * 0.3);
   await p.keyboard.press("Escape");
   const r = await exitResult(p);
   check(r.closing, `${nome}: continua no DOM com data-closing durante a saída`, r);
   check(r.anims > 0 && (r.props.includes("opacity") || r.props.includes("transform")), `${nome}: animação de opacity/transform em curso`, r);
   check(r.props.every((k) => ALLOWED.includes(k)), `${nome}: só transform, opacity e clip-path`, r.props);
-  check(r.gone !== null && r.gone <= 300 && r.gone >= 100, `${nome}: sai do DOM em até 300 ms (e não some de uma vez)`, r.gone);
+  check(r.foraDaFicha.length === 0, `${nome}: a saída é a ficha exit (duração e curva)`, r.foraDaFicha.slice(0, 3));
+  check(saiuNaFicha(r.dur), `${nome}: sai do DOM no tempo da ficha exit, com folga (e não some de uma vez)`, r.dur);
   check(r.hit && !r.hit.dentro, `${nome}: o clique no meio do painel não o alcança durante a saída`, r.hit);
   if (below) check(await below(), `${nome}: Esc repetido não fechou o que está por baixo`);
   if (focus) {
@@ -329,26 +430,28 @@ async function exitChecks(p, check, nome, sel, how, { below, focus } = {}) {
   return r;
 }
 const chatOpen = (p) => async () => (await p.locator(".message-row").count()) > 0 && (await p.locator(".chat-pane").count()) > 0;
-const settle = async (p, ms = 450) => { await p.waitForTimeout(ms); await p.evaluate(() => window.__framesStart()); };
+// Deixa a abertura fora da medida de quadros.
+const settle = async (p, sel) => { await esperaAnims(p, sel); await p.waitForTimeout(FOLGA); await p.evaluate(() => window.__framesStart()); };
 const focusIs = (p, selector) => async () => p.evaluate((s) => document.activeElement === document.querySelector(s), selector);
 const swallowToast = (p) => p.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.querySelector("button[aria-label='Fechar aviso']")?.click()));
-const exitScene = (nome, fn) => scene(p, `8 saídas animadas · ${nome}`, fn);
+const exitScene = (nome, fn, options) => scene(p, `8 saídas animadas · ${nome}`, fn, options);
 
 // ---------- conversa e lista, com animações ligadas ----------
 let p = await open("animacoes");
 let jid = await openChat(p, "Mariana");
-await p.waitForTimeout(700);
+await esperaFicha(p, "bubble");
 
 await scene(p, "2 receber no fim", async (check) => {
   await receive(p, jid, "Perfeito, pode confirmar o carro para as 07:30.");
   await p.waitForTimeout(80);
   const a = await anims(p, ".messages");
   check(a.some((x) => /bubble|message-row/.test(x.el)), "o balão novo entra animado", a);
+  check(a.some((x) => /^div\.bubble$/.test(x.el) && usa(x, "bubble")), "o balão novo usa a ficha bubble", a);
   check(a.every((x) => x.props.every((k) => ["transform", "opacity", "clipPath"].includes(k))), "só transform, opacity e clip-path", a);
-  await p.waitForTimeout(700);
+  await esperaFicha(p, "bubble");
   check(await atBottom(p), "a conversa termina rolada no fim");
   check((await anims(p, ".messages")).length === 0, "nenhuma animação sobrando");
-});
+}, { principal: true });
 
 await scene(p, "1 enviar", async (check) => {
   await p.locator("textarea").first().fill("Confirmado! Motorista e placa seguem até as 18h.");
@@ -356,17 +459,18 @@ await scene(p, "1 enviar", async (check) => {
   await p.waitForTimeout(80);
   const a = await anims(p, ".messages");
   check(a.some((x) => /bubble|message-row/.test(x.el)), "o balão enviado entra animado", a);
-  await p.waitForTimeout(500);
+  // Depois da ficha do balão, a entrada acabou e a confirmação (350 ms de rede simulada) já chegou.
+  await p.waitForTimeout(MOTION.bubble.duration);
   // A confirmação troca o balão provisório pelo real: não pode animar de novo.
-  check(!(await anims(p, ".messages")).some((x) => /^div\.(bubble|message-row|bubble-wrap|message-line)$/.test(x.el) && x.ms >= 200), "a confirmação do envio não repete a entrada");
+  check(!(await anims(p, ".messages")).some((x) => /^div\.(bubble|message-row|bubble-wrap|message-line)$/.test(x.el) && x.ms > MOTION.fade.duration), "a confirmação do envio não repete a entrada");
   await p.waitForTimeout(1500);
   check(await atBottom(p), "a conversa termina rolada no fim");
   check((await p.locator(".bubble", { hasText: "Motorista e placa" }).count()) === 1, "um balão só, sem duplicar");
-});
+}, { principal: true });
 
 await scene(p, "6 rajada de 10 mensagens em 1 s", async (check) => {
   for (let i = 1; i <= 10; i++) { await receive(p, jid, `Mensagem em sequência ${i}`); await p.waitForTimeout(100); }
-  await p.waitForTimeout(700);
+  await esperaFicha(p, "bubble");
   check(await atBottom(p), "a conversa termina rolada no fim");
   check((await anims(p, ".messages")).length === 0, "nenhuma animação sobrando");
   check((await p.locator(".bubble", { hasText: "Mensagem em sequência" }).count()) === 10, "as 10 mensagens na tela");
@@ -374,16 +478,16 @@ await scene(p, "6 rajada de 10 mensagens em 1 s", async (check) => {
 
 await scene(p, "3 receber com a conversa rolada para cima", async (check) => {
   await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 1200; });
-  await p.waitForTimeout(300);
+  await esperaFicha(p, "fast"); // o botão "ir ao fim" entra
   const before = await p.locator(".messages").evaluate((el) => el.scrollTop);
   await receive(p, jid, "Só mais uma coisa: ele prefere água sem gás.");
   await p.waitForTimeout(80);
   check(!(await anims(p, ".messages")).some((x) => /^div\.(bubble|message-row|bubble-wrap|message-line)$/.test(x.el)), "nenhum balão anima fora da vista", await anims(p, ".messages"));
-  await p.waitForTimeout(500);
+  await esperaFicha(p, "move");
   check((await p.locator(".messages").evaluate((el) => el.scrollTop)) === before, "a posição de leitura não se move");
   check((await p.locator(".jump-end .count").textContent().catch(() => "")).trim() === "1", "o botão de ir ao fim mostra 1 nova");
   await p.locator(".jump-end").click();
-  await p.waitForTimeout(700);
+  await esperaFicha(p, "move");
 });
 
 await scene(p, "4 abrir outra conversa", async (check) => {
@@ -391,17 +495,17 @@ await scene(p, "4 abrir outra conversa", async (check) => {
   await p.waitForTimeout(60);
   const a = await anims(p, ".messages");
   check(!a.some((x) => /^div\.(bubble|bubble-wrap|message-line)$/.test(x.el)), "nenhuma entrada por balão ao abrir", a);
-  await p.waitForTimeout(600);
-});
+  await esperaFicha(p, "bubble");
+}, { principal: true });
 
 await scene(p, "4b reabrir a conversa longa (quadros só relatados)", async (check) => {
   jid = await openChat(p, "Mariana");
   await p.waitForTimeout(60);
   const a = await anims(p, ".messages");
   check(!a.some((x) => /^div\.(bubble|bubble-wrap|message-line)$/.test(x.el)), "nenhuma entrada por balão ao abrir", a);
-  await p.waitForTimeout(700);
+  await esperaFicha(p, "bubble");
   check(await atBottom(p), "a conversa abre rolada no fim");
-}, { info: true });
+}, { info: true, principal: true });
 
 await scene(p, "5 mensagem em outra conversa", async (check) => {
   const chats = await p.evaluate(() => fetch("/api/chats").then((x) => x.json()));
@@ -419,10 +523,11 @@ await scene(p, "5 mensagem em outra conversa", async (check) => {
   check(a.some((x) => x.props.includes("transform")), "as linhas deslizam até o lugar novo", a);
   check(a.every((x) => x.props.every((k) => ["transform", "opacity", "clipPath"].includes(k))), "só transform, opacity e clip-path", a);
   const count = (await anims(p, ".chat-list")).filter((x) => x.el.startsWith("span.count"));
-  check(count.some((x) => x.props.includes("transform") && x.ms >= 400), "o contador de não lidas quica ao mudar", count);
-  await p.waitForTimeout(800);
+  check(count.some((x) => x.props.includes("transform") && usa(x, "detail")), "o contador de não lidas quica ao mudar (ficha detail)", count);
+  check(a.every((x) => usa(x, "move")), "as linhas deslizam com a ficha move", a);
+  await esperaFicha(p, "move");
   check((await rowAnims()).length === 0, "nenhuma animação sobrando");
-});
+}, { principal: true });
 
 await scene(p, "5b trocar de aba e buscar não anima a lista", async (check) => {
   const rowAnims = async () => (await anims(p, ".chat-list")).filter((x) => x.el.startsWith("li.chat-row"));
@@ -449,19 +554,22 @@ await scene(p, "7 abrir e fechar imagem", async (check) => {
   const o = await openViewer(p, "IMG-PAISAGEM");
   const first = o.frames[0];
   check(first?.anim && first.props.includes("transform"), "logo após o clique a imagem grande anima transform", first);
+  check(usa(first, "move"), "o voo de abrir é a ficha move", first?.fichas);
   check(first && near(first, o.thumb, 4), "o primeiro quadro coincide com a miniatura (4 px)", { primeiro: first, miniatura: o.thumb });
-  const last = o.frames.at(-1);
+  // Sem placa de vídeo o voo começa tarde e passa da janela gravada: o repouso é lido depois que ele acaba.
+  await esperaAnims(p, ".viewer-shell .zoomable");
   const rest = await p.evaluate(() => { const b = document.querySelector(".viewer-shell .zoomable"); return { tf: getComputedStyle(b).transform, clip: getComputedStyle(b).clipPath, anims: b.getAnimations().length }; });
-  check(!last.anim && rest.tf === "none" && rest.clip === "none" && rest.anims === 0, "no fim, imagem em repouso sem transform nem recorte sobrando", rest);
+  check(rest.tf === "none" && rest.clip === "none" && rest.anims === 0, "no fim, imagem em repouso sem transform nem recorte sobrando", rest);
   const ratio = SIZE["IMG-PAISAGEM"][0] / SIZE["IMG-PAISAGEM"][1];
   check(o.frames.every((f) => Math.abs(f.w / f.h / ratio - 1) <= 0.02), "proporção constante no voo (2%)");
   await watch();
   await p.evaluate(() => window.__mark("fechar a imagem"));
   const c = await closeViewer(p, true);
-  check(c.frames.length > 3, "ao fechar, a imagem anima de volta", c.frames.length);
-  check(c.frames.length && near(c.frames.at(-1), o.thumb, 8), "o último quadro coincide com a miniatura (8 px)", { ultimo: c.frames.at(-1), miniatura: o.thumb });
-  check(c.gone !== null && c.gone <= 400, "o visualizador sai do DOM em até 400 ms", c.gone);
-  await p.waitForTimeout(300);
+  check(c.end?.props.includes("transform"), "ao fechar, a imagem anima de volta", c.end);
+  check(c.end && near(c.end, o.thumb, 8), "o voo de volta termina na miniatura (8 px)", { fim: c.end, miniatura: o.thumb });
+  check(usa(c.end, "exit"), "a volta é a ficha exit", c.end?.fichas);
+  check(saiuNaFicha(c.dur), "o visualizador sai do DOM no tempo da ficha exit, com folga", c.dur);
+  await esperaFicha(p, "exit");
   check((await p.locator(".viewer-shell").count()) === 0 && (await p.locator(".message-row").count()) > 0, "Esc e clique repetidos na saída não quebram nada (conversa aberta)");
   check(await p.evaluate(() => !!document.activeElement?.querySelector?.('img[data-media-id="IMG-PAISAGEM"]')), "o foco volta para a miniatura");
   // Álbum: miniatura recortada (cover), voo com clip-path e sem distorcer.
@@ -473,42 +581,40 @@ await scene(p, "7 abrir e fechar imagem", async (check) => {
   await watch();
   await p.evaluate(() => window.__mark("fechar a imagem do álbum"));
   const ca = await closeViewer(p);
-  check(ca.gone !== null && ca.gone <= 400, "álbum: fecha em até 400 ms", ca.gone);
+  check(saiuNaFicha(ca.dur), "álbum: fecha no tempo da ficha exit, com folga", ca.dur);
   check(seen.every((x) => x.props.every((k) => ["transform", "opacity", "clipPath"].includes(k))), "só transform, opacity e clip-path", [...new Set(seen.map((x) => `${x.el}:${x.props}`))]);
   check(await p.evaluate(() => [...document.querySelectorAll("img[data-media-id]")].every((i) => getComputedStyle(i).visibility !== "hidden" && getComputedStyle(i).opacity === "1")), "nenhuma miniatura presa invisível");
-});
+}, { principal: true });
 
 // Cenário 8: modais, painéis, menus, seletor de emoji e avisos saem animados, sem clique nem tecla durante a saída.
 await p.locator(".chat-item", { hasText: "Carlos" }).first().click();
 await p.waitForSelector(".message-row");
-await p.waitForTimeout(500);
+await esperaFicha(p, "bubble");
 const chatStill = chatOpen(p);
 
 await exitScene("Configurações", async (check) => {
   const open = () => p.getByLabel("Abrir configurações").click();
   await open();
   await p.waitForSelector(".drawer__panel--settings");
-  await settle(p);
+  await settle(p, ".drawer");
   await exitChecks(p, check, "Configurações (Esc)", ".drawer", () => p.keyboard.press("Escape"), { below: chatStill, focus: focusIs(p, '[aria-label="Abrir configurações"]') });
   await open();
   await p.waitForSelector(".drawer__panel--settings");
-  await p.waitForTimeout(350);
   await exitChecks(p, check, "Configurações (X)", ".drawer", () => p.getByLabel("Fechar configurações").click(), { below: chatStill });
   await open();
   await p.waitForSelector(".drawer__panel--settings");
-  await p.waitForTimeout(350);
   await exitChecks(p, check, "Configurações (clique fora)", ".drawer", () => p.locator(".drawer__overlay").click({ position: { x: 8, y: 8 } }), { below: chatStill });
   // Reabrir durante a saída.
   await open();
   await p.waitForSelector(".drawer__panel--settings");
-  await p.waitForTimeout(350);
+  await esperaAnims(p, ".drawer__panel--settings");
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(70);
+  await p.waitForTimeout(MOTION.exit.duration * 0.4);
   await p.evaluate(() => document.querySelector('[aria-label="Abrir configurações"]').click());
-  await p.waitForTimeout(500);
+  await esperaFicha(p, "panel");
   check((await p.locator(".drawer").count()) === 1 && (await p.locator(".drawer[data-closing]").count()) === 0, "Configurações: reabrir durante a saída deixa um painel só, aberto");
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(400);
+  await esperaFicha(p, "exit");
   check((await p.locator(".drawer").count()) === 0, "Configurações: fecha de novo depois de reaberta");
   check(await p.evaluate(() => document.querySelectorAll("[data-closing], [inert]").length === 0), "nada preso com data-closing ou inert");
 });
@@ -517,159 +623,153 @@ await exitScene("Notas", async (check) => {
   const toggle = () => p.locator(".chat-pane__notes-toggle");
   await toggle().click();
   await p.waitForSelector(".notes");
-  await settle(p);
+  await settle(p, ".notes");
   await exitChecks(p, check, "Notas (X)", ".notes", () => p.getByLabel("Fechar notas e lembretes").click(), { below: chatStill, focus: focusIs(p, '[title="Notas e lembretes"]') });
   await toggle().click();
   await p.waitForSelector(".notes");
-  await p.waitForTimeout(350);
+  await esperaAnims(p, ".notes");
   // Reabrir durante a saída (o botão de notas na barra da conversa).
   await p.getByLabel("Fechar notas e lembretes").click();
-  await p.waitForTimeout(70);
+  await p.waitForTimeout(MOTION.exit.duration * 0.4);
   await p.evaluate(() => document.querySelector(".chat-pane__notes-toggle").click());
-  await p.waitForTimeout(450);
+  await esperaFicha(p, "panel");
   check((await p.locator(".notes").count()) === 1 && (await p.locator(".notes[data-closing]").count()) === 0, "Notas: reabrir durante a saída deixa um painel só, aberto");
   await p.evaluate(() => document.querySelector(".chat-pane__notes-toggle").click());
-  await p.waitForTimeout(400);
+  await esperaFicha(p, "exit");
   check((await p.locator(".notes").count()) === 0, "Notas: fecha pelo botão da barra");
 });
 
 await exitScene("Perfil do contato", async (check) => {
   await p.locator(".chat-pane__who").click();
   await p.waitForSelector(".profile");
-  await settle(p);
+  await settle(p, ".profile");
   await exitChecks(p, check, "Perfil (X)", ".profile", () => p.getByLabel("Fechar perfil").click(), { below: chatStill });
   // Trocar de Perfil para Notas não deixa os dois na tela.
   await p.locator(".chat-pane__who").click();
   await p.waitForSelector(".profile");
-  await p.waitForTimeout(350);
+  await esperaAnims(p, ".profile");
   await p.locator(".chat-pane__notes-toggle").click();
   await p.waitForTimeout(60);
   check((await p.locator(".notes").count()) === 1, "Perfil para Notas: um painel lateral só, sem sobrepor", await p.locator(".notes").count());
   await p.locator(".chat-pane__notes-toggle").click();
-  await p.waitForTimeout(400);
+  await esperaFicha(p, "exit");
 });
 
 await exitScene("Modal (favoritas)", async (check) => {
   const open = () => p.getByLabel("Mensagens favoritas").click();
   await open();
   await p.waitForSelector(".modal");
-  await settle(p);
+  await settle(p, ".modal");
   await exitChecks(p, check, "Modal (Esc)", ".modal", () => p.keyboard.press("Escape"), { below: chatStill, focus: focusIs(p, '[aria-label="Mensagens favoritas"]') });
   await open();
   await p.waitForSelector(".modal");
-  await p.waitForTimeout(350);
   await exitChecks(p, check, "Modal (X)", ".modal", () => p.locator(".modal").getByLabel("Fechar").first().click());
   // Fechou e já clicou no campo de texto: o foco fica no campo, a janela que saiu não o puxa de volta.
   await open();
   await p.waitForSelector(".modal");
-  await p.waitForTimeout(350);
+  await esperaAnims(p, ".modal");
   await p.keyboard.press("Escape");
   await p.locator(".composer textarea").click();
-  await p.waitForTimeout(400);
+  await esperaFicha(p, "exit");
   check(await p.evaluate(() => document.activeElement?.tagName === "TEXTAREA"), "Modal: clicar no campo de texto durante a saída mantém o foco no campo");
   await open();
   await p.waitForSelector(".modal");
-  await p.waitForTimeout(350);
   await exitChecks(p, check, "Modal (clique fora)", ".modal", () => p.locator(".modal__overlay").click({ position: { x: 8, y: 8 } }));
   await open();
   await p.waitForSelector(".modal");
-  await p.waitForTimeout(350);
+  await esperaAnims(p, ".modal");
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(70);
+  await p.waitForTimeout(MOTION.exit.duration * 0.4);
   await p.evaluate(() => document.querySelector('[aria-label="Mensagens favoritas"]').click());
-  await p.waitForTimeout(500);
+  await esperaFicha(p, "panel");
   check((await p.locator(".modal").count()) === 1 && (await p.locator(".modal[data-closing]").count()) === 0, "Modal: reabrir durante a saída deixa um só, aberto");
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(400);
+  await esperaFicha(p, "exit");
   check((await p.locator(".modal").count()) === 0, "Modal: fecha de novo depois de reaberto");
-});
+}, { principal: true });
 
 await exitScene("Menu da conversa (lista)", async (check) => {
   const item = () => p.locator(".chat-item").nth(2);
   await item().click({ button: "right" });
   await p.waitForSelector(".ctx-menu--chat");
-  await settle(p, 300);
+  await settle(p, ".ctx-menu--chat");
   await exitChecks(p, check, "Menu da conversa (Esc)", ".ctx-menu--chat", () => p.keyboard.press("Escape"), { below: chatStill });
   await item().click({ button: "right" });
   await p.waitForSelector(".ctx-menu--chat");
-  await p.waitForTimeout(300);
   await exitChecks(p, check, "Menu da conversa (clique fora)", ".ctx-menu--chat", () => p.mouse.click(700, 700));
   await item().click({ button: "right" });
   await p.waitForSelector(".ctx-menu--chat");
-  await p.waitForTimeout(300);
+  await esperaAnims(p, ".ctx-menu--chat");
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(70);
+  await p.waitForTimeout(MOTION.exit.duration * 0.4);
   await p.locator(".chat-item").nth(3).click({ button: "right" });
-  await p.waitForTimeout(500);
+  await esperaFicha(p, "panel");
   check((await p.locator(".ctx-menu--chat").count()) === 1 && (await p.locator(".ctx-menu--chat[data-closing]").count()) === 0, "Menu da conversa: abrir outro durante a saída deixa um menu só, aberto");
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(400);
-});
+  await esperaFicha(p, "exit");
+}, { principal: true });
 
 await exitScene("Menu da mensagem e aviso", async (check) => {
   const bubble = () => p.locator(".bubble").last();
   await bubble().click({ button: "right" });
   await p.waitForSelector('[aria-label="Opções da mensagem"]');
-  await settle(p, 300);
+  await settle(p, '[aria-label="Opções da mensagem"]');
   await exitChecks(p, check, "Menu da mensagem (Esc)", '[aria-label="Opções da mensagem"]', () => p.keyboard.press("Escape"), { below: chatStill });
   await bubble().click({ button: "right" });
   await p.waitForSelector('[aria-label="Opções da mensagem"]');
-  await p.waitForTimeout(300);
-  await exitChecks(p, check, "Menu da mensagem (clique fora)", '[aria-label="Opções da mensagem"]', () => p.mouse.click(20, 780));
+  await exitChecks(p, check, "Menu da mensagem (clique fora)", '[aria-label="Opções da mensagem"]', () => p.locator(".list-pane__header").click({ position: { x: 4, y: 4 } }));
   // Escolher um item: a ação roda na hora (aviso de cópia) e o menu sai animado.
   await bubble().click({ button: "right" });
   await p.waitForSelector('[aria-label="Opções da mensagem"]');
-  await p.waitForTimeout(300);
+  await esperaAnims(p, '[aria-label="Opções da mensagem"]');
   await p.evaluate(() => window.__mark("escolher Copiar"));
   await watchExit(p, '[aria-label="Opções da mensagem"]');
   await p.getByRole("menuitem", { name: "Copiar", exact: true }).click();
   const sel = await exitResult(p);
-  check(sel.closing && sel.gone !== null && sel.gone <= 300, "Menu da mensagem: escolher um item também sai animado", sel);
+  check(sel.closing && saiuNaFicha(sel.dur) && sel.foraDaFicha.length === 0, "Menu da mensagem: escolher um item também sai animado", sel);
   await p.waitForSelector(".toast", { timeout: 1500 });
   check((await p.locator(".toast").count()) >= 1, "a ação do item rodou na hora (o aviso apareceu)");
   // Aviso: sai deslizando e esmaecendo.
-  await p.waitForTimeout(350);
   await exitChecks(p, check, "Aviso (X)", ".toast", () => p.getByLabel("Fechar aviso").first().click(), { below: chatStill });
   // Dois avisos: o que sai não leva o outro junto.
   await p.evaluate(() => window.__mark("dois avisos"));
   for (let i = 0; i < 2; i++) {
     await bubble().click({ button: "right" });
     await p.getByRole("menuitem", { name: "Copiar", exact: true }).click();
-    await p.waitForTimeout(450);
+    await esperaFicha(p, "panel");
   }
   const before = await p.locator(".toast").count();
   await p.getByLabel("Fechar aviso").first().click();
   await p.waitForTimeout(60);
   const mid = { total: await p.locator(".toast").count(), saindo: await p.locator(".toast[data-closing]").count() };
-  await p.waitForTimeout(350);
+  await esperaFicha(p, "exit");
   const after = await p.locator(".toast").count();
   check(before >= 2 && mid.saindo === 1 && mid.total === before && after === before - 1, "Aviso: o que sai fica na pilha até acabar; o outro continua", { before, mid, after });
   await swallowToast(p);
-  await p.waitForTimeout(400);
+  await esperaFicha(p, "exit");
   check((await p.locator(".toast").count()) === 0, "avisos todos fora do DOM");
-});
+}, { principal: true });
 
 await exitScene("Seletor de emoji", async (check) => {
   const btn = () => p.locator('button[aria-label="Emojis"]');
   await btn().click();
   await p.waitForSelector(".emoji-picker");
-  await settle(p, 350);
+  await settle(p, ".emoji-picker");
   await exitChecks(p, check, "Emoji (Esc)", ".emoji-picker", () => p.keyboard.press("Escape"), { below: chatStill });
   await btn().click();
   await p.waitForSelector(".emoji-picker");
-  await p.waitForTimeout(350);
   await exitChecks(p, check, "Emoji (botão)", ".emoji-picker", () => btn().click());
   // Reabrir durante a saída.
   await btn().click();
   await p.waitForSelector(".emoji-picker");
-  await p.waitForTimeout(350);
+  await esperaAnims(p, ".emoji-picker");
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(70);
+  await p.waitForTimeout(MOTION.exit.duration * 0.4);
   await p.evaluate(() => document.querySelector('button[aria-label="Emojis"]').click());
-  await p.waitForTimeout(500);
+  await esperaFicha(p, "panel");
   check((await p.locator(".emoji-picker").count()) === 1 && (await p.locator(".emoji-picker[data-closing]").count()) === 0, "Emoji: reabrir durante a saída deixa um seletor só, aberto");
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(400);
+  await esperaFicha(p, "exit");
 });
 
 // ---------- microinterações (cenário 9) ----------
@@ -679,20 +779,24 @@ const script = (list) => list.filter((x) => !x.css);
 await p.route("**/star", (r) => r.fulfill({ json: { message: null, synced: true } }));
 await p.locator(".chat-item", { hasText: "Mariana" }).first().click();
 await p.waitForSelector(".message-row");
-await p.waitForTimeout(900);
+await esperaFicha(p, "bubble", 8);
 jid = (await p.evaluate(() => fetch("/api/chats").then((x) => x.json()))).find((c) => c.name.startsWith("Mariana")).jid;
 
 await scene(p, "9 microinterações · enviar e microfone", async (check) => {
   const field = p.locator("textarea").first();
   check((await anims(p, ".composer")).length === 0, "conversa aberta: nada animando no campo de resposta");
   await p.evaluate(() => window.__mark("digitar a primeira letra"));
+  const quique = await vigiaQuique(p, ".composer button[type=submit]");
   await field.pressSequentially("O");
   await p.waitForTimeout(50);
   const a = script(await anims(p, ".composer"));
   check(a.some((x) => /^button/.test(x.el) && x.props.includes("transform")), "primeira letra: o botão Enviar entra com quique", a);
+  check(a.some((x) => /^button/.test(x.el) && usa(x, "detail")), "o botão Enviar usa a ficha detail", a);
   check(a.every((x) => x.props.every((k) => ALLOWED.includes(k))), "só transform, opacity e clip-path", a);
   check((await p.locator(".composer button[type=submit]").count()) === 1 && (await p.locator(".composer__mic").count()) === 0, "um botão só no fim (enviar no lugar do microfone)");
-  await p.waitForTimeout(450);
+  const q = await quique();
+  check(q.passou.escala > 0.005, "o botão Enviar passa do tamanho final e volta", q);
+  await esperaFicha(p, "detail");
   await p.evaluate(() => window.__mark("continuar digitando"));
   await field.pressSequentially("k, confirmado", { delay: 25 });
   check(script(await anims(p, ".composer")).length === 0, "continuar digitando não anima o botão de novo (sem piscar por tecla)");
@@ -700,28 +804,28 @@ await scene(p, "9 microinterações · enviar e microfone", async (check) => {
   await field.fill("");
   await p.waitForTimeout(40);
   const b = script(await anims(p, ".composer"));
-  check(b.some((x) => /^button/.test(x.el) && x.ms <= 160), "campo vazio: o microfone volta em até 160 ms", b);
-  await p.waitForTimeout(300);
+  check(b.some((x) => /^button/.test(x.el) && usa(x, "fade")), "campo vazio: o microfone volta com a ficha fade", b);
+  await esperaFicha(p, "fade");
   check((await anims(p, ".composer")).length === 0, "nenhuma animação sobrando");
 });
 
 await scene(p, "9 microinterações · reação, favorita e fixada", async (check) => {
   const m = message(jid, `REACT-${seq}`, "Pode reagir a esta mensagem.");
   await p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:message", { detail: m })), m);
-  await p.waitForTimeout(700);
+  await esperaFicha(p, "bubble");
   await p.evaluate(() => window.__mark("reação nova"));
   const one = { ...m, reactions: [{ emoji: "👍", fromMe: false, name: "Mariana" }] };
   await update(p, one);
   await p.waitForTimeout(60);
   const a = script(await anims(p, ".reactions"));
-  check(a.length === 1 && a[0].props.includes("transform"), "a reação nova quica", a);
-  await p.waitForTimeout(600);
+  check(a.length === 1 && a[0].props.includes("transform") && usa(a[0], "detail"), "a reação nova quica", a);
+  await esperaFicha(p, "detail");
   check((await anims(p, ".reactions")).length === 0, "reação: nenhuma animação sobrando");
   await update(p, { ...one, reactions: [...one.reactions, { emoji: "❤️", fromMe: true, name: "Você" }] });
   await p.waitForTimeout(60);
   const b = script(await anims(p, ".reactions"));
   check(b.length === 1, "segunda reação: só a nova quica, a que já estava fica parada", b);
-  await p.waitForTimeout(600);
+  await esperaFicha(p, "detail");
 
   await p.evaluate(() => window.__mark("favoritar"));
   await p.locator(".bubble", { hasText: "Pode reagir a esta mensagem." }).click({ button: "right" });
@@ -729,8 +833,8 @@ await scene(p, "9 microinterações · reação, favorita e fixada", async (chec
   await p.waitForSelector(".bubble__star");
   await p.waitForTimeout(40);
   const c = script(await anims(p, ".bubble__star"));
-  check(c.length === 1 && c[0].props.includes("transform"), "a estrela da mensagem favoritada quica", c);
-  await p.waitForTimeout(700);
+  check(c.length === 1 && c[0].props.includes("transform") && usa(c[0], "detail"), "a estrela da mensagem favoritada quica", c);
+  await esperaFicha(p, "detail");
   await swallowToast(p);
 
   await p.evaluate(() => window.__mark("fixar conversa"));
@@ -741,25 +845,26 @@ await scene(p, "9 microinterações · reação, favorita e fixada", async (chec
   await p.evaluate((chat) => window.__sse.chat(chat), { ...target, pinnedAt: Date.now() });
   await p.waitForTimeout(60);
   const d = script(await anims(p, ".chat-item__flag"));
-  check((await p.locator(".chat-item__flag").count()) === flags + 1 && d.length === 1, "o alfinete da conversa fixada agora quica (os outros não)", { d, antes: flags, depois: await p.locator(".chat-item__flag").count(), alvo: target?.name });
-  await p.waitForTimeout(700);
+  check((await p.locator(".chat-item__flag").count()) === flags + 1 && d.length === 1 && usa(d[0], "detail"), "o alfinete da conversa fixada agora quica (os outros não)", { d, antes: flags, depois: await p.locator(".chat-item__flag").count(), alvo: target?.name });
+  await esperaFicha(p, "detail");
   await p.evaluate((chat) => window.__sse.chat(chat), target);
-  await p.waitForTimeout(500);
+  await esperaFicha(p, "move");
 });
 
 await scene(p, "9 microinterações · aba, selo de conexão e anexo", async (check) => {
   await p.getByLabel("Abrir configurações").click();
   await p.waitForSelector(".drawer__panel--settings");
-  await settle(p, 500);
+  await settle(p, ".drawer");
   check(script(await anims(p, ".drawer__body")).length === 0, "abrir as Configurações não anima o conteúdo da aba em separado");
   await p.evaluate(() => window.__mark("trocar de aba"));
   await p.getByRole("tab", { name: "Aparência" }).click();
   await p.waitForTimeout(40);
   const a = script(await anims(p, ".drawer__body"));
-  check(a.some((x) => /drawer__body/.test(x.el) && x.props.includes("opacity") && x.ms <= 220), "trocar de aba: o conteúdo entra em até 220 ms", a);
-  await p.waitForTimeout(350);
+  check(a.some((x) => /drawer__body/.test(x.el) && x.props.includes("opacity") && usa(x, "fast")), "trocar de aba: o conteúdo entra com a ficha fast", a);
+  await esperaFicha(p, "fast");
   await p.keyboard.press("Escape");
-  await settle(p, 450);
+  await esperaFicha(p, "exit");
+  await p.evaluate(() => window.__framesStart());
 
   await p.evaluate(() => window.__mark("selo de conexão"));
   const { connection } = await p.evaluate(() => fetch("/api/state").then((x) => x.json()));
@@ -767,19 +872,19 @@ await scene(p, "9 microinterações · aba, selo de conexão e anexo", async (ch
   await p.evaluate((c) => window.__sse.connection(c), { ...connection, status: "reconectando" });
   await p.waitForTimeout(50);
   const b = script(await anims(p, ".pill"));
-  check(b.length >= 1 && b.every((x) => x.props.every((k) => ALLOWED.includes(k))), "o selo dá um toque quando o estado da conexão muda", b);
-  await p.waitForTimeout(350);
+  check(b.length >= 1 && b.every((x) => x.props.every((k) => ALLOWED.includes(k)) && usa(x, "fast")), "o selo dá um toque quando o estado da conexão muda", b);
+  await esperaFicha(p, "fast");
   await p.evaluate((c) => window.__sse.connection(c), { ...connection, status: "conectado" });
-  await p.waitForTimeout(400);
+  await esperaFicha(p, "fast");
 
   await p.evaluate(() => window.__mark("anexo na bandeja"));
   await p.locator(".composer input[type=file]").setInputFiles({ name: "voucher.png", mimeType: "image/png", buffer: PNGS["IMG-PAISAGEM"] });
   await p.waitForSelector(".attachment");
   const c = await anims(p, ".attachment");
-  check(c.some((x) => x.css && x.nome === "motion-pop-in"), "o anexo entra na bandeja animado", c);
-  await p.waitForTimeout(350);
+  check(c.some((x) => x.css && x.nome === "motion-pop-in" && usa(x, "fast")), "o anexo entra na bandeja animado", c);
+  await esperaFicha(p, "fast");
   await p.locator(".attachment button").last().click();
-  await p.waitForTimeout(300);
+  await esperaFicha(p, "exit");
   check((await p.locator(".attachment").count()) === 0, "anexo tirado da bandeja (nada foi enviado)");
   // Barra de gravação e telas vazias: só a regra (gravar exige microfone, que o roteiro não usa).
   const rules = await p.evaluate(() => ["recording", "empty"].map((cls) => { const el = document.body.appendChild(Object.assign(document.createElement("div"), { className: cls })); const n = getComputedStyle(el).animationName; el.remove(); return n; }));
@@ -801,15 +906,15 @@ if (process.env.PRINTS) {
     console.log(`print  ${name} (${n} animações paradas em ${ms} ms)`);
     await p.evaluate(() => { for (const a of window.__frozen) a.play(); });
   };
-  // Quem sai é tirado da tela por um temporizador de ~190 ms: segura esses temporizadores enquanto o print é tirado.
-  const holdTimers = () => p.evaluate(() => { const st = window.setTimeout; window.__st = st; window.setTimeout = (fn, ms, ...a) => st(fn, ms >= 150 && ms <= 260 ? 2500 : ms, ...a); });
+  // Quem sai é tirado da tela por um temporizador do tempo da ficha exit: segura esses temporizadores enquanto o print é tirado.
+  const holdTimers = () => p.evaluate((exit) => { const st = window.setTimeout; window.__st = st; window.setTimeout = (fn, ms, ...a) => st(fn, ms === exit ? 2500 : ms, ...a); }, MOTION.exit.duration);
   const freeTimers = () => p.evaluate(() => { window.setTimeout = window.__st; });
   await swallowToast(p);
-  await p.waitForTimeout(400);
+  await esperaFicha(p, "exit");
 
   await receive(p, jid, "Combinado, o motorista já está a caminho.");
   await freeze("receber", 50, 0);
-  await p.waitForTimeout(700);
+  await esperaFicha(p, "bubble");
 
   await p.locator("textarea").first().fill("Perfeito, obrigada!");
   await p.keyboard.press("Enter");
@@ -822,12 +927,12 @@ if (process.env.PRINTS) {
   const m = message(other.jid, `PRINT-${seq}`, "Segue o comprovante do pagamento.");
   await p.evaluate(({ m, chat }) => window.__sse.message({ message: m, chat }), { m, chat: { ...other, lastAt: m.at, lastText: m.text, lastFromMe: false, unread: (other.unread ?? 0) + 1 } });
   await freeze("lista", 110, 60);
-  await p.waitForTimeout(800);
+  await esperaFicha(p, "move");
 
   await p.getByLabel("Abrir configurações").click();
   await p.waitForSelector(".drawer__panel--settings");
   await freeze("configuracoes-abrindo", 90);
-  await p.waitForTimeout(500);
+  await esperaFicha(p, "panel");
   await holdTimers();
   await p.keyboard.press("Escape");
   await freeze("configuracoes-saindo", 90);
@@ -835,14 +940,14 @@ if (process.env.PRINTS) {
   await p.waitForTimeout(2800);
 
   await openWithMedia(p, "Carlos");
-  await p.waitForTimeout(600);
+  await esperaFicha(p, "fast");
   await p.locator('img[data-media-id="IMG-PAISAGEM"]').click();
   await p.waitForSelector(".viewer-shell .zoomable img");
   await freeze("imagem-abrindo", 110, 70);
-  await p.waitForTimeout(700);
+  await esperaFicha(p, "move");
   await p.screenshot({ path: `${out}/prints/imagem-aberta.png` });
   await p.keyboard.press("Escape");
-  await p.waitForTimeout(600);
+  await esperaFicha(p, "exit");
 }
 
 const errors = [...p.errors];
@@ -854,7 +959,7 @@ for (const how of ["sistema", "app"]) {
   p.reduced = true;
   if (how === "app") await p.evaluate(() => { document.documentElement.dataset.motion = "reduced"; });
   jid = await openChat(p, "Mariana");
-  await p.waitForTimeout(500);
+  await esperaFicha(p, "bubble");
   await scene(p, `10 reduzir animações (${how})`, async (check) => {
     const seen = [];
     const watch = async () => { for (let i = 0; i < 6; i++) { seen.push(...(await anims(p))); await p.waitForTimeout(40); } };
@@ -911,19 +1016,20 @@ for (const how of ["sistema", "app"]) {
     await p.keyboard.press("Escape");
     const dOut = await exitResult(p);
     check(dOut.gone !== null && dOut.gone <= 100 && dOut.anims === 0 && !dOut.closing, "modal: sai na hora, sem animação", dOut);
-  });
+  }, { principal: true });
   errors.push(...p.errors);
   await close(p);
 }
 
 results.push({ cena: "console", conferencias: [{ ok: errors.length === 0, text: "sem erros no console", extra: errors }] });
 if (errors.length) { failed++; console.log(`FALHOU console · ${errors.join(" | ")}`); }
-writeFileSync(`${out}/animacoes.json`, JSON.stringify(results, null, 2));
+await restoreStyle();
+writeFileSync(`${out}/animacoes.json`, JSON.stringify(results.map((r) => ({ estilo: uiStyle, ...r })), null, 2));
 const lines = results.map((r) => {
   const bad = (r.conferencias ?? []).filter((c) => !c.ok).map((c) => c.text);
   return `| ${r.cena} | ${r.erro || bad.length ? `FALHOU: ${[r.erro, ...bad].filter(Boolean).join("; ").replaceAll("|", "/")}` : "ok"} | ${r.quadros ? `${r.quadros.max} ms` : ""} | ${r.quadros ? `${r.quadros.p95} ms` : ""} |`;
 });
-writeFileSync(`${out}/resumo.md`, [`### Animações: ${failed ? `${failed} conferência(s) falharam` : "tudo certo"}`, "", `Quadros ${framesStrict ? `com limite (máx ${FRAME_MAX} ms, p95 ${FRAME_P95} ms)` : "só relatados"}${process.env.SEM_VIDEO ? ", sem gravar vídeo" : ", gravando vídeo"}.`, "", "| Cena | Resultado | Quadro mais longo | p95 |", "|---|---|---|---|", ...lines, ""].join("\n"));
+writeFileSync(`${out}/resumo.md`, [`### Animações · ${passName}: ${failed ? `${failed} conferência(s) falharam` : "tudo certo"}`, "", `Quadros ${framesStrict ? `com limite (máx ${FRAME_MAX} ms, p95 ${FRAME_P95} ms)` : "só relatados"}${process.env.SEM_VIDEO ? ", sem gravar vídeo" : ", gravando vídeo"}.`, "", "| Cena | Resultado | Quadro mais longo | p95 |", "|---|---|---|---|", ...lines, ""].join("\n"));
 await browser.close();
-console.log(failed ? `${failed} conferência(s) falharam${measureOnly ? " (só medindo)" : ""}.` : "Tudo certo.");
+console.log(`${passName}: ${failed ? `${failed} conferência(s) falharam${measureOnly ? " (só medindo)" : ""}.` : "Tudo certo."}`);
 process.exit(failed && !measureOnly ? 1 : 0);

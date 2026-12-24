@@ -32,8 +32,8 @@ jobs:
 
   # Roteiro das animações (.claude/skills/verificar-interface/animacoes.mjs) na build de produção, com o
   # servidor sem WhatsApp e os dados fictícios do seed. Reprova por comportamento (animou o que devia, nada
-  # sobrando, "Reduzir animações" parado, sem erro no console). O tempo de quadro é só relatado: o runner
-  # não tem placa de vídeo. O vídeo e as medidas ficam no artefato "animacoes".
+  # sobrando, "Reduzir animações" parado, sem erro no console), com todas as cenas no estilo Clássico e as
+  # principais no Minimalista e no Vidro. O tempo de quadro é só relatado: o runner não tem placa de vídeo. O vídeo e as medidas ficam no artefato "animacoes".
   animacoes:
     runs-on: ubuntu-24.04 # Playwright 1.56 não instala o Chromium no 26.04 (ubuntu-latest)
     timeout-minutes: 20
@@ -67,8 +67,10 @@ jobs:
           SEM_VIDEO: 1
           QUADROS: relatar
         run: |
-          node .claude/skills/verificar-interface/animacoes.mjs "$PWD/prova/medida" || falhou=1
-          cat prova/medida/resumo.md >> "$GITHUB_STEP_SUMMARY"
+          for estilo in classico minimal glass; do
+            ESTILO=$estilo node .claude/skills/verificar-interface/animacoes.mjs "$PWD/prova/medida-$estilo" || falhou=1
+            { cat "prova/medida-$estilo/resumo.md" && echo; } >> "$GITHUB_STEP_SUMMARY" || falhou=1
+          done
           exit ${falhou:-0}
       - name: Gravar o vídeo
         if: ${{ always() }}

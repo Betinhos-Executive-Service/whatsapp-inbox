@@ -5,12 +5,12 @@
 - Fora do escopo: layout, cor, texto, sons, componentes do Design System (`ui/ds/`), popup de atualização e instalador
 - Nível: 2 (várias telas, questão de gosto)
 - Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 2 (roteiro de prova nos 3 estilos) · sozinho
+- Próximo passo: tarefa 3 (conversa) · sozinho
 - Branch e PR: claude/determined-allen-9iqzvx (da `main`) · ainda não
 - Protótipo: C · Expressiva, escolhida em 24/12/2026 (`prototipos/tres-direcoes.html`, que guarda as três para comparação)
 - Go: 24/12/2026 19:58 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 24/12/2026 20:08
+- Atualizado: 24/12/2026 20:51
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -32,7 +32,7 @@ Hoje: entrada 260 ms e saída 190 ms com curva fixa; mola (~9% de passagem) só 
 | # | Tarefa | Depende de | Cenários (IDs da spec) | Modelo | Feita |
 |---|---|---|---|---|---|
 | 1 | Base: `spring()` e tabela de fichas em `ui/motion.ts`; fichas e vocabulário único de keyframes em `ui/styles/motion.css`; números soltos de `ui/*.tsx` e `ui/app.css` passam a usar fichas; `tests/motion.test.ts`; seção "Movimento" no `DESIGN.md` · prova: `node --test tests/motion.test.ts tests/estilos-escopo.test.ts` e typecheck (tela: emil-design-eng) | - | C13, C16, C17 | Sonnet | 24/12/2026 · 16 testes de movimento e 354 da suíte ok; roteiro: 15 cenas ok, 6 conferências presas a tempos antigos (tarefa 2) |
-| 2 | Roteiro de prova: `animacoes.mjs` aceita a linguagem nova e ganha cenas (cascata ao abrir, origem do menu, pilha de avisos, indicador de aba, bandeja e gravação) e passada nos 3 estilos; job `animacoes` do `pr.yml` · prova: roteiro roda no código da tarefa 1 e só falham as cenas ainda não construídas | 1 | C14, C15 | Sonnet | |
+| 2 | Roteiro de prova: `animacoes.mjs` aceita a linguagem nova e ganha cenas (cascata ao abrir, origem do menu, pilha de avisos, indicador de aba, bandeja e gravação) e passada nos 3 estilos; job `animacoes` do `pr.yml` · prova: roteiro roda no código da tarefa 1 e só falham as cenas ainda não construídas | 1 | C14, C15 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos na VM (Clássico 21 cenas, Minimalista e Vidro 11 cenas principais cada); job do CI só prova depois do push |
 | 3 | Conversa: balão de enviar e receber, subida das anteriores, rajada, tique que se desenha, "digitando…", cascata ao abrir com trava de sequência rápida, botão "ir ao fim" (`ui/main.tsx`) · prova: cenas 1, 2, 3, 4, 6 do roteiro (tela: emil-design-eng) | 1, 2 | C1, C2, C3, C4, C6 | Opus | |
 | 4 | Lista e abas: deslize com mola, contador que rola, alfinete; indicador deslizante nas abas da lista e das Configurações (`ui/main.tsx`, `ui/settings.tsx`) · prova: cenas 5, 5b e a nova de abas (tela: emil-design-eng) | 1, 2 | C5, C11 | Sonnet | |
 | 5 | Menus e seletores: origem no clique ou no botão, cascata dos itens, seletor de reação e de emoji, respostas rápidas (`ui/message-menu.tsx`, `ui/organize.tsx`, `ui/emoji.tsx`, `ui/quick.tsx`) · prova: cena 8 (menus) e a nova de origem (tela: emil-design-eng) | 1, 2 | C8 | Sonnet | |
@@ -48,6 +48,11 @@ Achados da tarefa 1 para as seguintes:
 - Tarefa 6: painel "Nova conversa" entra de `translateX(-100%)` com quique e passa ~9 px do lugar, abrindo fresta à esquerda; estender o fundo do painel para fora da borda (ou tirar o quique de quem encosta na borda).
 - Tarefa 7: a volta da imagem para a miniatura caiu de 240 para 170 ms (ficha `exit`); conferir se o percurso longo não fica seco.
 - Tarefa 8: `ui/call.tsx` ainda liga a saída 200 ms antes do fim por número próprio.
+
+Achados da tarefa 2:
+- Tarefa 3: cena 6 (rajada) falha cerca de 1 em 10 no Clássico: depois de 10 mensagens em 1 s a conversa para 58 px antes do fim, sem o botão "ir ao fim" (`scrollHeight 6393, scrollTop 5720, clientHeight 615`); a cena 3 costuma falhar junto. O roteiro antigo reproduz igual; não verificado se já existia na `main`.
+- Tarefa 5: clicar fora do menu da mensagem em cima de outra conversa troca de conversa e o menu some sem animação de saída.
+- Roteiro: `ESTILO=classico|minimal|glass`; ajudantes `usa`, `esperaFicha`, `esperaAnims`, `cascata`, `vigiaQuique` e `scene(..., { principal: true })` para a cena rodar também nos outros dois estilos.
 
 ## Pendências e fora de escopo
 - Nível "Suave" (direção B) como preferência ao lado de "Reduzir animações": só se a Expressiva cansar no uso real. As fichas ficam numa tabela, então é trocar a tabela; exigiria preferência nova nos dois servidores (Node e Rust).
