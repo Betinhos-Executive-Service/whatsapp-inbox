@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Protótipo · movimento do WhatsApp Inbox</title>
+<meta name="claude:search" content="Protótipo interativo que compara três direções de animação para um app de conversas: Precisa, Viva e Expressiva. A pessoa escolhe a direção e toca em ações como enviar, receber, abrir menu, trocar de aba, abrir configurações, aviso e abrir imagem, com opção de câmera lenta. Mostra um app de mensagens de exemplo com lista de conversas e balões, com dados fictícios. Também conhecido como comparador de motion design ou protótipo de microinterações.">
+<!-- PROTÓTIPO DESCARTÁVEL. Pergunta: qual direção de movimento o Inbox deve seguir?
+     Tela larga: as três lado a lado, cada botão roda a ação nas três. Celular: uma por vez, seletor em cima. -->
+<style>
+*{box-sizing:border-box;margin:0}
+:root{--navy:#001a3d;--action:#1d5fd6;--action-soft:#dbe8fd;--canvas:#f1f4f8;--surface:#fff;--soft:#f7f9fc;--border:#dde3ec;--text:#0f1f38;--muted:#64748b;--ok:#15803d;--me:#d9f2e0;
+  --out:cubic-bezier(.23,1,.32,1);font:13px/1.4 "Manrope","Segoe UI",system-ui,-apple-system,sans-serif;color:var(--text);-webkit-text-size-adjust:100%}
+body{background:var(--canvas);touch-action:manipulation;-webkit-tap-highlight-color:transparent;
+  padding:calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(128px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left))}
+button{font-family:inherit;-webkit-user-select:none;user-select:none}
+h1{font:600 17px/1.2 Georgia,serif;color:var(--navy)}
+.lead{color:var(--muted);margin-top:4px;max-width:900px}
+.lead.wide{display:none}
+.hint{color:var(--muted);font-size:12px;margin-top:8px}
+
+/* seletor de direção (celular): o indicador desliza */
+.switch{position:sticky;top:calc(env(safe-area-inset-top) + 6px);z-index:60;display:grid;grid-template-columns:repeat(3,1fr);margin:10px 0 8px;padding:3px;border-radius:12px;background:#dfe5ee;box-shadow:0 0 0 6px var(--canvas)}
+.switch__pill{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/3);border-radius:9px;background:var(--surface);box-shadow:0 1px 3px rgba(0,26,61,.18);transition:transform 260ms var(--out)}
+.switch button{position:relative;height:40px;padding:0;border:0;background:none;font:700 12.5px/1 inherit;font-family:inherit;color:var(--muted);cursor:pointer;transition:color 140ms ease}
+.switch button[aria-selected=true]{color:var(--navy)}
+
+/* barra de ações: embaixo no celular, em cima na tela larga */
+.controls{position:fixed;left:0;right:0;bottom:0;z-index:70;display:grid;grid-template-columns:1fr auto;gap:8px;padding:8px calc(12px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));background:rgba(241,244,248,.94);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-top:1px solid var(--border)}
+.controls button{flex:none;height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--text);font:600 13px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer;transition:transform 120ms var(--out),background-color 120ms ease,color 120ms ease,border-color 120ms ease}
+.controls button:active{transform:scale(.97)}
+.controls button.primary{background:var(--navy);border-color:var(--navy);color:#fff}
+.controls button[aria-pressed=true]{background:var(--action-soft);border-color:var(--action);color:var(--action)}
+.acts{grid-column:1/-1;display:flex;gap:6px;min-width:0;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none;margin:0 -12px;padding:0 12px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}
+.acts::-webkit-scrollbar{display:none}
+.acts button{scroll-snap-align:start}
+.acts::after{content:"";flex:none;width:28px}
+
+.cols{display:block}
+.col{display:none}
+.col[data-on]{display:block}
+.col h2{display:none;font:700 15px/1.2 inherit;color:var(--navy);align-items:center;gap:8px}
+.col h2 small{font:600 11px/1 inherit;color:var(--action);background:var(--action-soft);padding:4px 7px;border-radius:99px}
+.col p.d{color:var(--muted);margin:0 0 8px;min-height:37px}
+.state{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);font-size:12px}
+.state dt{color:var(--muted)}.state dd{font-weight:600;font-variant-numeric:tabular-nums}
+.state .last dd{color:var(--action)}
+
+/* ===== app de exemplo ===== */
+.mock{position:relative;display:grid;grid-template-columns:clamp(132px,40%,176px) 1fr;height:clamp(350px,calc(100vh - 284px),520px);height:clamp(350px,calc(100dvh - 284px),520px);border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--surface);-webkit-user-select:none;user-select:none}
+.side{display:flex;flex-direction:column;border-right:1px solid var(--border);background:var(--soft);min-width:0}
+.tabs{position:relative;display:grid;grid-template-columns:repeat(3,1fr);margin:8px;padding:2px;border-radius:8px;background:#e6ebf2}
+.tabs__pill{position:absolute;top:2px;bottom:2px;left:2px;width:calc((100% - 4px)/3);border-radius:6px;background:var(--surface);box-shadow:0 1px 2px rgba(0,26,61,.14);transition:transform var(--move-d) var(--move-e)}
+.tabs button{position:relative;border:0;background:none;padding:0;font:600 9px/1 inherit;font-family:inherit;height:26px;color:var(--muted);cursor:pointer;white-space:nowrap;transition:color var(--fade-d) ease}
+.tabs button[aria-selected=true]{color:var(--navy)}
+.tabs .l{display:none}
+.list{position:relative;flex:1;overflow:hidden}
+.row{position:absolute;left:0;right:0;top:0;height:52px;display:flex;align-items:center;gap:8px;padding:0 8px;border-left:3px solid transparent;cursor:pointer;transition:transform var(--move-d) var(--move-e),opacity var(--exit-d) ease,background-color 140ms ease}
+.row[aria-current=true]{background:var(--action-soft);border-left-color:var(--action)}
+.row[hidden]{display:flex;opacity:0;pointer-events:none}
+.av{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font:700 11px/1 inherit;font-style:normal;color:#fff}
+.who{flex:1;min-width:0}.who b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who span{display:block;font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{flex:none;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--action);color:#fff;font:700 10px/17px inherit;text-align:center;overflow:hidden;font-variant-numeric:tabular-nums}
+.badge[data-n="0"]{visibility:hidden}
+.badge i{display:block;font-style:normal}
+.conv{display:flex;flex-direction:column;min-width:0;background:#eef2f7}
+.head{display:flex;align-items:center;gap:8px;height:46px;padding:0 10px;background:var(--surface);border-bottom:1px solid var(--border)}
+.head>div{min-width:0}
+.head b{display:block;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.head .status{display:block;font-size:10.5px;color:var(--muted);height:14px}
+.head .status[data-live]{color:var(--ok)}
+.head .gear{flex:none;margin-left:auto;width:36px;height:36px;border:0;border-radius:8px;background:none;color:var(--muted);cursor:pointer;display:grid;place-items:center;transition:transform 120ms var(--out)}
+.head .gear:active{transform:scale(.92)}
+.msgs{flex:1;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:10px}
+.inner{display:flex;flex-direction:column;gap:5px}
+.b{position:relative;max-width:84%;padding:6px 9px 5px;border-radius:10px 10px 10px 3px;background:var(--surface);align-self:flex-start;transform-origin:0 100%;box-shadow:0 1px 1px rgba(0,26,61,.08);cursor:pointer}
+.b.me{align-self:flex-end;background:var(--me);border-radius:10px 10px 3px 10px;transform-origin:100% 100%}
+.b .meta{display:inline-flex;align-items:center;gap:3px;margin-left:8px;font-size:9.5px;color:var(--muted);vertical-align:bottom;float:right;margin-top:4px}
+.tick{width:15px;height:10px;overflow:visible}.tick path{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.tick[data-s=read]{color:var(--action)}
+.thumb{display:block;width:128px;height:79px;border:0;padding:0;border-radius:7px;cursor:zoom-in;background:linear-gradient(135deg,#1d5fd6,#0b2e6b 60%,#f4b400)}
+.rx{position:absolute;left:8px;bottom:-9px;display:grid;place-items:center;height:19px;min-width:24px;padding:0 4px;border-radius:99px;background:var(--surface);border:1px solid var(--border);font-size:11px}
+.b:has(.rx){margin-bottom:8px}
+.composer{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--surface);border-top:1px solid var(--border)}
+.field{flex:1;min-width:0;height:36px;padding:0 12px;border:1px solid var(--border);border-radius:18px;display:flex;align-items:center;color:var(--muted);overflow:hidden;white-space:nowrap}
+.field[data-has]{color:var(--text)}
+.send{position:relative;flex:none;width:36px;height:36px;border:0;border-radius:50%;background:var(--action);color:#fff;cursor:pointer;display:grid;place-items:center;transition:transform 120ms var(--out)}
+.send:active{transform:scale(.92)}
+/* troca microfone ↔ enviar: transição (interrompível), com desfoque que esconde a troca */
+.send svg{grid-area:1/1;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transition:opacity var(--fade-d) ease,transform var(--detail-d) var(--detail-e),filter var(--fade-d) ease}
+.send:not([data-send]) .i-send,.send[data-send] .i-mic{opacity:0;transform:scale(var(--swap-scale)) rotate(var(--swap-rot));filter:blur(var(--blur));transition-duration:var(--exit-d);transition-timing-function:ease}
+
+/* menu da mensagem: cresce do ponto do toque */
+.menu{position:absolute;z-index:5;width:172px;padding:4px;border-radius:10px;background:var(--surface);border:1px solid var(--border);box-shadow:0 8px 24px rgba(0,26,61,.16);opacity:0;pointer-events:none;transform:scale(var(--menu-scale));transition:opacity var(--exit-d) ease,transform var(--exit-d) ease}
+.menu[data-open]{opacity:1;pointer-events:auto;transform:none;transition:opacity var(--fade-d) ease,transform var(--fast-d) var(--fast-e)}
+.menu .rxrow{display:flex;justify-content:space-between;padding:2px 2px 4px;border-bottom:1px solid var(--border);margin-bottom:4px}
+.menu .rxrow button{width:30px;height:30px;padding:0;border:0;background:none;border-radius:50%;font-size:16px;cursor:pointer;transition:transform 140ms var(--out)}
+.menu .rxrow button:active{transform:scale(.88)}
+.menu .it{display:block;width:100%;text-align:left;border:0;background:none;font:500 12.5px/1 inherit;font-family:inherit;height:32px;padding:0 8px;border-radius:6px;cursor:pointer;color:var(--text)}
+.menu .it:active{background:var(--soft)}
+
+/* modal: transição por classe, então fechar no meio volta de onde está */
+.scrim{position:absolute;inset:0;z-index:8;background:rgba(0,26,61,.38);opacity:0;pointer-events:none;transition:opacity var(--exit-d) ease}
+.modal{position:absolute;z-index:9;left:50%;top:50%;translate:-50% -50%;width:min(270px,calc(100% - 28px));padding:16px;border-radius:14px;background:var(--surface);box-shadow:0 18px 50px rgba(0,26,61,.28);opacity:0;pointer-events:none;transform:translateY(var(--modal-y)) scale(var(--modal-scale));filter:blur(var(--blur));transition:opacity var(--exit-d) ease,transform var(--exit-d) var(--out),filter var(--exit-d) ease}
+.mock[data-modal] .scrim{opacity:1;pointer-events:auto;transition-duration:var(--std-d)}
+.mock[data-modal] .modal{opacity:1;pointer-events:auto;transform:none;filter:none;transition:opacity var(--fade-d) ease,transform var(--std-d) var(--std-e),filter var(--fade-d) ease}
+.modal h3{font:700 14px/1.2 inherit;color:var(--navy)}
+.modal .line{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--border);font-size:12px}
+.modal .sw{width:30px;height:18px;border-radius:9px;background:var(--action);position:relative}.modal .sw::after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}
+.modal .ok{margin-top:14px;width:100%;height:40px;border:0;border-radius:8px;background:var(--navy);color:#fff;font:600 13px/1 inherit;font-family:inherit;cursor:pointer;transition:transform 120ms var(--out)}
+.modal .ok:active{transform:scale(.97)}
+/* cascata das linhas do modal (só onde a direção pede); ao fechar, as linhas somem junto com o painel */
+.modal .line,.modal .ok{opacity:var(--stag-o);transform:translateY(var(--stag-y));transition:opacity 0s var(--exit-d),transform 0s var(--exit-d)}
+.mock[data-modal] .modal .line,.mock[data-modal] .modal .ok{opacity:1;transform:none;transition:opacity var(--fade-d) ease calc(var(--i)*var(--stagger)),transform var(--std-d) var(--std-e) calc(var(--i)*var(--stagger))}
+.mock[data-modal] .modal .ok:active{transform:scale(.97)}
+
+/* avisos: pilha que se reacomoda por transição */
+.toasts{position:absolute;z-index:10;top:10px;left:0;right:0;height:0;pointer-events:none}
+.toast{position:absolute;left:50%;top:0;translate:-50% 0;width:min(210px,calc(100% - 40px));padding:8px 12px;border-radius:10px;background:var(--navy);color:#fff;font-size:12px;text-align:center;box-shadow:0 8px 22px rgba(0,26,61,.26);transition:transform var(--move-d) var(--move-e),opacity var(--fade-d) ease}
+
+/* visualizador */
+.vscrim{position:absolute;inset:0;z-index:12;background:rgba(0,18,43,.92);opacity:0;pointer-events:none;cursor:zoom-out}
+.big{position:absolute;z-index:13;display:none;transform-origin:0 0;border-radius:8px;cursor:zoom-out;background:linear-gradient(135deg,#1d5fd6,#0b2e6b 60%,#f4b400)}
+
+@media (hover:hover){
+  .row:hover{background:#eaf0f8;transition:transform var(--move-d) var(--move-e),opacity var(--exit-d) ease,background-color 0s}
+  .head .gear:hover,.menu .it:hover,.menu .rxrow button:hover{background:var(--soft)}
+  .menu .rxrow button:hover{transform:scale(1.18)}
+  .controls button:not(.primary):not([aria-pressed=true]):hover{background:var(--soft)}
+}
+
+/* ===== tela larga: as três lado a lado ===== */
+@media (min-width:1100px){
+  body{padding:20px 20px 28px}
+  h1{font-size:20px}
+  .lead.wide{display:block}.switch,.hint{display:none}
+  .controls{position:sticky;top:0;bottom:auto;display:flex;flex-wrap:wrap;gap:6px;margin:14px -20px 16px;padding:10px 20px;border-top:0;border-bottom:1px solid var(--border)}
+  .controls button{height:32px;padding:0 12px;border-radius:8px;font-size:12px}
+  .controls .slow{order:2;margin-left:auto}
+  .acts{display:contents}
+  .acts::after{content:none}
+  .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+  .col{display:block}
+  .col h2{display:flex}
+  .col p.d{margin:4px 0 10px}
+  .mock{grid-template-columns:176px 1fr;height:500px}
+  .tabs .l{display:inline}.tabs .s{display:none}.tabs button{font-size:10px}
+  .b{max-width:78%}
+  .thumb{width:150px;height:92px}
+}
+</style>
+</head>
+<body>
+<h1>Movimento do Inbox: três direções</h1>
+<p class="lead wide">Cada botão roda a mesma ação nas três colunas ao mesmo tempo. Também dá para clicar dentro de cada uma: conversa na lista, abas, engrenagem, um balão (menu e reação), a foto e o botão de enviar. Clique duas vezes rápido na engrenagem para ver a interrupção.</p>
+
+<div class="switch" role="tablist" aria-label="Direção">
+  <i class="switch__pill"></i>
+  <button role="tab" data-v="a">A · Precisa</button>
+  <button role="tab" data-v="b">B · Viva</button>
+  <button role="tab" data-v="c">C · Expressiva</button>
+</div>
+
+<nav class="controls" aria-label="Ações">
+  <button class="primary" data-act="demo">▶ Demonstração</button>
+  <button class="slow" data-toggle="slow" aria-pressed="false">Câmera lenta 4×</button>
+  <div class="acts">
+    <button data-act="send">Enviar</button>
+    <button data-act="recv">Receber</button>
+    <button data-act="other">Outra conversa</button>
+    <button data-act="switchChat">Trocar de conversa</button>
+    <button data-act="menu">Menu e reação</button>
+    <button data-act="tabs">Abas</button>
+    <button data-act="modal">Configurações</button>
+    <button data-act="toast">Aviso</button>
+    <button data-act="image">Abrir imagem</button>
+  </div>
+</nav>
+
+<main class="cols" id="cols"></main>
+
+<template id="tpl">
+  <section class="col">
+    <h2></h2>
+    <p class="d"></p>
+    <div class="mock">
+      <div class="side">
+        <div class="tabs" role="tablist"><i class="tabs__pill"></i><button aria-selected="true">Todas</button><button><span class="l">Não lidas</span><span class="s">Novas</span></button><button>Grupos</button></div>
+        <div class="list"></div>
+      </div>
+      <div class="conv">
+        <div class="head"><i class="av" style="background:#1d5fd6">MA</i><div><b class="name">Mariana Alves</b><span class="status">online</span></div>
+          <button class="gear" aria-label="Configurações"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg></button></div>
+        <div class="msgs"><div class="inner"></div></div>
+        <div class="composer"><div class="field">Mensagem</div>
+          <button class="send" aria-label="Enviar"><svg class="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><svg class="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7z"/></svg></button></div>
+      </div>
+      <div class="menu"><div class="rxrow"><button>👍</button><button>❤️</button><button>😂</button><button>😮</button><button>🙏</button></div><button class="it">Responder</button><button class="it">Copiar</button><button class="it">Encaminhar</button><button class="it">Favoritar</button></div>
+      <div class="scrim"></div>
+      <div class="modal"><h3>Configurações</h3><div class="line" style="--i:0">Notificações<i class="sw"></i></div><div class="line" style="--i:1">Sons<i class="sw"></i></div><div class="line" style="--i:2">Enter envia<i class="sw"></i></div><button class="ok" style="--i:3">Fechar</button></div>
+      <div class="toasts"></div>
+      <div class="vscrim"></div><div class="big"></div>
+    </div>
+    <p class="hint">Ao trocar de direção, a última ação repete sozinha. Dentro do app também dá para tocar: conversa, abas, engrenagem, balão e foto.</p>
+    <dl class="state"></dl>
+  </section>
+</template>
+
+<script>
+// ---------- mola → linear() ----------
+// d = duração percebida (ms), bounce 0 = sem passar do ponto. Mesma ideia do "duration + bounce" da Apple.
+const LINEAR_OK = typeof CSS !== "undefined" && CSS.supports("transition-timing-function", "linear(0, 1)");
+function spring(d, bounce = 0) {
+  const label = `mola ${d} ms${bounce ? `, quique ${Math.round(bounce * 100)}%` : ", sem quique"}`;
+  // Navegador antigo sem linear(): curva parecida, que também passa do ponto quando há quique.
+  if (!LINEAR_OK) return { e: bounce ? `cubic-bezier(.34,${(1 + bounce * 1.7).toFixed(2)},.64,1)` : "cubic-bezier(.22,1,.36,1)", d: Math.round(d * 1.35), label };
+  const w0 = 2 * Math.PI / (d / 1000), z = 1 - bounce;
+  const x = (t) => {
+    if (z >= 1) return 1 - (1 + w0 * t) * Math.exp(-w0 * t);
+    const wd = w0 * Math.sqrt(1 - z * z);
+    return 1 - Math.exp(-z * w0 * t) * (Math.cos(wd * t) + (z * w0 / wd) * Math.sin(wd * t));
+  };
+  let T = d / 1000;
+  for (let t = 0; t < 3; t += 0.004) if (Math.abs(1 - x(t)) > 0.002) T = t + 0.004;
+  const n = Math.max(14, Math.round(T / 0.02));
+  const pts = Array.from({ length: n + 1 }, (_, i) => +x(T * i / n).toFixed(4));
+  pts[0] = 0; pts[n] = 1;
+  return { e: `linear(${pts.join(",")})`, d: Math.round(T * 1000), label };
+}
+const curve = (d, e = "cubic-bezier(.23,1,.32,1)") => ({ e, d, label: `curva ${d} ms` });
+
+// ---------- as três direções ----------
+const V = {
+  a: {
+    name: "A · Precisa", tag: "mais seca",
+    desc: "Tudo curto e direto, nada passa do ponto. Trocar de conversa é instantâneo. É o de hoje, mais rápido e uniforme.",
+    fast: curve(120), std: curve(160), move: curve(200), detail: curve(160), bub: curve(160), exit: 100, fade: 100,
+    bubble: { from: "translateY(6px)", blur: 0 }, blur: 0, stagger: 0, rxStagger: 0, chat: "instant", toast: "list",
+    swap: { scale: .8, rot: "0deg" }, menuScale: .98, modal: { scale: .98, y: "0px" }, tick: "fade", badge: "swap",
+  },
+  b: {
+    name: "B · Viva", tag: "recomendada",
+    desc: "Molas sem quique no que se move e quique leve só no detalhe (reação, contador, enviar). Desfoque curto nas trocas.",
+    fast: spring(150), std: spring(240), move: spring(300), detail: spring(340, .28), bub: spring(280, .1), exit: 130, fade: 110,
+    bubble: { from: "translateY(10px) scale(.94)", blur: 3 }, blur: 3, stagger: 0, rxStagger: 22, chat: "fade", toast: "stack",
+    swap: { scale: .5, rot: "-35deg" }, menuScale: .94, modal: { scale: .96, y: "6px" }, tick: "draw", badge: "roll",
+  },
+  c: {
+    name: "C · Expressiva", tag: "mais presença",
+    desc: "Quique e cascata em quase tudo, percursos maiores. Chama atenção, mas cansa em quem responde o dia inteiro.",
+    fast: spring(220, .18), std: spring(360, .24), move: spring(420, .22), detail: spring(460, .45), bub: spring(440, .38), exit: 170, fade: 170,
+    bubble: { from: "translateY(22px) scale(.7)", blur: 6 }, blur: 6, stagger: 38, rxStagger: 40, chat: "cascade", toast: "stack",
+    swap: { scale: .2, rot: "-90deg" }, menuScale: .8, modal: { scale: .86, y: "18px" }, tick: "draw", badge: "roll",
+  },
+};
+
+let SLOW = 1;
+const ms = (n) => Math.round(n * SLOW);
+const wait = (n) => new Promise((r) => setTimeout(r, ms(n)));
+const PEOPLE = [["MA", "Mariana Alves", "#1d5fd6"], ["CS", "Carlos Souza", "#0f766e"], ["JP", "João Pedro", "#b45309"], ["FL", "Fernanda Lima", "#7c3aed"], ["EQ", "Equipe Operação", "#be123c", 1], ["RT", "Rafael Torres", "#475569"]];
+const TEXTS = ["Bom dia! Confirmado para 14h.", "Pode mandar a cotação?", "Cheguei no aeroporto.", "Perfeito, combinado.", "Qual o valor para Guarulhos?", "Obrigada!", "O motorista já saiu?", "Segue o voucher."];
+const TICKS = { sent: "M1 5.5l3 3 6-7", read: "M1 5.5l3 3 6-7M6.5 8.5l1 .9 6-7.4" };
+const CHAT_LABEL = { instant: "instantâneo", fade: "110 ms, esmaece", cascade: "cascata de balões" };
+
+class Mock {
+  constructor(key) {
+    this.k = key; this.v = V[key];
+    const n = document.getElementById("tpl").content.cloneNode(true);
+    this.col = n.querySelector(".col"); this.el = n.querySelector(".mock");
+    this.col.querySelector("h2").innerHTML = `${this.v.name} <small>${this.v.tag}</small>`;
+    this.col.querySelector(".d").textContent = this.v.desc;
+    this.$ = (s) => this.el.querySelector(s);
+    this.inner = this.$(".inner"); this.list = this.$(".list");
+    this.order = PEOPLE.map((_, i) => i); this.cur = 0; this.unread = PEOPLE.map(() => 0); this.tab = 0; this.n = 0; this.toastsArr = [];
+    this.rows = PEOPLE.map(([ini, name, color], i) => {
+      const r = document.createElement("div"); r.className = "row";
+      r.innerHTML = `<i class="av" style="background:${color}">${ini}</i><div class="who"><b>${name}</b><span>${TEXTS[i % TEXTS.length]}</span></div><i class="badge" data-n="0"><i>0</i></i>`;
+      r.onclick = () => this.open(i); this.list.append(r); return r;
+    });
+    [...this.$(".tabs").querySelectorAll("button")].forEach((b, i) => (b.onclick = () => this.setTab(i)));
+    this.$(".gear").onclick = () => this.modal();
+    this.$(".scrim").onclick = this.$(".modal .ok").onclick = () => this.modal(false);
+    this.$(".send").onclick = () => this.send();
+    this.el.addEventListener("click", (e) => {
+      const b = e.target.closest(".b");
+      if (e.target.closest(".thumb")) return this.image();
+      if (b && !e.target.closest(".menu")) { e.stopPropagation(); return this.openMenu(b, e); }
+      if (!e.target.closest(".menu")) this.closeMenu();
+    });
+    [...this.$(".menu .rxrow").children].forEach((b) => (b.onclick = () => this.react(b.textContent)));
+    [...this.$(".menu").querySelectorAll(".it")].forEach((b) => (b.onclick = () => { this.closeMenu(); this.toast("Mensagem copiada"); }));
+    this.vars(); this.fill(); this.place(); this.report("pronto", "");
+    document.getElementById("cols").append(n);
+  }
+  get shown() { return this.el.offsetParent !== null; }
+  // variáveis de CSS desta direção (as transições por classe leem daqui)
+  vars() {
+    const v = this.v, s = this.el.style, set = (k, x) => s.setProperty(k, x);
+    for (const k of ["fast", "std", "move", "detail"]) { set(`--${k}-d`, ms(v[k].d) + "ms"); set(`--${k}-e`, v[k].e); }
+    set("--exit-d", ms(v.exit) + "ms"); set("--fade-d", ms(v.fade) + "ms"); set("--blur", v.blur + "px"); set("--stagger", ms(v.stagger) + "ms");
+    set("--swap-scale", v.swap.scale); set("--swap-rot", v.swap.rot); set("--menu-scale", v.menuScale);
+    set("--modal-scale", v.modal.scale); set("--modal-y", v.modal.y); set("--stag-y", v.stagger ? "10px" : "0px"); set("--stag-o", v.stagger ? 0 : 1);
+  }
+  report(action, how) {
+    const v = this.v;
+    this.col.querySelector(".state").innerHTML =
+      `<div class="last" style="display:contents"><dt>Última ação</dt><dd>${action}${how ? " · " + how : ""}</dd></div>` +
+      `<dt>Menus e seletores</dt><dd>${v.fast.label}</dd><dt>Painéis e modais</dt><dd>${v.std.label}</dd><dt>Lista, balão, imagem</dt><dd>${v.move.label}</dd>` +
+      `<dt>Detalhes</dt><dd>${v.detail.label}</dd><dt>Saída</dt><dd>${v.exit} ms</dd><dt>Trocar de conversa</dt><dd>${CHAT_LABEL[v.chat]}</dd>`;
+  }
+  anim(el, frames, t, extra = {}) { return el.animate(frames, { duration: ms(t.d), easing: t.e, ...extra }); }
+
+  // ----- lista -----
+  visible(i) { return this.tab === 0 || (this.tab === 1 && this.unread[i] > 0) || (this.tab === 2 && !!PEOPLE[i][3]); }
+  place() {
+    let p = 0;
+    for (const i of this.order) {
+      const r = this.rows[i], on = this.visible(i);
+      r.hidden = !on; r.style.transform = `translateY(${p * 52}px)`; r.setAttribute("aria-current", i === this.cur);
+      if (on) p++;
+    }
+  }
+  toTop(i) { this.order = [i, ...this.order.filter((x) => x !== i)]; this.rows.forEach((r) => (r.style.zIndex = 0)); this.rows[i].style.zIndex = 1; this.place(); }
+  setBadge(i, n) {
+    const b = this.rows[i].querySelector(".badge"), was = +b.dataset.n; this.unread[i] = n; b.dataset.n = n;
+    if (!n) return;
+    if (this.v.badge === "roll" && was) {       // o número antigo sobe e sai, o novo entra por baixo
+      const old = b.firstElementChild, neu = document.createElement("i"); neu.textContent = n; b.append(neu);
+      const a = this.anim(old, [{ transform: "none" }, { transform: "translateY(-100%)" }], this.v.fast);
+      this.anim(neu, [{ transform: "translateY(0)" }, { transform: "translateY(-100%)" }], this.v.fast);
+      a.onfinish = () => old.remove();
+    } else b.firstElementChild.textContent = n;
+    if (!was || this.v.badge === "swap") this.anim(b, [{ transform: `scale(${this.k === "a" ? .85 : .4})` }, { transform: "none" }], this.v.detail);
+  }
+  setTab(i) {
+    this.tab = i; this.$(".tabs__pill").style.transform = `translateX(${i * 100}%)`;
+    [...this.$(".tabs").querySelectorAll("button")].forEach((b, j) => b.setAttribute("aria-selected", j === i));
+    this.place(); this.report("Aba " + ["Todas", "Não lidas", "Grupos"][i], this.v.move.label);
+  }
+  tabs() { this.setTab((this.tab + 1) % 3); }
+
+  // ----- conversa -----
+  bubble(me, opt = {}) {
+    const b = document.createElement("div"); b.className = "b" + (me ? " me" : "");
+    const t = opt.text ?? TEXTS[this.n++ % TEXTS.length];
+    b.innerHTML = (opt.photo ? `<button class="thumb" aria-label="Abrir imagem"></button>` : t) + `<span class="meta">14:${String(10 + (this.n % 49)).padStart(2, "0")}${me ? `<svg class="tick" viewBox="0 0 15 10" data-s="${opt.tick || "sent"}"><path d="${TICKS[opt.tick || "sent"]}"/></svg>` : ""}</span>`;
+    b.dataset.text = opt.photo ? "Foto" : t; return b;
+  }
+  fill() { this.inner.replaceChildren(this.bubble(false), this.bubble(true, { tick: "read" }), this.bubble(false, { photo: true }), this.bubble(true, { tick: "read" })); }
+  add(me, opt) {
+    const b = this.bubble(me, opt), v = this.v; this.inner.append(b);
+    // as anteriores sobem; se já vinham subindo, continuam de onde estão (não reiniciam)
+    const cur = new DOMMatrixReadOnly(getComputedStyle(this.inner).transform).m42;
+    this.inner.getAnimations().forEach((a) => a.cancel());
+    const h = b.offsetHeight + 5;
+    this.anim(this.inner, [{ transform: `translateY(${h + cur}px)` }, { transform: "none" }], v.move);
+    this.anim(b, [{ opacity: 0, transform: v.bubble.from, filter: `blur(${v.bubble.blur}px)` }, { opacity: 1, filter: "blur(0)", offset: .45 }, { opacity: 1, transform: "none", filter: "blur(0)" }], v.bub);
+    while (this.inner.children.length > 7) this.inner.firstChild.remove();
+    this.rows[this.cur].querySelector(".who span").textContent = b.dataset.text; this.toTop(this.cur);
+    return b;
+  }
+  setTick(b, s) {
+    const svg = b.querySelector(".tick"); if (!svg) return; const p = svg.firstElementChild;
+    svg.dataset.s = s; p.setAttribute("d", TICKS[s]);
+    if (this.v.tick === "draw") { const len = p.getTotalLength(); p.style.strokeDasharray = len; this.anim(p, [{ strokeDashoffset: len }, { strokeDashoffset: 0 }], this.v.std); }
+    else this.anim(svg, [{ opacity: .3 }, { opacity: 1 }], this.v.fast);
+    if (this.k === "c") this.anim(svg, [{ transform: "scale(.5)" }, { transform: "none" }], this.v.detail);
+  }
+  async send() {
+    const f = this.$(".field"), btn = this.$(".send"), text = TEXTS[this.n % TEXTS.length];
+    if (this.typing) return; this.typing = true;
+    f.dataset.has = ""; btn.dataset.send = "";
+    for (let i = 1; i <= text.length; i += 3) { f.textContent = text.slice(0, i); await new Promise((r) => setTimeout(r, 14)); }
+    f.textContent = text; await wait(220);
+    const b = this.add(true); f.textContent = "Mensagem"; delete f.dataset.has; delete btn.dataset.send; this.typing = false;
+    this.report("Enviar", this.v.move.label);
+    await wait(900); this.setTick(b, "read");
+  }
+  async recv(opt) {
+    const s = this.$(".status"), swap = (txt, live) => { s.textContent = txt; s.toggleAttribute("data-live", live); if (this.k !== "a") this.anim(s, [{ opacity: 0, transform: "translateY(4px)", filter: `blur(${this.v.blur}px)` }, { opacity: 1, transform: "none", filter: "blur(0)" }], this.v.fast); };
+    swap("digitando…", true); await wait(800); swap("online", false);
+    this.add(false, opt); this.report("Receber", this.v.move.label);
+  }
+  other() {
+    const i = this.order.find((x) => x !== this.cur && x !== this.order[0]) ?? this.order[1];
+    this.rows[i].querySelector(".who span").textContent = TEXTS[this.n++ % TEXTS.length];
+    this.setBadge(i, this.unread[i] + 1); this.toTop(i); this.report("Mensagem em outra conversa", this.v.move.label);
+  }
+  open(i) {
+    if (i === this.cur) return; this.cur = i; this.setBadge(i, 0); this.closeMenu();
+    const [ini, name, color] = PEOPLE[i], av = this.$(".head .av");
+    av.textContent = ini; av.style.background = color; this.$(".name").textContent = name; this.place();
+    this.inner.getAnimations().forEach((a) => a.cancel()); this.fill();
+    const kids = [...this.inner.children], mode = this.v.chat;
+    if (mode === "fade") this.anim(this.inner, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], curve(110));
+    if (mode === "cascade") kids.forEach((b, j) => this.anim(b, [{ opacity: 0, transform: "translateY(16px) scale(.9)" }, { opacity: 1, transform: "none" }], this.v.std, { delay: ms(j * 45), fill: "backwards" }));
+    this.report("Trocar de conversa", { instant: "instantâneo", fade: "110 ms", cascade: "cascata 45 ms" }[mode]);
+  }
+  switchChat() { const vis = this.order.filter((i) => this.visible(i)); this.open(vis[(vis.indexOf(this.cur) + 1) % vis.length] ?? this.order[0]); }
+
+  // ----- menu e reação -----
+  openMenu(b, e) {
+    const m = this.$(".menu"), box = this.el.getBoundingClientRect(), r = b.getBoundingClientRect();
+    const px = (e ? e.clientX : r.left + 30) - box.left, py = (e ? e.clientY : r.top + r.height / 2) - box.top;
+    const x = Math.max(6, Math.min(px, box.width - 178)), y = Math.max(6, Math.min(py, box.height - 190));
+    Object.assign(m.style, { left: x + "px", top: y + "px", transformOrigin: `${px - x}px ${py - y}px` });
+    this.menuFor = b; m.dataset.open = "";
+    const st = this.v.rxStagger;
+    if (st) [...m.querySelectorAll(".rxrow button")].forEach((btn, i) => this.anim(btn, [{ opacity: 0, transform: "translateY(8px) scale(.5)" }, { opacity: 1, transform: "none" }], this.v.detail, { delay: ms(40 + i * st), fill: "backwards" }));
+    if (this.v.stagger) [...m.querySelectorAll(".it")].forEach((it, i) => this.anim(it, [{ opacity: 0, transform: "translateX(-8px)" }, { opacity: 1, transform: "none" }], this.v.fast, { delay: ms(80 + i * this.v.stagger), fill: "backwards" }));
+    this.report("Menu da mensagem", this.v.fast.label + ", cresce do toque");
+  }
+  closeMenu() { delete this.$(".menu").dataset.open; }
+  react(emoji) {
+    const b = this.menuFor; this.closeMenu(); if (!b) return;
+    b.querySelector(".rx")?.remove();
+    const rx = document.createElement("span"); rx.className = "rx"; rx.textContent = emoji; b.append(rx);
+    this.anim(rx, [{ opacity: 0, transform: `scale(${this.k === "a" ? .8 : .3})` }, { opacity: 1, offset: .3 }, { transform: "none" }], this.v.detail);
+    this.report("Reação", this.v.detail.label);
+  }
+  async menu() { const b = [...this.inner.querySelectorAll(".b:not(.me)")].pop(); if (!b) return; this.openMenu(b); await wait(1100); if (this.$(".menu").hasAttribute("data-open")) this.react("❤️"); }
+
+  // ----- modal, avisos, imagem -----
+  modal(on = !this.el.hasAttribute("data-modal")) { this.el.toggleAttribute("data-modal", on); this.report(on ? "Abrir Configurações" : "Fechar Configurações", on ? this.v.std.label : this.v.exit + " ms"); }
+  layoutToasts() {
+    const stack = this.v.toast === "stack";
+    this.toastsArr.forEach((t, i) => {       // 0 = o mais novo, na frente
+      t.style.zIndex = 10 - i;
+      t.style.transform = stack ? `translateY(${i * 9}px) scale(${1 - i * .06})` : `translateY(${i * 40}px)`;
+      t.style.opacity = stack ? (i > 2 ? 0 : 1 - i * .18) : 1;
+    });
+  }
+  toast(text = ["Mensagem copiada", "Conversa arquivada", "Contato salvo"][this.n++ % 3]) {
+    const t = document.createElement("div"); t.className = "toast"; t.textContent = text;
+    t.style.transform = "translateY(-140%)"; t.style.opacity = 0; this.$(".toasts").prepend(t);
+    this.toastsArr.unshift(t); t.offsetHeight; this.layoutToasts();
+    setTimeout(() => {
+      this.toastsArr = this.toastsArr.filter((x) => x !== t);
+      t.style.transitionDuration = ms(this.v.exit) + "ms"; t.style.transitionTimingFunction = "ease"; t.style.opacity = 0; t.style.transform += " translateY(-12px)";
+      setTimeout(() => t.remove(), ms(this.v.exit) + 40); this.layoutToasts();
+    }, ms(2600));
+    this.report("Aviso", this.v.toast === "stack" ? "pilha que se reacomoda" : "lista que se reacomoda");
+  }
+  image() {
+    const t = this.inner.querySelector(".thumb"), big = this.$(".big"), sc = this.$(".vscrim");
+    if (!this.shown) return;
+    if (this.viewing) return this.closeImage?.();
+    if (!t) return this.report("Abrir imagem", "esta conversa não tem foto na tela");
+    this.viewing = true;
+    const box = this.el.getBoundingClientRect(), r = t.getBoundingClientRect(), W = box.width - 48, H = W * r.height / r.width, L = 24, T = (box.height - H) / 2;
+    Object.assign(big.style, { display: "block", width: W + "px", height: H + "px", left: L + "px", top: T + "px" });
+    const from = { transform: `translate(${r.left - box.left - L}px,${r.top - box.top - T}px) scale(${r.width / W},${r.height / H})` };
+    t.style.visibility = "hidden"; sc.style.pointerEvents = "auto";
+    sc.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms(this.v.std.d), fill: "forwards" });
+    const fly = this.anim(big, [from, { transform: "none" }], this.v.move);
+    this.report("Abrir imagem", this.v.move.label + ", sai da miniatura");
+    const close = () => {
+      sc.onclick = big.onclick = null; sc.style.pointerEvents = "none"; this.closeImage = null;
+      // volta de onde estiver, mesmo no meio do voo
+      const now = getComputedStyle(big).transform; fly.cancel();
+      sc.animate([{ opacity: getComputedStyle(sc).opacity }, { opacity: 0 }], { duration: ms(this.v.exit), fill: "forwards" });
+      const back = big.animate([{ transform: now }, from], { duration: ms(this.k === "a" ? 150 : this.k === "b" ? 220 : 300), easing: "cubic-bezier(.32,.72,0,1)", fill: "forwards" });
+      back.onfinish = () => { back.cancel(); big.style.display = "none"; t.style.visibility = ""; this.viewing = false; };
+      this.report("Fechar imagem", "volta para a miniatura");
+    };
+    sc.onclick = big.onclick = close; this.closeImage = close;
+  }
+  async demo() {
+    if (this.demoing) return; this.demoing = true;
+    const steps = [
+      [() => this.recv(), 500], [() => this.send(), 300], [() => this.other(), 900], [() => this.other(), 1000], [() => this.menu(), 700],
+      [() => this.tabs(), 900], [() => this.tabs(), 900], [() => this.tabs(), 700], [() => this.switchChat(), 1000], [() => this.switchChat(), 900],
+      [() => this.modal(true), 1300], [() => this.modal(false), 500], [() => this.toast(), 450], [() => this.toast(), 450], [() => this.toast(), 1200],
+      [() => this.open(0), 700], [() => this.image(), 1400], [() => this.closeImage?.(), 600], [() => this.send(), 0],
+    ];
+    for (const [fn, pause] of steps) { if (!this.shown) break; await fn(); await wait(pause); }
+    this.demoing = false;
+  }
+}
+
+const mocks = ["a", "b", "c"].map((k) => new Mock(k));
+const byKey = Object.fromEntries(mocks.map((m) => [m.k, m]));
+let lastAct = null;
+
+// seletor de direção (só aparece em tela estreita)
+const sw = document.querySelector(".switch"), swBtns = [...sw.querySelectorAll("button")];
+function pick(k, replay) {
+  mocks.forEach((m) => m.col.toggleAttribute("data-on", m.k === k));
+  swBtns.forEach((b, i) => { const on = b.dataset.v === k; b.setAttribute("aria-selected", on); if (on) sw.querySelector(".switch__pill").style.transform = `translateX(${i * 100}%)`; });
+  if (replay && lastAct && lastAct !== "demo") setTimeout(() => byKey[k].shown && byKey[k][lastAct](), 360);
+}
+swBtns.forEach((b) => (b.onclick = () => pick(b.dataset.v, true)));
+pick("b", false);
+
+document.querySelector(".controls").addEventListener("click", (e) => {
+  const btn = e.target.closest("button"); if (!btn) return;
+  if (btn.dataset.toggle === "slow") {
+    const on = btn.getAttribute("aria-pressed") !== "true"; btn.setAttribute("aria-pressed", on);
+    SLOW = on ? 4 : 1; mocks.forEach((m) => m.vars()); return;
+  }
+  const act = btn.dataset.act; if (!act) return;
+  lastAct = act; mocks.filter((m) => m.shown).forEach((m) => m[act]());
+});
+window.__mocks = mocks;
+</script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+# Movimento expressivo (sistema único de animações)
+
+- Objetivo: todas as animações do Inbox num sistema único de movimento, moderno e calibrado pela frequência de uso
+- Pronto quando: roteiro de animações verde no PR, com vídeo de antes e depois nos 3 estilos, e o Renan sentiu no app pelo instalador do PR
+- Fora do escopo: layout, cor, texto, sons, componentes do Design System (`ui/ds/`), popup de atualização e instalador
+- Nível: 2 (várias telas, questão de gosto)
+- Etapa: 5 de 7 Construir
+- Próximo passo: tarefa 1 (base de movimento) · sozinho
+- Branch e PR: claude/determined-allen-9iqzvx (da `main`) · ainda não
+- Protótipo: C · Expressiva, escolhida em 24/12/2026 (`prototipos/tres-direcoes.html`, que guarda as três para comparação)
+- Go: 24/12/2026 19:58 por Renan (clique no card)
+- PROD: ainda não
+- Atualizado: 24/12/2026 19:58
+
+## Decisões
+| Data | Decisão | Por quê | Quem decidiu |
+|---|---|---|---|
+| 24/12/2026 | Contrato confirmado; nada específico incomoda hoje, o pedido é "o melhor que der" | Respostas no card | Renan |
+| 24/12/2026 | Direção C · Expressiva (quique e cascata em quase tudo, percursos maiores) | Escolha no card, depois de ver o protótipo no celular. A recomendação era a B; o risco dito foi cansar em quem responde o dia inteiro | Renan |
+| 24/12/2026 | Refazer o sistema e reaplicar em todas as telas, em vez de reescrever cada animação do zero | A base do #174 já usa só `transform`/`opacity`, saída mais curta e "Reduzir animações"; o que faltava era vocabulário único (hoje ~50 keyframes, 5 esmaeceres iguais, dois conjuntos de duração) | Claude |
+| 24/12/2026 | Molas geradas por função (`spring(ms, quique)` → `linear()`), com curva substituta para motor sem `linear()` | Uma tabela de fichas vira a única fonte; trocar a intensidade depois é trocar a tabela | Claude |
+| 24/12/2026 | Desfoque só em coisa pequena; painel, modal e imagem não desfocam | `filter: blur()` em área grande pesa sem placa de vídeo (CI) e no WebKitGTK | Claude (assumido) |
+| 24/12/2026 | Trocar de conversa em sequência rápida (menos de 600 ms) não anima | É a ação mais repetida do dia; cascata a cada seta do teclado vira espera | Claude (assumido) |
+| 24/12/2026 | Um PR só, mesmo acima de ~600 linhas | Fatiar deixaria o app publicado com duas linguagens de movimento misturadas; a sessão só pode subir uma branch | Claude |
+| 24/12/2026 | Sem biblioteca e sem View Transitions (mantido do #174) | Mesmos motivos: peso, WebKitGTK e bloqueio de clique | Claude |
+
+## Antes (24/12/2026, código da `main` em 82c1edb)
+Roteiro `.claude/skills/verificar-interface/animacoes.mjs --so-medir` no build de produção: 21 cenas ok, quadro mais longo 83 ms (enviar, gravando vídeo), p95 17 ms. Vídeo em `.verificacao/2026-12-24-movimento/antes/` (fora do git); prints do meio de cada movimento em `prints/antes-*.png`.
+Hoje: entrada 260 ms e saída 190 ms com curva fixa; mola (~9% de passagem) só em contador, reação, enviar e tique; abrir conversa esmaece 260 ms; menus sobem 2 a 4 px sem origem; avisos não se reacomodam; abas trocam secas; bandeja de anexos e gravação saem secas.
+
+## Tarefas e provas
+| # | Tarefa | Depende de | Cenários (IDs da spec) | Modelo | Feita |
+|---|---|---|---|---|---|
+| 1 | Base: `spring()` e tabela de fichas em `ui/motion.ts`; fichas e vocabulário único de keyframes em `ui/styles/motion.css`; números soltos de `ui/*.tsx` e `ui/app.css` passam a usar fichas; `tests/motion.test.ts`; seção "Movimento" no `DESIGN.md` · prova: `node --test tests/motion.test.ts tests/estilos-escopo.test.ts` e typecheck (tela: emil-design-eng) | - | C13, C16, C17 | Sonnet | |
+| 2 | Roteiro de prova: `animacoes.mjs` aceita a linguagem nova e ganha cenas (cascata ao abrir, origem do menu, pilha de avisos, indicador de aba, bandeja e gravação) e passada nos 3 estilos; job `animacoes` do `pr.yml` · prova: roteiro roda no código da tarefa 1 e só falham as cenas ainda não construídas | 1 | C14, C15 | Sonnet | |
+| 3 | Conversa: balão de enviar e receber, subida das anteriores, rajada, tique que se desenha, "digitando…", cascata ao abrir com trava de sequência rápida, botão "ir ao fim" (`ui/main.tsx`) · prova: cenas 1, 2, 3, 4, 6 do roteiro (tela: emil-design-eng) | 1, 2 | C1, C2, C3, C4, C6 | Opus | |
+| 4 | Lista e abas: deslize com mola, contador que rola, alfinete; indicador deslizante nas abas da lista e das Configurações (`ui/main.tsx`, `ui/settings.tsx`) · prova: cenas 5, 5b e a nova de abas (tela: emil-design-eng) | 1, 2 | C5, C11 | Sonnet | |
+| 5 | Menus e seletores: origem no clique ou no botão, cascata dos itens, seletor de reação e de emoji, respostas rápidas (`ui/message-menu.tsx`, `ui/organize.tsx`, `ui/emoji.tsx`, `ui/quick.tsx`) · prova: cena 8 (menus) e a nova de origem (tela: emil-design-eng) | 1, 2 | C8 | Sonnet | |
+| 6 | Modais, painéis e avisos: entrada com mola e cascata, interrupção, saídas; pilha de avisos (`ui/dialogs.tsx`, `ui/settings.tsx`, `ui/contacts.tsx`, `ui/notes.tsx`, `ui/profile.tsx`, `ui/exit.tsx`, `Toasts`) · prova: cena 8 (painéis), a nova de avisos e `envio-falhas.mjs` (tela: emil-design-eng) | 1, 2 | C9, C10 | Sonnet | |
+| 7 | Visualizador: voo com mola, volta sem quique, interrupção no meio (`ui/media.tsx`, `ui/gallery.tsx`) · prova: cena 7 em 10 rodadas (tela: emil-design-eng) | 1, 2 | C7 | Opus | |
+| 8 | Microinterações e o que sobrou: enviar ↔ microfone, reação, estrela, marcação, bandeja de anexos, gravação, barra de resposta e de seleção, faixa de chamada nas fichas (`DESIGN.md` junto) · prova: cena 9 e a nova de bandeja e gravação (tela: emil-design-eng) | 1, 2 | C12 | Sonnet | |
+| 9 | Revisar e entregar: `code-review`, `qualidade-antes-do-pr`, `verificacao-manter`, `ux-audit` Fluxo, vídeo de depois, PR | 3 a 8 | C14, C15, C18 | Sonnet (revisão) | |
+
+Tarefas 3 a 8 em sequência (todas mexem em `ui/main.tsx`, `ui/app.css` e no mesmo servidor de teste).
+
+## Pendências e fora de escopo
+- Nível "Suave" (direção B) como preferência ao lado de "Reduzir animações": só se a Expressiva cansar no uso real. As fichas ficam numa tabela, então é trocar a tabela; exigiria preferência nova nos dois servidores (Node e Rust).
+- Prova no app instalado (Windows, WebView2) e no AppImage (WebKitGTK): com o Renan, pelo instalador do PR.
+- Sem o MCP de referências na VM: as direções do protótipo saíram das regras da skill `emil-design-eng`.
+
+## Retro
+-
