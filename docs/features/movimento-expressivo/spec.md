@@ -29,11 +29,11 @@ Uma linha por cenário. O ID nunca muda nem é reaproveitado; cenário que sai v
 | C10 | Avisos → pilha: o novo entra por cima, os antigos encolhem atrás e se reacomodam quando um sai | pendente | — |
 | C11 | Abas da lista e abas das Configurações → o indicador desliza com mola até a aba escolhida | pendente | — |
 | C12 | Microinterações → enviar ↔ microfone gira e quica; reação, estrela, alfinete e marcação quicam; bandeja de anexos, barra de gravação, de resposta e de seleção entram e saem animadas; faixa de chamada usa as mesmas fichas | pendente | — |
-| C13 | "Reduzir animações" ligado, ou o sistema pedindo menos movimento → nenhuma animação roda (nem as de script); tudo funciona igual | pendente | — |
+| C13 | "Reduzir animações" ligado, ou o sistema pedindo menos movimento → nenhuma animação roda (nem as de script); tudo funciona igual | passou | 24/12/2026: cenas 10 (sistema e app) do roteiro ok no build de produção; teste `animate: não chama element.animate com animações reduzidas` |
 | C14 | Fluidez → no roteiro, durante as animações: nenhum quadro acima de 50 ms e p95 até 20 ms no Chromium local (no CI, sem placa de vídeo, só relatado) | pendente | — |
 | C15 | Estilos Clássico, Minimalista e Vidro → mesmas animações nos três; `tests/estilos-escopo.test.ts` passa e o roteiro roda as cenas principais nos três | pendente | — |
-| C16 | Sistema único → durações e curvas vêm só das fichas (`ui/motion.ts` e `ui/styles/motion.css`, conferidas por teste); sem keyframe repetido nem número solto de duração em `ui/*.tsx` e `ui/app.css` | pendente | — |
-| C17 | Motor sem `linear()` (WebKitGTK antigo) → usa a curva substituta e não quebra | pendente | — |
+| C16 | Sistema único → durações e curvas vêm só das fichas (`ui/motion.ts` e `ui/styles/motion.css`, conferidas por teste); sem keyframe repetido nem número solto de duração em `ui/*.tsx` e `ui/app.css` | passou | 24/12/2026: `tests/motion.test.ts` (fichas do script iguais às do CSS, nenhum corpo de keyframe repetido, tempo só por variável, nenhuma duração à mão nos scripts) |
+| C17 | Motor sem `linear()` (WebKitGTK antigo) → usa a curva substituta e não quebra | passou | 24/12/2026: teste `animate: motor sem linear() usa a curva substituta` e fichas substitutas no `:root`; motor antigo de verdade não verificado na nuvem |
 | C18 | App instalado pelo instalador do PR (Windows) → Renan usa e confirma que o movimento ficou como no protótipo | pendente | — |
 
 Estados: `pendente` · `em andamento` · `passou` · `passou (local)` · `falhou` · `não provado` · `retirado`.

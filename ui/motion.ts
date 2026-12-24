@@ -1,17 +1,70 @@
 // Base de movimento do app. Toda animação feita por script passa por `animate` daqui: o CSS de
 // "Reduzir animações" (data-motion e prefers-reduced-motion) zera transições e keyframes, mas
-// não alcança `element.animate`. Só `transform`, `opacity` e `clip-path` são animados (ficam no
-// compositor e não refazem o layout).
+// não alcança `element.animate`. Só `transform`, `opacity`, `clip-path` e `filter` são animados
+// (não refazem o layout).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
-// Mesmos valores de `ui/styles/motion.css` (tests/motion.test.ts confere).
-export const DUR = { enter: 260, exit: 190, move: 320, spring: 450 } as const;
-export const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
-export const EASE_IN_OUT = "cubic-bezier(0.77, 0, 0.175, 1)";
-// Mola com ~9% de passagem, só para detalhes pequenos (contador, reação, botão enviar).
-export const EASE_SPRING = "linear(0, 0.33 8%, 0.7 17%, 0.98 27%, 1.09 36%, 1.07 46%, 1.01 60%, 0.995 75%, 1)";
-// WebKitGTK antigo (AppImage) não conhece `linear()`: cai nesta curva, que também passa do ponto.
-export const EASE_SPRING_FALLBACK = "cubic-bezier(0.34, 1.45, 0.64, 1)";
+// Fonte única do movimento (direção "C · Expressiva"). Os mesmos valores estão em
+// `ui/styles/motion.css` como variáveis (tests/motion.test.ts confere): mudou aqui, mude lá.
+export interface Motion {
+  easing: string;
+  /** Duração total, em ms. */
+  duration: number;
+}
+
+const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
+// Curva `linear()` de cada mola → substituta para motor que não a conhece (WebKitGTK antigo). Uma
+// cubic-bezier não tem a cauda da mola, então a substituta dura só o tempo percebido.
+const substitutes = new Map<string, Motion>();
+
+/**
+ * Mola amortecida amostrada como `linear()`. `ms` é a duração percebida e `bounce` o quique
+ * (0 não passa do alvo). A duração devolvida vai até a mola ficar a menos de 0,2% do alvo.
+ */
+export function spring(ms: number, bounce = 0): Motion {
+  const w0 = (2 * Math.PI) / (ms / 1000);
+  const z = 1 - bounce;
+  const wd = w0 * Math.sqrt(Math.max(0, 1 - z * z));
+  const x = (t: number) =>
+    z >= 1
+      ? 1 - (1 + w0 * t) * Math.exp(-w0 * t)
+      : 1 - Math.exp(-z * w0 * t) * (Math.cos(wd * t) + ((z * w0) / wd) * Math.sin(wd * t));
+  let total = ms / 1000;
+  for (let t = 0; t < 3; t += 0.004) if (Math.abs(1 - x(t)) > 0.002) total = t + 0.004;
+  const n = Math.max(14, Math.round(total / 0.02));
+  const points = Array.from({ length: n + 1 }, (_, i) => +x((total * i) / n).toFixed(4));
+  points[0] = 0;
+  points[n] = 1;
+  const easing = `linear(${points.join(",")})`;
+  substitutes.set(easing, { easing: bounce ? `cubic-bezier(.34, ${+(1 + bounce * 1.7).toFixed(3)}, .64, 1)` : "cubic-bezier(.22,1,.36,1)", duration: ms });
+  return { easing, duration: Math.round(total * 1000) };
+}
+
+/** O que o motor sem `linear()` usa no lugar da mola (no CSS, as fichas fora do `@supports`). */
+export function substitute(motion: Motion): Motion | undefined {
+  return substitutes.get(motion.easing);
+}
+
+/** Fichas de movimento, prontas para espalhar nas opções de `animate`. */
+export const MOTION = {
+  /** Menus, seletores e barras pequenas. */
+  fast: spring(220, 0.18),
+  /** Modais, gavetas e painéis. */
+  panel: spring(360, 0.24),
+  /** O que se desloca na tela: lista, subida da conversa, imagem. */
+  move: spring(420, 0.22),
+  /** Balão novo. */
+  bubble: spring(440, 0.38),
+  /** Detalhe pequeno que quica: reação, contador, enviar, tique. */
+  detail: spring(460, 0.45),
+  /** Qualquer saída: curta e sem quique. */
+  exit: { easing: EASE_OUT, duration: 170 },
+  /** Só esmaecer. */
+  fade: { easing: EASE_OUT, duration: 170 },
+} satisfies Record<string, Motion>;
+
+/** Atraso entre um e outro na cascata, em ms. */
+export const STAGGER = { item: 38, bubble: 45 } as const;
 
 export function motionOff(): boolean {
   if (typeof document === "undefined") return true;
@@ -27,10 +80,11 @@ export function animate(el: Target, keyframes: Keyframe[] | PropertyIndexedKeyfr
   try {
     return el.animate(keyframes, options);
   } catch {
-    // Curva que o motor não conhece lança TypeError; a mola tem uma substituta.
-    if (options.easing !== EASE_SPRING) return null;
+    // Curva que o motor não conhece lança TypeError; as molas têm substituta.
+    const other = substitutes.get(options.easing ?? "");
+    if (!other) return null;
     try {
-      return el.animate(keyframes, { ...options, easing: EASE_SPRING_FALLBACK });
+      return el.animate(keyframes, { ...options, ...other });
     } catch {
       return null;
     }
@@ -93,7 +147,7 @@ export function flipMoves(
  * Fechar duas vezes não repete; com animações reduzidas fecha na hora. Usa relógio e não
  * `animationend`, que não dispara se o elemento estiver oculto ou sem animação.
  */
-export function useExit(onClose: () => void, ms: number = DUR.exit): [closing: boolean, close: () => void] {
+export function useExit(onClose: () => void, ms: number = MOTION.exit.duration): [closing: boolean, close: () => void] {
   const [closing, setClosing] = useState(false);
   const busy = useRef(false);
   const timer = useRef<number | undefined>(undefined);
@@ -119,7 +173,7 @@ export function useExit(onClose: () => void, ms: number = DUR.exit): [closing: b
  * Saída animada para o que o pai mostra com `valor && <Coisa />`: segura o último valor por
  * `ms` depois que ele some, para a saída ter o que desenhar. Devolve `[valor, saindo]`.
  */
-export function useLinger<T>(value: T | null | undefined | false, ms: number = DUR.exit): [shown: T | null, closing: boolean] {
+export function useLinger<T>(value: T | null | undefined | false, ms: number = MOTION.exit.duration): [shown: T | null, closing: boolean] {
   const live = value || null;
   const [held, setHeld] = useState<T | null>(live);
   if (live !== null && held !== live) setHeld(live);

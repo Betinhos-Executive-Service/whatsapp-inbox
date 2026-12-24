@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import { DUR, EASE_SPRING, EASE_SPRING_FALLBACK, animate, flipMoves, freshTail, motionOff } from "../ui/motion.ts";
+import { MOTION, STAGGER, animate, flipMoves, freshTail, motionOff, spring, substitute } from "../ui/motion.ts";
 
 const g = globalThis as Record<string, unknown>;
 const fakeDom = (motion: string, osReduced = false) => {
@@ -37,19 +37,46 @@ test("animate: não chama element.animate com animações reduzidas", () => {
   assert.equal(animate(null, [], { duration: 100 }), null);
 });
 
-test("animate: motor sem linear() usa a curva substituta da mola e não quebra", () => {
+const samples = (easing: string) => easing.slice("linear(".length, -1).split(",").map(Number);
+
+test("spring: vai de 0 a 1, só passa do alvo quando há quique e dura até assentar", () => {
+  const flat = spring(300);
+  const points = samples(flat.easing);
+  assert.equal(points[0], 0);
+  assert.equal(points.at(-1), 1);
+  assert.ok(Math.max(...points) <= 1, "sem quique não passa de 1");
+  const bouncy = spring(460, 0.45);
+  const peak = Math.max(...samples(bouncy.easing));
+  assert.ok(peak > 1.1 && peak < 1.3, `pico ${peak}`);
+  assert.equal(samples(bouncy.easing).at(-1), 1);
+  for (const { duration } of [flat, bouncy]) assert.ok(Number.isInteger(duration) && duration > 0 && duration < 3000);
+  assert.ok(flat.duration > 300 * 0.8 && flat.duration < 300 * 2, `sem quique: ${flat.duration}`);
+  assert.ok(bouncy.duration > 460 && bouncy.duration < 460 * 2.5, `com quique: ${bouncy.duration}`);
+  assert.equal(spring(600).duration > flat.duration, true, "mais lenta dura mais");
+});
+
+test("animate: motor sem linear() usa a curva substituta da mola, no tempo percebido, e não quebra", () => {
   fakeDom("full");
-  const seen: unknown[] = [];
-  const el = {
-    animate: (_k: unknown, o: KeyframeAnimationOptions) => {
-      seen.push(o.easing);
-      if (o.easing === EASE_SPRING) throw new TypeError("easing inválido");
-      return {} as Animation;
-    },
-  };
-  assert.ok(animate(el, [], { duration: 100, easing: EASE_SPRING }));
-  assert.deepEqual(seen, [EASE_SPRING, EASE_SPRING_FALLBACK]);
+  for (const [ficha, easing, duration] of [
+    [MOTION.detail, "cubic-bezier(.34, 1.765, .64, 1)", 460],
+    [spring(300), "cubic-bezier(.22,1,.36,1)", 300],
+  ] as const) {
+    const seen: unknown[] = [];
+    const el = {
+      animate: (_k: unknown, o: KeyframeAnimationOptions) => {
+        seen.push([o.easing, o.duration, o.fill]);
+        if (String(o.easing).startsWith("linear(")) throw new TypeError("easing inválido");
+        return {} as Animation;
+      },
+    };
+    assert.ok(animate(el, [], { ...ficha, fill: "forwards" }));
+    assert.deepEqual(seen, [[ficha.easing, ficha.duration, "forwards"], [easing, duration, "forwards"]]);
+    assert.deepEqual(substitute(ficha), { easing, duration });
+    assert.ok(duration < ficha.duration, "a substituta não tem a cauda da mola");
+  }
+  assert.equal(substitute(MOTION.exit), undefined, "saída e esmaecer não são mola");
   const broken = { animate: () => { throw new TypeError("x"); } };
+  assert.equal(animate(broken, [], MOTION.fast), null, "nem a substituta: não quebra");
   assert.equal(animate(broken, [], { duration: 100, easing: "ease" }), null);
 });
 
@@ -98,31 +125,105 @@ test("flipMoves: troca de filtro ou busca (muitas entradas e saídas) não anima
   assert.deepEqual(flipMoves(tops(["a", "b", "c"]), tops(["n", "a", "b", "c"]), view, 60).length, 3, "uma conversa nova empurra as outras");
 });
 
-const css = readFileSync(new URL("../ui/styles/motion.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "");
+const read = (path: string) => strip(readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
+const css = read("ui/styles/motion.css");
+const sheets = ["ui/app.css", ...readdirSync(new URL("../ui/styles/", import.meta.url)).map((f) => `ui/styles/${f}`)];
+const keyframes = (text: string) => [...text.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}/g)];
 
-test("motion.css: keyframes só mexem em transform, opacity e clip-path", () => {
-  const allowed = new Set(["transform", "opacity", "clip-path"]);
+test("motion.css: keyframes só mexem em transform, opacity, clip-path e filter", () => {
+  const allowed = new Set(["transform", "opacity", "clip-path", "filter"]);
   const bad: string[] = [];
-  for (const [, name, body] of css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}/g)) {
+  for (const [, name, body] of keyframes(css)) {
     for (const [, prop] of body!.matchAll(/([\w-]+)\s*:/g)) if (!allowed.has(prop!)) bad.push(`${name}: ${prop}`);
   }
   assert.ok(css.includes("@keyframes"), "o arquivo tem keyframes");
   assert.deepEqual(bad, []);
 });
 
-test("motion.css: transições também só em transform, opacity e clip-path", () => {
+test("motion.css: transições também só em transform, opacity, clip-path e filter", () => {
   const bad: string[] = [];
   for (const [, value] of css.matchAll(/transition\s*:\s*([^;}]+)/g)) {
     for (const part of value!.split(/,(?![^(]*\))/)) {
       const prop = part.trim().split(/\s+/)[0]!;
-      if (!["transform", "opacity", "clip-path", "none"].includes(prop)) bad.push(part.trim());
+      if (!["transform", "opacity", "clip-path", "filter", "none"].includes(prop)) bad.push(part.trim());
     }
   }
   assert.deepEqual(bad, []);
 });
 
-test("durações do script iguais às do CSS", () => {
-  const ms = (name: string) => Number(css.match(new RegExp(`--bt-motion-${name}:\\s*(\\d+)ms`))?.[1]);
-  assert.deepEqual({ enter: ms("enter"), exit: ms("exit"), move: ms("move"), spring: ms("spring") }, DUR);
-  assert.ok(DUR.exit < DUR.enter, "saída mais curta que a entrada");
+test("keyframes: nenhum corpo repetido (nem nome) entre app.css e os estilos", () => {
+  const seen = new Map<string, string>();
+  const names = new Set<string>();
+  const repeated: string[] = [];
+  for (const sheet of [...sheets, "ui/image-editor/image-editor.css"]) {
+    for (const [, name, body] of keyframes(read(sheet))) {
+      const key = body!.replace(/\s+/g, "").replace(/;}/g, "}");
+      if (seen.has(key)) repeated.push(`${name} = ${seen.get(key)}`);
+      if (names.has(name!)) repeated.push(`nome ${name}`);
+      seen.set(key, name!);
+      names.add(name!);
+    }
+  }
+  assert.ok(seen.size > 10);
+  assert.deepEqual(repeated, []);
+});
+
+test("fichas do script iguais às do CSS", () => {
+  const at = css.indexOf("@supports (animation-timing-function: linear(0, 1))");
+  const root = css.slice(css.indexOf(":root {"), at);
+  const supported = css.slice(at, css.indexOf("[data-closing]"));
+  const value = (block: string, name: string) => block.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1];
+  for (const [name, ficha] of Object.entries(MOTION)) {
+    const other = substitute(ficha);
+    if (!other) {
+      assert.equal(value(root, `--bt-motion-${name}`), `${ficha.duration}ms`, name);
+      assert.equal(value(supported, `--bt-motion-${name}`), undefined, `${name} não muda com linear()`);
+      continue;
+    }
+    // Fora do `@supports` vale a substituta, a mesma que `animate` usa quando o motor recusa a `linear()`.
+    assert.equal(value(root, `--bt-motion-${name}`), `${other.duration}ms`, `substituta de ${name}`);
+    assert.equal(value(root, `--bt-spring-${name}`), other.easing, `substituta de ${name}`);
+    assert.equal(value(supported, `--bt-motion-${name}`), `${ficha.duration}ms`, name);
+    assert.equal(value(supported, `--bt-spring-${name}`), ficha.easing, name);
+  }
+  assert.equal(value(root, "--bt-motion-stagger"), `${STAGGER.item}ms`);
+  assert.equal(value(root, "--bt-motion-stagger-bubble"), `${STAGGER.bubble}ms`);
+  assert.equal(MOTION.exit.easing, read("ui/design-tokens.css").match(/--bt-ease-out:\s*([^;]+);/)?.[1], "curva de saída do CSS");
+  assert.ok(MOTION.exit.duration < MOTION.fast.duration, "saída mais curta que a entrada");
+});
+
+test("CSS do app: tempo de animação e transição só por variável", () => {
+  // Fora os laços `infinite`, o zero e o `.01ms` de "Reduzir animações", só estes números soltos:
+  const exceptions = [
+    "message-row-flash 2.2s", // destaque longo da mensagem encontrada: não é entrada nem saída
+    "message-flash 2.2s", // idem, no balão
+    "spring-fill 700ms", // barra que mede a espera ao arrastar arquivo (SPRING_DELAY de file-drag.ts)
+    "contact-saved 1s", // destaque longo da linha recém-salva
+    "250ms both", // atraso do "carregando": conversa rápida não pisca o aviso
+    "transform 80ms linear", // medidor de volume da gravação: acompanha o áudio
+    "animation-delay: 1s", // segundo anel do laço da chamada recebida
+    "transition-delay: 120ms", // divisória: só acende com o mouse parado nela
+  ];
+  const used = new Set<string>();
+  const bad: string[] = [];
+  for (const sheet of [...sheets, "ui/image-editor/image-editor.css"]) {
+    for (const [declaration, , value] of read(sheet).matchAll(/(?<![\w-])(animation|transition)(?:-duration|-delay)?\s*:\s*([^;}]+)/g)) {
+      if (/\binfinite\b/.test(value!)) continue;
+      const loose = value!.replace(/var\([^()]*\)/g, "").match(/(?<![\w.-])\d*\.?\d+m?s\b/g) ?? [];
+      if (loose.every((t) => /^0m?s$|^0?\.01m?s$/.test(t))) continue;
+      const known = exceptions.find((e) => declaration.includes(e));
+      if (known) used.add(known);
+      else bad.push(`${sheet}: ${declaration.trim()}`);
+    }
+  }
+  assert.deepEqual(bad, []);
+  assert.deepEqual(exceptions.filter((e) => !used.has(e)), [], "exceção que não existe mais sai da lista");
+});
+
+test("scripts da interface: nenhuma duração escrita à mão fora de motion.ts", () => {
+  const ui = new URL("../ui/", import.meta.url);
+  const files = (readdirSync(ui, { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && f !== "motion.ts" && !f.startsWith("ds"));
+  assert.ok(files.includes("main.tsx"));
+  assert.deepEqual(files.filter((f) => /\bduration:\s*\d/.test(readFileSync(new URL(f, ui), "utf8"))), []);
 });

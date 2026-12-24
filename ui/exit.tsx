@@ -1,5 +1,5 @@
 // Saída animada para o que o pai mostra com `valor && <Coisa />`: o pai continua trocando o estado
-// na hora (a ação roda na hora e reabrir funciona), e a Exit segura o último valor por 190 ms
+// na hora (a ação roda na hora e reabrir funciona), e a Exit segura o último valor pelo tempo da saída
 // para a saída ter o que desenhar. Quem está dentro lê `useClosing()` e põe `data-closing`.
 import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { useLinger } from "./motion.ts";
@@ -20,7 +20,7 @@ export function giveFocusBack(opener: HTMLElement | null, panel: HTMLElement | n
 }
 
 /** Guarda quem tinha o foco ao abrir e devolve assim que a saída começa (o painel fica `inert` na
- * saída; esperar desmontar deixaria o teclado ~190 ms sem dono). Sem `Exit` em volta, devolve ao desmontar. */
+ * saída; esperar desmontar deixaria o teclado o tempo da saída sem dono). Sem `Exit` em volta, devolve ao desmontar. */
 export function useReturnFocus(panel: RefObject<HTMLElement | null>, closing: boolean): void {
   const opener = useRef<HTMLElement | null>(null);
   const done = useRef(false);

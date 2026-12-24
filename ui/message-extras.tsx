@@ -1,5 +1,5 @@
 import { Exit } from "./exit.tsx";
-import { animate, DUR, EASE_SPRING, POP_IN } from "./motion.ts";
+import { animate, MOTION, POP_IN } from "./motion.ts";
 import { Check, CheckCheck, Clock, Copy, Pencil, Plus, SmilePlus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { EmojiPicker, rememberEmoji } from "./emoji.tsx";
@@ -45,7 +45,7 @@ export function ReactionList({ m, onReact }: { m: Message; onReact: (m: Message,
     seen.current = emojis;
     if (!before) return;
     for (const el of list.current?.querySelectorAll<HTMLElement>("[data-emoji]") ?? []) {
-      if (!before.includes(el.dataset.emoji!)) animate(el, POP_IN, { duration: DUR.spring, easing: EASE_SPRING });
+      if (!before.includes(el.dataset.emoji!)) animate(el, POP_IN, MOTION.detail);
     }
   }, [emojis]);
   if (!m.reactions.length) return null;

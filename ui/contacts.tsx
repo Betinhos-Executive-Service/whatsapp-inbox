@@ -1,4 +1,4 @@
-import { useExit } from "./motion.ts";
+import { MOTION, useExit } from "./motion.ts";
 import { ArrowLeft, Check, Copy, LoaderCircle, MessageSquareText, Pencil, Trash2, UserRound, UserRoundPen, UserRoundPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Chat, type ContactCard } from "./api.ts";
@@ -13,8 +13,6 @@ import { phoneDigits } from "./location.ts";
 /** Quem salvar ou editar: telefone com "+" e DDI quando conhecido; `savedName` abre em edição. */
 export type ContactTarget = { phone?: string; name?: string; savedName?: string | null };
 
-// Mesmo valor de `--bt-drawer-duration-enter` (a saída do painel dura o mesmo que a entrada).
-const DRAWER_OUT = 220;
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Número só com dígitos para abrir conversa: o waid do WhatsApp ou o telefone do cartão. */
@@ -294,7 +292,7 @@ export function ContactsPanel({ paused, onClose, onOpen, onNewContact, onNewGrou
 }) {
   const { contacts, error, recent } = useContacts();
   const [query, setQuery] = useState("");
-  const [closing, close] = useExit(onClose, DRAWER_OUT);
+  const [closing, close] = useExit(onClose, MOTION.exit.duration);
   const panel = useRef<HTMLElement>(null);
   const sections = useMemo(() => contactSections(contacts ?? [], query), [contacts, query]);
   const number = phoneDigits(query);

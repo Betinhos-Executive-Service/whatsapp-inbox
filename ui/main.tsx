@@ -100,7 +100,7 @@ import { UpdateDialog } from "./update.tsx";
 import { ForwardDialog } from "./forward.tsx";
 import { exitAttrs, Exit } from "./exit.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
-import { animate, DUR, EASE_OUT, EASE_SPRING, flipMoves, freshTail, motionOff, POP_IN, SWAP_IN, useLinger, usePulse } from "./motion.ts";
+import { animate, flipMoves, freshTail, MOTION, motionOff, POP_IN, SWAP_IN, useLinger, usePulse } from "./motion.ts";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
 import { WaInline, WaLive, WaText } from "./wa-format.tsx";
 import { firstLink, toggleWa } from "./wa-text.ts";
@@ -181,7 +181,7 @@ function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) =>
     if (!gone.length || motionOff()) return;
     setLeaving((list) => [...list, ...gone]);
     const ids = gone.map((x) => x.toast.id);
-    window.setTimeout(() => setLeaving((list) => list.filter((x) => !ids.includes(x.toast.id))), DUR.exit);
+    window.setTimeout(() => setLeaving((list) => list.filter((x) => !ids.includes(x.toast.id))), MOTION.exit.duration);
   }, [toasts]);
   const rows: { toast: Toast; closing: boolean }[] = toasts.map((toast) => ({ toast, closing: false }));
   for (const x of [...leaving].sort((a, b) => a.index - b.index)) {
@@ -237,7 +237,7 @@ function ConnectionPill({ connection, online }: { connection: Connection; online
   const syncDone = useSyncDone(connection);
   const sync = syncBadge(connection, syncDone);
   // O selo dá um toque quando o estado muda (o texto "Recebendo 12 mensagens" contando não conta).
-  const pill = usePulse<HTMLSpanElement>(!online ? "off" : sync ? `sync-${sync.tone}` : connection.status, SWAP_IN, { duration: DUR.enter, easing: EASE_OUT });
+  const pill = usePulse<HTMLSpanElement>(!online ? "off" : sync ? `sync-${sync.tone}` : connection.status, SWAP_IN, MOTION.fast);
   if (!online) {
     return (
       <span ref={pill} className="pill pill--danger">
@@ -379,9 +379,9 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
   // Anexos deixados nesta conversa (ao trocar de conversa com a bandeja cheia).
   const pendingFiles = useTrayCount(chat.jid);
   // O número de não lidas quica quando muda numa linha já montada (montar a linha não anima).
-  const countEl = usePulse<HTMLSpanElement>(chat.unread, [{ transform: "scale(.6)" }, { transform: "none" }], { duration: DUR.spring, easing: EASE_SPRING });
+  const countEl = usePulse<HTMLSpanElement>(chat.unread, [{ transform: "scale(.6)" }, { transform: "none" }], MOTION.detail);
   // O alfinete quica quando a conversa acaba de ser fixada.
-  const pinEl = usePulse<SVGSVGElement>(!!chat.pinnedAt, POP_IN, { duration: DUR.spring, easing: EASE_SPRING });
+  const pinEl = usePulse<SVGSVGElement>(!!chat.pinnedAt, POP_IN, MOTION.detail);
   return (
     <li className="chat-row" data-drop-jid={chat.jid}>
       <button
@@ -640,7 +640,7 @@ function ChatList(props: {
       let carry = 0;
       if (old && old.playState === "running") carry = new DOMMatrixReadOnly(getComputedStyle(row).transform).m42;
       old?.cancel();
-      const a = animate(row, [{ transform: `translateY(${dy + carry}px)` }, { transform: "none" }], { duration: DUR.move, easing: EASE_OUT });
+      const a = animate(row, [{ transform: `translateY(${dy + carry}px)` }, { transform: "none" }], MOTION.move);
       if (!a) {
         rowAnims.current.delete(key);
         continue;
@@ -665,7 +665,7 @@ function ChatList(props: {
   }, []);
   // Ao sair do esqueleto de carregamento, a lista aparece esmaecendo.
   useEffect(() => {
-    if (props.loaded && !wasLoaded.current) animate(scroller.current, [{ opacity: 0 }, { opacity: 1 }], { duration: DUR.enter, easing: EASE_OUT });
+    if (props.loaded && !wasLoaded.current) animate(scroller.current, [{ opacity: 0 }, { opacity: 1 }], MOTION.fade);
     wasLoaded.current = props.loaded;
   }, [props.loaded]);
   const [orderChoice, setOrder] = useState<"recentes" | "prioridade">(() => {
@@ -1546,7 +1546,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   const actionEl = usePulse<HTMLButtonElement>(
     showSend,
     showSend ? [{ transform: "scale(.8)" }, { transform: "none" }] : [{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "none" }],
-    showSend ? { duration: DUR.move, easing: EASE_SPRING } : { duration: 160, easing: EASE_OUT },
+    showSend ? MOTION.detail : MOTION.fade,
   );
   // Anexos ainda sendo lidos: enviar antes mandaria a legenda sozinha, sem o arquivo.
   const reading = useRef(0);
@@ -1949,7 +1949,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     if (!opened.current) {
       // Abrir a conversa: o conjunto entra junto, uma vez; nenhum balão anima sozinho.
       opened.current = true;
-      animate(el, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: EASE_OUT });
+      animate(el, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], MOTION.fast);
     } else if (fresh.length) {
       enterTail(el, fresh, grew);
     }
@@ -1957,7 +1957,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     for (const [id, at] of ackPops.current) {
       if (performance.now() - at > 1000) continue;
       const ack = el.querySelector(`[data-message-id="${CSS.escape(id)}"] .bubble__ack`);
-      animate(ack, [{ transform: "scale(.6)" }, { transform: "none" }], { duration: DUR.spring, easing: EASE_SPRING });
+      animate(ack, [{ transform: "scale(.6)" }, { transform: "none" }], MOTION.detail);
     }
     ackPops.current.clear();
   }, [messages]);
@@ -1975,19 +1975,18 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     tailAnims.current = [];
     const h = Math.min(160, Math.max(0, grew) + carry);
     const freshSet = new Set(fresh);
-    const opts = { duration: DUR.enter, easing: EASE_OUT };
     for (let i = rows.length - 1, n = 0; i >= 0 && n < 25; i--, n++) {
       const row = rows[i]!;
       if (row.getBoundingClientRect().bottom < top - h) break;
       if (h > 0) {
-        const a = animate(row, [{ transform: `translateY(${h}px)` }, { transform: "none" }], opts);
+        const a = animate(row, [{ transform: `translateY(${h}px)` }, { transform: "none" }], MOTION.move);
         if (a) tailAnims.current.push(a);
       }
       const id = row.dataset.messageId;
       if (!id || !freshSet.has(id)) continue;
       const bubble = row.querySelector<HTMLElement>(".bubble");
       // Cresce do canto de baixo do lado dele (transform-origin em motion.css).
-      const a = animate(bubble, [{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }], opts);
+      const a = animate(bubble, [{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }], MOTION.bubble);
       if (a) tailAnims.current.push(a);
     }
   };
@@ -2598,7 +2597,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       const starred = !m.starred;
       setMessages((list) => list && list.map((x) => (x.id === m.id ? { ...x, starred } : x)));
       // A estrela quica só quando é marcada agora; as que já vêm com a conversa ficam paradas.
-      if (starred) requestAnimationFrame(() => animate(document.querySelector(`[data-message-id="${CSS.escape(m.id)}"] .bubble__star`), POP_IN, { duration: DUR.spring, easing: EASE_SPRING }));
+      if (starred) requestAnimationFrame(() => animate(document.querySelector(`[data-message-id="${CSS.escape(m.id)}"] .bubble__star`), POP_IN, MOTION.detail));
       try {
         const { message, synced } = await api.star(chat.jid, m.id, starred);
         if (message) setMessages((list) => list && list.map((x) => (x.id === message.id ? message : x)));
