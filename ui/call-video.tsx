@@ -22,7 +22,7 @@ const fitsDocked = () => matchMedia(DOCK_QUERY).matches;
 const focusSoon = (selector: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus());
 
 /** Onde o painel está: aberto, recolhido na faixa ou ampliado. Vale por chamada. */
-export function useVideoPanel(call: Call | null, enabled: boolean, selected: string | null) {
+export function useVideoPanel(call: Call | null, enabled: boolean) {
   const wide = useSyncExternalStore(watchDock, fitsDocked);
   const [collapsedId, setCollapsed] = useState<string | null>(null);
   const [expandedId, setExpanded] = useState<string | null>(null);
@@ -31,24 +31,22 @@ export function useVideoPanel(call: Call | null, enabled: boolean, selected: str
   const [shownId, closing] = useLinger(openId);
   const expanded = !!shownId && expandedId === shownId;
   const docked = wide && !expanded;
+  const covering = !!shownId && !docked && !closing;
 
-  /** Alguém pediu para ver uma conversa: o ampliado reduz; em janela estreita o painel vai para a faixa. */
+  /** Alguém pediu para ver uma conversa ou a lista: o ampliado reduz; em janela estreita o painel vai para a faixa. */
   const reveal = useCallback(() => {
     setExpanded(null);
     if (!fitsDocked()) setCollapsed(videoId);
   }, [videoId]);
-  const [seen, setSeen] = useState(selected);
-  if (seen !== selected) {
-    setSeen(selected);
-    if (selected && videoId) reveal();
-  }
 
   return {
     /** Chamada cujo painel está na tela (inclui o tempo da saída). */
     shownId,
     closing,
-    /** Classes de `.app`: coluna própria ou por cima da conversa (que na saída já reaparece). */
-    layout: !shownId ? "" : docked ? " app--video-docked" : closing ? "" : " app--video-cover",
+    /** Por cima da conversa (ampliado ou em janela estreita); na saída ela já reaparece. */
+    covering,
+    /** Classes de `.app`: coluna própria ou por cima da conversa. */
+    layout: docked && shownId ? " app--video-docked" : covering ? " app--video-cover" : "",
     expanded,
     canExpand: wide,
     open: !!openId,
@@ -58,7 +56,6 @@ export function useVideoPanel(call: Call | null, enabled: boolean, selected: str
         ? () => {
             setCollapsed(null);
             setExpanded(null);
-            focusSoon(".call-video__collapse");
           }
         : undefined,
     collapse: () => {
@@ -132,7 +129,12 @@ export function VideoPanel({ ctl, panel, onOpenChat }: { ctl: CallController; pa
   const call = useHeld(ctl.call, closing);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const collapse = useRef<HTMLButtonElement>(null);
   const { hasFrame, gaveUp } = useVideoFeed(canvas, stage);
+  // Quem abriu o painel (Atender, "Ver vídeo") estava na faixa, que sai junto: o foco fica no painel, não no `body`.
+  useEffect(() => {
+    if (document.activeElement === document.body) collapse.current?.focus();
+  }, []);
   if (!call) return null;
 
   const name = callName(call);
@@ -162,7 +164,7 @@ export function VideoPanel({ ctl, panel, onOpenChat }: { ctl: CallController; pa
             <ExpandIcon size={15} aria-hidden /> {expanded ? "Reduzir" : "Ampliar"}
           </button>
         )}
-        <button type="button" className="call-video__tool call-video__collapse" onClick={panel.collapse}>
+        <button ref={collapse} type="button" className="call-video__tool" onClick={panel.collapse}>
           <PanelRightClose size={15} aria-hidden /> Recolher
         </button>
       </header>
