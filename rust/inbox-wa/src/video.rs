@@ -1,4 +1,5 @@
-//! Vídeo recebido numa chamada: liga a biblioteca (H.264) ao decodificador, numa thread própria.
+//! Vídeo numa chamada: o recebido, da biblioteca (H.264) ao decodificador, numa thread própria, e a negociação
+//! com o outro lado (`VideoLink`, `next_act`).
 //!
 //! Limites da `whatsapp-rust` 0.8.0, corrigidos só na 0.9.0: uma imagem que repete o timestamp RTP da
 //! anterior é descartada, e sem câmera ligada ela não manda relatório de recepção de vídeo, então o outro
@@ -7,21 +8,80 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use inbox_core::call_audio::async_channel::{self, Receiver, Sender};
+use inbox_core::call_audio::async_channel::{self, Sender};
+use async_trait::async_trait;
 use inbox_core::call_video::Frames;
+use inbox_core::calls::OwnCamera;
 use inbox_video::VideoDecoder;
 use tokio::sync::watch;
-use whatsapp_rust::voip::{VideoFrame, VideoSink, VideoSource};
+use whatsapp_rust::CallError;
+use whatsapp_rust::voip::{CallHandle, KeyframeUrgency, VideoFrame, VideoSink, VideoState, VideoUpgradeToken};
+
+use crate::camera::Line;
 
 /// Unidades à espera do decodificador. Cheia, a biblioteca descarta a nova e a perda é percebida adiante.
 const QUEUE: usize = 16;
 
-/// Atender só recebendo: uma fonte que nunca tem quadro.
-pub struct NoCamera;
+/// O que a chamada pede à biblioteca sobre vídeo. O `CallHandle` só existe com uma chamada real: os testes põem
+/// outro no lugar.
+#[async_trait]
+pub trait VideoLink: Send + Sync {
+    /// Estado (meu, do outro lado); `None` quando a chamada acabou.
+    fn states(&self) -> Option<(VideoState, VideoState)>;
+    fn ask_keyframe(&self);
+    /// Pede vídeo numa chamada de voz.
+    async fn start(&self, line: Line, sink: Sink) -> Result<(), CallError>;
+    /// Aceita o pedido do outro lado.
+    async fn accept(&self, request: VideoUpgradeToken, line: Line, sink: Sink) -> Result<(), CallError>;
+    /// Volta a mandar numa chamada que já é de vídeo.
+    async fn resume(&self, line: Line, sink: Sink) -> Result<(), CallError>;
+    /// Para de mandar e avisa o outro lado; continua recebendo.
+    async fn stop(&self) -> Result<(), CallError>;
+}
 
-impl VideoSource for NoCamera {
-    fn frames(&self) -> Receiver<Vec<u8>> {
-        async_channel::bounded(1).1
+#[async_trait]
+impl VideoLink for CallHandle {
+    fn states(&self) -> Option<(VideoState, VideoState)> {
+        self.video_states()
+    }
+    fn ask_keyframe(&self) {
+        self.request_peer_keyframe(KeyframeUrgency::Immediate);
+    }
+    async fn start(&self, line: Line, sink: Sink) -> Result<(), CallError> {
+        self.start_video(line, sink).await
+    }
+    async fn accept(&self, request: VideoUpgradeToken, line: Line, sink: Sink) -> Result<(), CallError> {
+        self.accept_video(request, line, sink).await
+    }
+    async fn resume(&self, line: Line, sink: Sink) -> Result<(), CallError> {
+        self.resume_video(line, sink).await
+    }
+    async fn stop(&self) -> Result<(), CallError> {
+        self.stop_video().await
+    }
+}
+
+/// O que falta pedir à biblioteca para ela ficar de acordo com a câmera.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    Nothing,
+    Start,
+    Accept(VideoUpgradeToken),
+    Resume,
+    Stop,
+}
+
+/// `video`: a chamada já é de vídeo. `states`: (meu, do outro lado). `request`: pedido do outro lado sem resposta.
+pub fn next_act(camera: OwnCamera, video: bool, (mine, peer): (VideoState, VideoState), request: Option<VideoUpgradeToken>) -> Act {
+    let sending = mine == VideoState::Enabled || mine.is_upgrade_request();
+    match (camera, request) {
+        // Abrindo, ainda não se sabe se há o que anunciar.
+        (OwnCamera::Starting, _) => Act::Nothing,
+        (OwnCamera::Off | OwnCamera::Unavailable, _) => if sending { Act::Stop } else { Act::Nothing },
+        (OwnCamera::On, _) if sending => Act::Nothing,
+        (OwnCamera::On, Some(request)) => Act::Accept(request),
+        (OwnCamera::On, None) if (video && mine == VideoState::Stopped) || !peer.is_inactive_for_call_mode() => Act::Resume,
+        (OwnCamera::On, None) => Act::Start,
     }
 }
 
@@ -84,6 +144,33 @@ mod tests {
         VideoFrame::builder().data(data).keyframe(true).orientation(orientation).timestamp(0).generation(1).build()
     }
 
+    #[test]
+    fn o_que_pedir_a_biblioteca() {
+        use OwnCamera::{Off, On, Starting, Unavailable};
+        use VideoState::{Disabled, Enabled, Stopped, UpgradeRequestV2};
+        let request = VideoUpgradeToken::builder().generation(1).epoch(1).build();
+        for (camera, video, states, pending, act) in [
+            (On, false, (Disabled, Disabled), None, Act::Start),
+            (On, false, (UpgradeRequestV2, Disabled), None, Act::Nothing),
+            (On, false, (Disabled, UpgradeRequestV2), Some(request), Act::Accept(request)),
+            // Pedido cancelado antes: a chamada ainda é de voz, então pede de novo.
+            (On, false, (Stopped, Disabled), None, Act::Start),
+            (On, true, (Enabled, Enabled), None, Act::Nothing),
+            (On, true, (Stopped, Enabled), None, Act::Resume),
+            (On, true, (Stopped, Stopped), None, Act::Resume),
+            (On, false, (Disabled, Enabled), None, Act::Resume),
+            (Starting, true, (Enabled, Enabled), None, Act::Nothing),
+            (Starting, true, (Stopped, Enabled), None, Act::Nothing),
+            (Off, true, (Enabled, Enabled), None, Act::Stop),
+            (Unavailable, true, (Enabled, Enabled), None, Act::Stop),
+            (Off, false, (UpgradeRequestV2, Disabled), None, Act::Stop),
+            (Off, true, (Stopped, Enabled), None, Act::Nothing),
+            (Off, false, (Disabled, UpgradeRequestV2), Some(request), Act::Nothing),
+        ] {
+            assert_eq!(next_act(camera, video, states, pending), act, "{camera:?} {video} {states:?}");
+        }
+    }
+
     #[tokio::test]
     async fn quadro_atravessa_a_thread_e_o_fim_fecha() {
         let (asked, asks) = async_channel::unbounded();
@@ -102,7 +189,7 @@ mod tests {
         assert!(!frames.has_changed().unwrap());
 
         drop(video);
-        assert!(library.is_closed() && NoCamera.frames().is_closed());
+        assert!(library.is_closed());
         assert!(frames.changed().await.is_err(), "sem chamada, sem imagem");
         assert!(asks.recv().await.is_err(), "a thread terminou");
     }

@@ -59,7 +59,7 @@ import { mediaUrl, photoUrl, api, type ApiError, type OutgoingMedia, type AppSta
 import { ChatItemMenu, drafts, isMuted, useDraft, isSnoozed, MessageHits, ShortcutsDialog, untilLabel } from "./organize.tsx";
 import { Avatar, refreshAvatars } from "./avatar.tsx";
 import { mergeChats } from "./chat-list.ts";
-import { CALL_EVENT, CallAccessProvider, CallBar, CallButton, useCalls } from "./call.tsx";
+import { CALL_EVENT, CallAccessProvider, CallBar, CallButton, useCalls, VideoCallButton } from "./call.tsx";
 import { useVideoPanel, VideoPanel } from "./call-video.tsx";
 import { PhonePairing, usePairing, type PairingController } from "./pair.tsx";
 import { CallHistoryPanel, useHasCallHistory } from "./call-history.tsx";
@@ -3223,6 +3223,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         {/* Ações rápidas ficam sempre na linha do perfil, mesmo quando a classificação desce. */}
         <div className="chat-pane__actions">
           <CallButton jid={chat.jid} />
+          <VideoCallButton jid={chat.jid} />
           {!chat.isGroup && chat.phone && !chat.saved && (
             <Button
               variant="ghost"
@@ -4084,8 +4085,8 @@ function App() {
   const current = selected ? (shown.get(selected) ?? null) : null;
   const connection: Connection = state?.connection ?? { status: "iniciando", qr: null, me: null, error: null };
   const connected = online && connection.status === "conectado";
-  const calls = useCalls(prefs?.pushToTalk);
   const videoCalls = !!prefs?.videoCalls;
+  const calls = useCalls(prefs?.pushToTalk, videoCalls, prefs?.camera);
   const video = useVideoPanel(calls.supported ? calls.call : null, videoCalls);
   revealVideo.current = video.reveal;
   const videoCovers = video.covering;
@@ -4101,8 +4102,8 @@ function App() {
     if (calls.error && !calls.call) push("error", calls.error);
   }, [calls.error, calls.call, push]);
   const callAccess = useMemo(
-    () => ({ supported: calls.supported, connected, busy: inCall, start: calls.start }),
-    [calls.supported, connected, inCall, calls.start],
+    () => ({ supported: calls.supported, connected, busy: inCall, video: videoCalls, start: calls.start }),
+    [calls.supported, connected, inCall, videoCalls, calls.start],
   );
 
   // Arquivo arrastado do computador: navegar pela lista sem soltar (parar sobre conversa, aba ou

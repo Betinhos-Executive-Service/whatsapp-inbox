@@ -368,7 +368,8 @@ fn mic_in_use(call: &Call) -> bool {
     matches!(call.state, CallPhase::Calling | CallPhase::Connecting | CallPhase::Active)
 }
 
-/// Manda o evento `lock` às páginas desta conta a cada mudança, inclusive a do tempo parado.
+/// Manda o evento `lock` às páginas desta conta a cada mudança, inclusive a do tempo parado, e desliga a câmera da
+/// chamada enquanto o app está bloqueado. Desbloquear não a religa.
 pub async fn watch(app: Shared) {
     let mut changes = app.lock.changes();
     let mut last = app.lock.status();
@@ -381,6 +382,10 @@ pub async fn watch(app: Shared) {
                     app.lock.touch();
                 }
             }
+        }
+        // A cada volta, e não só na mudança: uma câmera pedida no instante do bloqueio também desliga.
+        if app.lock.locked() {
+            app.wa.release_camera();
         }
         let now = LockStatus { retry_after_ms: None, ..app.lock.status() };
         if now != last {

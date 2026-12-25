@@ -5,7 +5,7 @@
 //! sai deste PC.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
@@ -13,10 +13,10 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
-use inbox_core::call_camera::{CallCamera, CameraDevice};
+use inbox_core::call_camera::{CAMERA_FAILED, CAMERA_LOST, CallCamera, SharedCamera};
 use inbox_core::call_video::Frame;
 use serde_json::json;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
+use tokio::sync::{OwnedSemaphorePermit, oneshot, watch};
 
 use crate::app::Shared;
 use crate::http::{ApiResult, HttpError, json, own_origin};
@@ -30,32 +30,28 @@ pub const PREVIEW_IDLE: Duration = Duration::from_secs(5);
 /// Abrir a câmera no Windows pode levar mais de 2 s. Curto nos testes, para não esperarem.
 const HANDOVER: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(5) };
 
-const NONE: &str = "Nenhuma câmera encontrada.";
-const FAILED: &str = if cfg!(windows) {
-    "Não foi possível abrir a câmera. Veja se outro programa a usa e confira Configurações do Windows → Privacidade → Câmera."
-} else {
-    "Não foi possível abrir a câmera. Veja se outro programa a está usando."
-};
-const LOST: &str = "A câmera parou de responder.";
 const EXPIRED: &str = "A prévia parou depois de 2 minutos.";
+const TAKEN: &str = "A chamada vai usar a câmera.";
 
-/// A câmera e a vez de usá-la: uma prévia por vez.
+/// Uma prévia por vez, na câmera que a chamada também usa.
 pub struct Preview {
-    camera: Arc<dyn CallCamera>,
+    camera: Arc<SharedCamera>,
     limit: Duration,
     idle: Duration,
-    turn: Arc<Semaphore>,
-    /// A última lista, para responder enquanto a câmera está em uso.
-    listed: Mutex<Vec<CameraDevice>>,
 }
 
 impl Preview {
     pub fn new(camera: Arc<dyn CallCamera>, limit: Duration, idle: Duration) -> Arc<Self> {
-        Arc::new(Self { camera, limit, idle, turn: Arc::new(Semaphore::new(1)), listed: Mutex::default() })
+        Arc::new(Self { camera: SharedCamera::new(camera), limit, idle })
     }
 
     async fn turn(&self) -> Option<OwnedSemaphorePermit> {
-        tokio::time::timeout(HANDOVER, self.turn.clone().acquire_owned()).await.ok()?.ok()
+        self.camera.turn(HANDOVER).await
+    }
+
+    /// A câmera, para a chamada disputar a mesma vez.
+    pub fn shared(&self) -> Arc<SharedCamera> {
+        self.camera.clone()
     }
 }
 
@@ -65,12 +61,12 @@ impl std::fmt::Debug for Preview {
     }
 }
 
-/// Bloqueio e chamada (a chamada vai usar a câmera: o teste não disputa com ela).
-fn unavailable(app: &Shared) -> Option<HttpError> {
+/// Bloqueio e chamada, inclusive a de outra conta que usa a câmera: o teste não disputa com ela.
+fn unavailable(app: &Shared, preview: &Preview) -> Option<HttpError> {
     if app.lock.locked() {
         return Some(HttpError::new(423, "O app está bloqueado."));
     }
-    app.wa.current_call().is_some().then(|| HttpError::new(409, "Há uma chamada em andamento."))
+    (preview.camera.claimed() || app.wa.current_call().is_some()).then(|| HttpError::new(409, "Há uma chamada em andamento."))
 }
 
 pub async fn list(app: &Shared, headers: &HeaderMap) -> ApiResult {
@@ -82,19 +78,25 @@ pub async fn list(app: &Shared, headers: &HeaderMap) -> ApiResult {
         return Err(HttpError::new(403, "Origem não permitida."));
     }
     // Na vez da câmera: no Windows, soltar uma derruba o Media Foundation no meio de uma enumeração.
-    if let Some(turn) = preview.turn().await {
+    // A chamada só a devolve no fim: enquanto a usa vale a última lista, que a abertura dela já leu.
+    let mut last = preview.camera.listed();
+    let turn = tokio::select! {
+        biased;
+        _ = last.wait_for(|devices| !devices.is_empty()), if preview.camera.claimed() => None,
+        turn = preview.turn() => turn,
+    };
+    if let Some(turn) = turn {
         let (done, listed) = oneshot::channel();
         let shared = preview.clone();
         // A vez vai junto: pedido cancelado não a solta antes de a enumeração acabar.
         std::thread::spawn(move || {
-            let devices = shared.camera.devices();
-            *shared.listed.lock().unwrap() = devices;
+            shared.camera.list();
             drop(turn);
             let _ = done.send(());
         });
         let _ = listed.await;
     }
-    let cameras = preview.listed.lock().unwrap().clone();
+    let cameras = last.borrow().clone();
     json(&json!({ "cameras": cameras }))
 }
 
@@ -103,7 +105,7 @@ pub async fn open(State(app): State<Shared>, headers: HeaderMap, Query(query): Q
         return e.into_response();
     }
     let Some(preview) = app.camera.clone() else { return HttpError::new(404, "Rota não encontrada.").into_response() };
-    if let Some(e) = unavailable(&app) {
+    if let Some(e) = unavailable(&app, &preview) {
         return e.into_response();
     }
     let ws = match ws {
@@ -114,7 +116,7 @@ pub async fn open(State(app): State<Shared>, headers: HeaderMap, Query(query): Q
         return HttpError::new(409, "Já há uma prévia aberta.").into_response();
     };
     // A espera dá tempo de o app ser bloqueado ou de uma chamada chegar.
-    if let Some(e) = unavailable(&app) {
+    if let Some(e) = unavailable(&app, &preview) {
         return e.into_response();
     }
     let id = query.get("id").cloned();
@@ -125,15 +127,20 @@ async fn show(app: Shared, mut socket: WebSocket, preview: Arc<Preview>, id: Opt
     let (tx, frames) = watch::channel(None);
     let (opened, ready) = oneshot::channel();
     let camera = preview.camera.clone();
-    std::thread::spawn(move || capture(&*camera, id.as_deref(), turn, opened, tx));
-    let why = match ready.await.unwrap_or(Err(FAILED)) {
+    let mut claims = camera.claims();
+    std::thread::spawn(move || capture(&camera, id.as_deref(), turn, opened, tx));
+    let why = match ready.await.unwrap_or(Err(CAMERA_FAILED)) {
         Err(why) => Some(why),
         Ok(()) => {
             let watching = frames.clone();
-            match tokio::time::timeout(preview.limit, stream(&app, &mut socket, frames, Some(preview.idle))).await {
-                Err(_) => Some(EXPIRED),
-                // Só a câmera solta o lado que envia.
-                Ok(()) => watching.has_changed().is_err().then_some(LOST),
+            tokio::select! {
+                // A chamada passa na frente.
+                _ = claims.wait_for(|calls| *calls > 0) => Some(TAKEN),
+                shown = tokio::time::timeout(preview.limit, stream(&app, &mut socket, frames, Some(preview.idle))) => match shown {
+                    Err(_) => Some(EXPIRED),
+                    // Só a câmera solta o lado que envia.
+                    Ok(()) => watching.has_changed().is_err().then_some(CAMERA_LOST),
+                },
             }
         }
     };
@@ -145,18 +152,11 @@ async fn show(app: Shared, mut socket: WebSocket, preview: Arc<Preview>, id: Opt
 
 /// Liga a câmera e publica as imagens até ninguém mais olhar. Roda numa thread só dela.
 /// `_turn` é parâmetro para ser solto depois da câmera, que é variável local.
-fn capture(camera: &dyn CallCamera, id: Option<&str>, _turn: OwnedSemaphorePermit, opened: oneshot::Sender<Result<(), &'static str>>, frames: watch::Sender<Option<Arc<Frame>>>) {
-    let devices = camera.devices();
-    // A escolhida que sumiu dá lugar à primeira.
-    let Some(device) = devices.iter().find(|d| Some(d.id.as_str()) == id).or(devices.first()) else {
-        let _ = opened.send(Err(NONE));
-        return;
-    };
-    let mut stream = match camera.open(&device.id) {
+fn capture(camera: &SharedCamera, id: Option<&str>, _turn: OwnedSemaphorePermit, opened: oneshot::Sender<Result<(), &'static str>>, frames: watch::Sender<Option<Arc<Frame>>>) {
+    let mut stream = match camera.open(id) {
         Ok(stream) => stream,
-        Err(e) => {
-            eprintln!("[câmera] não abriu: {e:#}");
-            let _ = opened.send(Err(FAILED));
+        Err(why) => {
+            let _ = opened.send(Err(why));
             return;
         }
     };

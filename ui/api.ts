@@ -330,7 +330,11 @@ export const api = {
   state: () => request<AppState>("GET", "/api/state"),
   /** Chamadas de voz (só o servidor Rust): 404 no Node/Electron. */
   calls: () => request<CallsInfo>("GET", "/api/calls"),
-  startCall: (jid: string) => request<Call>("POST", `${chatPath(jid)}/call`, {}),
+  startCall: (jid: string, video = false) => request<Call>("POST", `${chatPath(jid)}/call`, video ? { video } : {}),
+  /** Liga (ou troca, com `id`) e desliga a própria câmera. */
+  setCallCamera: (callId: string, on: boolean, id?: string) => request<Call>("POST", `${callPath(callId)}/camera`, { on, ...(id && { id }) }),
+  /** Pede vídeo numa chamada de voz; com `accept`, aceita o pedido do outro lado. */
+  callVideo: (callId: string, accept = false) => request<Call>("POST", `${callPath(callId)}/video`, accept ? { accept } : {}),
   acceptCall: (id: string) => request<Call>("POST", `${callPath(id)}/accept`, {}),
   rejectCall: (id: string, message?: string) => request<Call>("POST", `${callPath(id)}/reject`, message ? { message } : {}),
   hangupCall: (id: string) => request<Call>("POST", `${callPath(id)}/hangup`, {}),

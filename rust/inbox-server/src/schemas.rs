@@ -650,6 +650,27 @@ pub fn call_reject(v: &Value) -> V<Option<String>> {
     o.opt_str("message", s().trim().min(1).max(1000))
 }
 
+/// Corpo de `POST /api/chats/:jid/call`: `{ video? }`.
+pub fn call_start(v: &Value) -> V<bool> {
+    Ok(object(v)?.opt_bool("video")?.unwrap_or(false))
+}
+
+/// Corpo de `POST /api/calls/:id/accept`: `{ camera? }`; sem ele, atende com a câmera.
+pub fn call_accept(v: &Value) -> V<bool> {
+    Ok(object(v)?.opt_bool("camera")?.unwrap_or(true))
+}
+
+/// Corpo de `POST /api/calls/:id/camera`: `{ on, id? }`.
+pub fn call_camera(v: &Value) -> V<(bool, Option<String>)> {
+    let o = object(v)?;
+    Ok((o.bool("on")?, o.opt_str("id", s().min(1).max(500))?))
+}
+
+/// Corpo de `POST /api/calls/:id/video`: `{ accept? }`; sem ele, pede vídeo.
+pub fn call_video(v: &Value) -> V<bool> {
+    Ok(object(v)?.opt_bool("accept")?.unwrap_or(false))
+}
+
 /// Corpo de `POST /api/calls/:id/mute`.
 pub fn call_mute(v: &Value) -> V<bool> {
     object(v)?.bool("muted")

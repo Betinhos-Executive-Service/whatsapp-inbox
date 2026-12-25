@@ -179,7 +179,8 @@ impl AppState {
     }
 
     /// Chamada como a tela pode ver. De conversa trancada com `hidden`: a que está tocando não aparece; a que já
-    /// está em curso segue sem nome, número nem vídeo, para poder ser encerrada.
+    /// está em curso segue sem nome, número nem vídeo, para poder ser encerrada. A própria câmera
+    /// continua dita: quem está com ela ligada precisa saber e poder desligar.
     pub fn call_view(&self, call: &Call, hidden: bool) -> Option<Value> {
         let mut view = json!(call);
         if hidden && self.about_locked(&view) {
@@ -192,6 +193,7 @@ impl AppState {
             if let Some(fields) = view.as_object_mut() {
                 fields.remove("video");
                 fields.remove("peerCameraOff");
+                fields.remove("videoRequest");
             }
         }
         Some(view)

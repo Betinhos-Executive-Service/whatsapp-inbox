@@ -2132,6 +2132,37 @@ body:has(.app--call) .toast { top: auto; bottom: 0; transform-origin: 50% 0; }
   .call-round:active:not(:disabled) { transform: none; }
 }
 
+/* ---- a própria câmera e o pedido de vídeo na chamada */
+.call-bar--notice { flex-wrap: wrap; row-gap: var(--bt-space-1-5); }
+.call-bar--notice .call-bar__text { flex: 1 1 120px; }
+.call-bar__notice { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--bt-space-2); }
+.call-camera-problem { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--bt-space-2); min-width: 0; font-size: var(--bt-font-size-12); font-weight: var(--bt-font-weight-bold); text-align: center; }
+.call-camera-problem span { min-width: 0; }
+.call-video__own {
+  position: absolute; right: var(--bt-space-2); bottom: var(--bt-space-2); width: clamp(96px, 30%, 160px); min-height: 72px; max-height: 45%;
+  display: grid; place-items: center; overflow: hidden; border: var(--bt-border-width-default) solid rgba(255, 255, 255, .3); border-radius: var(--bt-radius-md);
+  background-color: var(--bt-color-navy-900); color: var(--bt-color-white); font-size: var(--bt-font-size-11); text-align: center;
+  animation: motion-pop-in var(--bt-motion-fast) var(--bt-spring-fast);
+}
+/* Espelhada só no desenho. */
+.call-video__own-canvas { display: block; width: 100%; height: 100%; max-height: 100%; object-fit: contain; transform: scaleX(-1); }
+.call-video__own-canvas[hidden] { display: none; }
+.call-video__camera { max-width: 100%; }
+.call-video__camera select { max-width: 100%; min-width: 0; }
+.call-video__camera select:focus-visible { outline: none; }
+.call-video__camera:focus-within { box-shadow: 0 0 0 2px var(--bt-focus-border); }
+.call-round[data-off] { background-color: var(--bt-color-text-primary); border-color: var(--bt-color-text-primary); color: var(--bt-color-surface); }
+@media (hover: hover) and (pointer: fine) {
+  .call-round[data-off]:hover:not(:disabled) { background-color: var(--bt-color-text-primary); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .call-video__own { animation: none; }
+}
+/* Com o 2º botão de ligar, o cabeçalho estreito não sobra para o nome: "Notas" fica só com o ícone. */
+@container chat-header (max-width: 400px) {
+  .chat-pane__actions:has([aria-label="Ligar com vídeo"]) .chat-pane__notes-label { display: none; }
+}
+
 /* ---- teste da câmera em Configurações (ui/camera-settings.tsx) */
 .camera-test { position: relative; display: grid; flex: 0 0 auto; place-items: center; width: 100%; max-width: 420px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--bt-radius-lg); background-color: var(--bt-color-navy-900); color: var(--bt-color-white); font-size: var(--bt-font-size-13); }
 /* Como num espelho; só o desenho é invertido. */

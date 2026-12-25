@@ -23,9 +23,26 @@ pub(crate) struct FakeWa {
     /// Vídeo da chamada em curso.
     pub video: Mutex<Option<inbox_core::call_video::Frames>>,
     pub call: Mutex<Option<inbox_core::calls::Call>>,
+    /// A própria câmera na chamada.
+    pub own: Mutex<Option<inbox_core::call_video::Frames>>,
+    /// Conectado e com chamadas.
+    pub online: std::sync::atomic::AtomicBool,
 }
 
 impl FakeWa {
+    pub fn said(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn online(&self) -> bool {
+        self.online.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn on_call(&self, what: String) -> Result<inbox_core::calls::Call> {
+        self.record(what)?;
+        Ok(self.call.lock().unwrap().clone().ok_or(inbox_core::calls::CallFailure::NotFound)?)
+    }
+
     fn record(&self, call: String) -> Result<()> {
         self.calls.lock().unwrap().push(call);
         if self.fail {
@@ -49,7 +66,16 @@ impl WaClient for FakeWa {
         self.call.lock().unwrap().clone()
     }
     fn call_video(&self) -> Option<inbox_core::call_video::Frames> { self.video.lock().unwrap().clone() }
-    fn state(&self) -> ConnectionState { ConnectionState::disabled() }
+    fn own_video(&self) -> Option<inbox_core::call_video::Frames> { self.own.lock().unwrap().clone() }
+    fn calls_supported(&self) -> bool { self.online() }
+    fn release_camera(&self) { let _ = self.record("release_camera".into()); }
+    async fn start_call(&self, jid: &str, video: bool) -> Result<inbox_core::calls::Call> { self.on_call(format!("start_call {jid} {video}")) }
+    async fn accept_call(&self, id: &str, camera: bool) -> Result<inbox_core::calls::Call> { self.on_call(format!("accept_call {id} {camera}")) }
+    async fn call_camera(&self, id: &str, on: bool, device: Option<&str>) -> Result<inbox_core::calls::Call> { self.on_call(format!("call_camera {id} {on} {device:?}")) }
+    async fn call_video_request(&self, id: &str, accept: bool) -> Result<inbox_core::calls::Call> { self.on_call(format!("call_video_request {id} {accept}")) }
+    fn state(&self) -> ConnectionState {
+        if self.online() { ConnectionState { status: ConnectionStatus::Conectado, error: None, ..ConnectionState::disabled() } } else { ConnectionState::disabled() }
+    }
     fn subscribe(&self) -> broadcast::Receiver<WaEvent> { broadcast::channel(1).0.subscribe() }
     fn wake(&self, _: Option<&str>) {}
     fn conversation_of(&self, jid: &str) -> String { jid.to_string() }

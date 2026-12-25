@@ -830,7 +830,7 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             chat_json(&app, jid)
         }
         ("/lock", "POST") => crate::chat_lock::set(ctx, jid).await,
-        ("/call", "POST") => crate::calls::start(&app, jid).await,
+        ("/call", "POST") => crate::calls::start(ctx, jid).await,
         ("/send", "POST") => {
             let v = ctx.body().await?;
             let s = sc::send(&v)?;

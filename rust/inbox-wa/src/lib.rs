@@ -2,6 +2,7 @@
 //! A sessão fica em `DATA_DIR/wa-rust/` (formato diferente da pasta do Baileys: trocar exige parear de novo).
 
 mod calls;
+mod camera;
 mod client;
 mod fields;
 pub mod events;

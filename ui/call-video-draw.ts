@@ -76,7 +76,7 @@ function software(canvas: HTMLCanvasElement): Painter {
   };
 }
 
-/** Chame uma vez por canvas. `dispose` tira os ouvintes de perda do contexto. */
+/** Chame uma vez por canvas. `dispose` tira os ouvintes e, com o canvas já fora da tela, solta o contexto. */
 export function createPainter(canvas: HTMLCanvasElement): { paint: Painter; dispose: () => void } {
   const gl = canvas.getContext("webgl", { alpha: false, antialias: false });
   if (!gl) return { paint: software(canvas), dispose: () => undefined };
@@ -91,6 +91,8 @@ export function createPainter(canvas: HTMLCanvasElement): { paint: Painter; disp
     dispose: () => {
       canvas.removeEventListener("webglcontextlost", lost);
       canvas.removeEventListener("webglcontextrestored", restored);
+      // O navegador limita os contextos vivos, e a miniatura cria um a cada vez que a câmera liga.
+      if (!canvas.isConnected) gl.getExtension("WEBGL_lose_context")?.loseContext();
     },
   };
 }

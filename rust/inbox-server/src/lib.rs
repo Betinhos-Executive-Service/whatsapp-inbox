@@ -142,7 +142,7 @@ async fn start_with(config: Config, wa: Option<Arc<dyn inbox_core::wa::WaClient>
     let port = listener.local_addr()?.port();
     let token = random_token();
     let (events, _) = broadcast::channel(1024);
-    let wa = wa.unwrap_or_else(|| app::make_wa(config.wa_disabled, &store, &config.data_dir, config.audio.clone()));
+    let wa = wa.unwrap_or_else(|| app::make_wa(config.wa_disabled, &store, &config.data_dir, config.audio.clone(), config.camera.as_ref().map(|c| c.shared())));
     let mcp = Arc::new(ai::McpSetup { entry: config.mcp_entry.clone(), file: config.mcp_file.clone() });
     let lock = config.lock.clone().unwrap_or_else(|| lock::AppLock::open(config.data_dir.join(lock::FILE), lock::default_clock()));
     let chat_lock = config.chat_lock.clone().unwrap_or_else(|| chat_lock::ChatLock::open(config.data_dir.join(chat_lock::FILE), lock::default_clock()));

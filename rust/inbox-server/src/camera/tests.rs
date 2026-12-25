@@ -195,14 +195,14 @@ async fn sem_camera_ou_sem_abrir_diz_o_motivo_e_nada_fica_preso() {
     let r = rig("falha").await;
     for _ in 0..2 {
         let mut socket = page(&r.server, "ocupada").await.unwrap();
-        assert_eq!(reason(&mut socket).await.as_deref(), Some(FAILED));
+        assert_eq!(reason(&mut socket).await.as_deref(), Some(CAMERA_FAILED));
     }
     assert_eq!(r.counts(), (0, 0));
     r.server.shutdown().await;
 
     let r = rig_with("nenhuma", FakeCamera::new(&[]), PREVIEW_LIMIT).await;
     let mut socket = page(&r.server, "a").await.unwrap();
-    assert_eq!(reason(&mut socket).await.as_deref(), Some(NONE));
+    assert_eq!(reason(&mut socket).await.as_deref(), Some(inbox_core::call_camera::CAMERA_NONE));
     r.server.shutdown().await;
 }
 
@@ -231,7 +231,7 @@ impl CameraStream for Once {
 async fn camera_que_para_avisa_e_fecha() {
     let server = server("parou", Some(Preview::new(Arc::new(Unplugged), PREVIEW_LIMIT, PREVIEW_IDLE)), Arc::default()).await;
     let mut socket = page(&server, "a").await.unwrap();
-    assert_eq!(reason(&mut socket).await.as_deref(), Some(LOST));
+    assert_eq!(reason(&mut socket).await.as_deref(), Some(CAMERA_LOST));
     server.shutdown().await;
 }
 
@@ -242,10 +242,70 @@ async fn durante_uma_chamada_nao_abre() {
     let opened = fake.opened.clone();
     let server = server("chamada", Some(Preview::new(Arc::new(fake), PREVIEW_LIMIT, PREVIEW_IDLE)), wa.clone()).await;
     let jid = "1@s.whatsapp.net".to_string();
-    let call = Call { id: "c1".into(), peer: jid.clone(), chat_jid: jid, name: None, direction: CallDirection::In, state: CallPhase::Ringing, muted: false, started_at: None, end_reason: None, video: false, peer_camera_off: false };
+    let call = Call { id: "c1".into(), peer: jid.clone(), chat_jid: jid, name: None, direction: CallDirection::In, state: CallPhase::Ringing, muted: false, started_at: None, end_reason: None, video: false, peer_camera_off: false, camera: inbox_core::calls::OwnCamera::Off, camera_reason: None, video_request: None };
     *wa.call.lock().unwrap() = Some(call);
     assert_eq!(page(&server, "a").await.err(), Some(409));
     assert_eq!(opened.load(Ordering::SeqCst), 0);
+    server.shutdown().await;
+}
+
+/// A chamada pede a câmera (de qualquer conta): a prévia fecha dizendo por quê, e a vez fica com a chamada.
+#[tokio::test]
+async fn a_chamada_tira_a_camera_da_previa() {
+    let fake = cameras();
+    let released = fake.released.clone();
+    let preview = Preview::new(Arc::new(fake), PREVIEW_LIMIT, PREVIEW_IDLE);
+    let server = server("cede", Some(preview.clone()), Arc::default()).await;
+    let mut socket = page(&server, "a").await.unwrap();
+    frame(&mut socket).await;
+    let claim = preview.shared().claim();
+    let camera = preview.shared();
+    let turn = tokio::task::spawn_blocking(move || camera.wait_turn(Duration::from_secs(5), || true)).await.unwrap();
+    assert!(turn.is_some());
+    assert_eq!(released.load(Ordering::SeqCst), 1, "a vez só vem com a câmera solta");
+    assert_eq!(reason(&mut socket).await.as_deref(), Some(TAKEN));
+    // Com a vez livre, só a chamada que quer a câmera ainda recusa a prévia.
+    drop(turn);
+    assert_eq!(page(&server, "a").await.err(), Some(409));
+    drop(claim);
+    assert!(page(&server, "a").await.is_ok());
+    server.shutdown().await;
+}
+
+/// Correção 9: a chamada segura a câmera até o fim, e a tela precisa da lista para trocar.
+#[tokio::test]
+async fn durante_a_chamada_a_lista_e_a_que_a_abertura_leu() {
+    let preview = Preview::new(Arc::new(cameras()), PREVIEW_LIMIT, PREVIEW_IDLE);
+    let server = server("lista-chamada", Some(preview.clone()), Arc::default()).await;
+    let camera = preview.shared();
+    let _claim = camera.claim();
+    let _turn = camera.turn(Duration::ZERO).await.unwrap();
+    // Abrindo: a lista chega assim que a abertura a ler.
+    let (listed, ()) = tokio::join!(get(&server, "/api/calls/cameras"), async {
+        tokio::time::sleep(HANDOVER / 3).await;
+        drop(camera.open(None).unwrap());
+    });
+    assert_eq!(listed.1["cameras"].as_array().unwrap().len(), 3);
+    let start = std::time::Instant::now();
+    assert_eq!(get(&server, "/api/calls/cameras").await.1, listed.1);
+    assert!(start.elapsed() < HANDOVER, "não espera a vez");
+    server.shutdown().await;
+}
+
+/// Correção 12: a prévia não mostra a chamada; uma de conversa trancada que toca não a fecha.
+#[tokio::test]
+async fn chamada_de_trancada_que_toca_nao_fecha_a_previa() {
+    let wa = Arc::new(FakeWa::default());
+    let server = server("trancada", Some(Preview::new(Arc::new(cameras()), PREVIEW_LIMIT, PREVIEW_IDLE)), wa.clone()).await;
+    let mut socket = page(&server, "a").await.unwrap();
+    frame(&mut socket).await;
+    let jid = "5511900000001@s.whatsapp.net".to_string();
+    server.state.store.set_locked(&jid, true).unwrap();
+    *wa.call.lock().unwrap() = Some(Call { id: "c1".into(), peer: jid.clone(), chat_jid: jid, name: None, direction: CallDirection::In, state: CallPhase::Ringing, muted: false, started_at: None, end_reason: None, video: false, peer_camera_off: false, camera: inbox_core::calls::OwnCamera::Off, camera_reason: None, video_request: None });
+    assert!(server.state.call_video_hidden());
+    for _ in 0..3 {
+        frame(&mut socket).await;
+    }
     server.shutdown().await;
 }
 

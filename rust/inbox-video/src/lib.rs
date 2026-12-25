@@ -1,6 +1,7 @@
-//! Vídeo das chamadas: H.264 do outro lado → imagens prontas. Sem rede nem thread própria: quem chama
-//! entrega as unidades em ordem, fora das threads do tokio.
+//! Vídeo das chamadas: H.264 do outro lado → imagens prontas, e imagens da câmera → H.264 (`encoder`). Sem
+//! rede nem thread própria: quem chama entrega tudo em ordem, fora das threads do tokio.
 
+pub mod encoder;
 mod loss;
 
 use std::time::{Duration, Instant};

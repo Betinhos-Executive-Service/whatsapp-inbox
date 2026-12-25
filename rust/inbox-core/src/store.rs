@@ -673,10 +673,19 @@ impl Store {
         Ok(conn.prepare_cached("select value from settings where key = ?")?.query_row([key], |r| r.get(0)).optional()?)
     }
 
+    fn pref(&self, key: &str) -> serde_json::Value {
+        let prefs = self.get_setting("prefs").ok().flatten().and_then(|p| serde_json::from_str::<serde_json::Value>(&p).ok());
+        prefs.map(|p| p[key].clone()).unwrap_or_default()
+    }
+
     /// Preferência "Chamada de vídeo (experimental)": desligada por padrão.
     pub fn video_calls(&self) -> bool {
-        let prefs = self.get_setting("prefs").ok().flatten().and_then(|p| serde_json::from_str::<serde_json::Value>(&p).ok());
-        prefs.is_some_and(|p| p["videoCalls"] == true)
+        self.pref("videoCalls") == true
+    }
+
+    /// Câmera escolhida em Configurações; `None` é a primeira do aparelho.
+    pub fn call_camera(&self) -> Option<String> {
+        self.pref("camera").as_str().map(String::from)
     }
 
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {

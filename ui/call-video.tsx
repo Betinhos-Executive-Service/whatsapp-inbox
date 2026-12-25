@@ -1,13 +1,13 @@
-// Painel do vídeo recebido numa chamada 1:1 (experimental): encaixado à direita da conversa, ou por cima
-// dela quando ampliado ou em janela estreita. A própria câmera ainda não é enviada.
-import { Maximize2, Minimize2, PanelRightClose, VideoOff } from "lucide-react";
+// Painel da chamada de vídeo 1:1 (experimental): encaixado à direita da conversa, ou por cima dela quando
+// ampliado ou em janela estreita. A própria câmera fica numa miniatura no canto da imagem.
+import { ChevronDown, Maximize2, Minimize2, PanelRightClose, VideoOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { Avatar } from "./avatar.tsx";
 import { createPainter } from "./call-video-draw.ts";
 import { openFeed } from "./call-video-feed.ts";
 import { RETRY_MS, STABLE_MS } from "./call-video-state.ts";
-import { callName, type Call } from "./call-state.ts";
-import { Elapsed, HangupButton, MuteButton, TalkBadge, type CallController } from "./call.tsx";
+import { callName, cameraLive, type Call } from "./call-state.ts";
+import { CameraButton, CameraProblem, Elapsed, HangupButton, MuteButton, TalkBadge, useKeepFocus, type CallController } from "./call.tsx";
 import { exitAttrs, useHeld } from "./exit.tsx";
 import { useLinger } from "./motion.ts";
 
@@ -27,7 +27,11 @@ export function useVideoPanel(call: Call | null, enabled: boolean) {
   const wide = useSyncExternalStore(watchDock, fitsDocked);
   const [collapsedId, setCollapsed] = useState<string | null>(null);
   const [expandedId, setExpanded] = useState<string | null>(null);
-  const videoId = enabled && call?.video && call.state === "active" ? call.id : null;
+  // Feita ou atendida, antes de conectar, o painel já mostra a própria câmera.
+  const videoId = enabled && call?.video && call.state !== "ringing" && call.state !== "ended" ? call.id : null;
+  // A chamada voltou a ser de voz: um novo vídeo abre o painel de novo. Sem `chatJid` é a conversa trancada
+  // com a pasta fechada, que só esconde o vídeo: o recolhido continua.
+  if (collapsedId && call?.id === collapsedId && call.chatJid && !call.video) setCollapsed(null);
   const openId = videoId !== collapsedId ? videoId : null;
   const [shownId, closing] = useLinger(openId);
   const expanded = !!shownId && expandedId === shownId;
@@ -37,7 +41,7 @@ export function useVideoPanel(call: Call | null, enabled: boolean) {
   /** Alguém pediu para ver uma conversa ou a lista: o ampliado reduz; em janela estreita o painel vai para a faixa. */
   const reveal = useCallback(() => {
     setExpanded(null);
-    if (!fitsDocked()) setCollapsed(videoId);
+    if (!fitsDocked() && videoId) setCollapsed(videoId);
   }, [videoId]);
 
   return {
@@ -67,11 +71,12 @@ export function useVideoPanel(call: Call | null, enabled: boolean) {
   };
 }
 
-/** O vídeo do contato. Conexão que cai é reaberta com espera crescente, até desistir. */
-function useVideoFeed(canvas: RefObject<HTMLCanvasElement | null>, stage: RefObject<HTMLElement | null>) {
+/** Uma das imagens da chamada. Conexão que cai é reaberta com espera crescente, até desistir. */
+function useVideoFeed(path: string, canvas: RefObject<HTMLCanvasElement | null>, stage: RefObject<HTMLElement | null>, enabled: boolean) {
   const [hasFrame, setHasFrame] = useState(false);
   const [gaveUp, setGaveUp] = useState(false);
   useEffect(() => {
+    if (!enabled) return;
     const painter = createPainter(canvas.current!);
     let close: () => void;
     let retry: ReturnType<typeof setTimeout>;
@@ -79,7 +84,7 @@ function useVideoFeed(canvas: RefObject<HTMLCanvasElement | null>, stage: RefObj
     const connect = () => {
       const since = performance.now();
       let drew = false;
-      close = openFeed("/api/calls/video", stage.current!, painter.paint, {
+      close = openFeed(path, stage.current!, painter.paint, {
         frame: () => {
           drew = true;
           setHasFrame(true);
@@ -98,8 +103,24 @@ function useVideoFeed(canvas: RefObject<HTMLCanvasElement | null>, stage: RefObj
       close();
       painter.dispose();
     };
-  }, [canvas, stage]);
+  }, [path, canvas, stage, enabled]);
   return { hasFrame, gaveUp };
+}
+
+/** A própria câmera como sai para o outro lado, espelhada como num espelho. */
+function OwnVideo({ on }: { on: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  // Só conecta com a câmera aberta; na troca ela volta a `starting` e a conexão continua.
+  const [live, setLive] = useState(on);
+  if (on && !live) setLive(true);
+  const { hasFrame, gaveUp } = useVideoFeed("/api/calls/own-video", canvas, stage, live);
+  return (
+    <div ref={stage} className="call-video__own">
+      <canvas ref={canvas} className="call-video__own-canvas" role="img" aria-label="Sua câmera" hidden={!hasFrame || gaveUp} />
+      {(!hasFrame || gaveUp) && <span role="status">{gaveUp ? "Sem imagem" : "Abrindo câmera…"}</span>}
+    </div>
+  );
 }
 
 export function VideoPanel({ ctl, panel, onOpenChat }: { ctl: CallController; panel: ReturnType<typeof useVideoPanel>; onOpenChat: (jid: string) => void }) {
@@ -109,7 +130,10 @@ export function VideoPanel({ ctl, panel, onOpenChat }: { ctl: CallController; pa
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const collapse = useRef<HTMLButtonElement>(null);
-  const { hasFrame, gaveUp } = useVideoFeed(canvas, stage);
+  const root = useRef<HTMLElement>(null);
+  useKeepFocus(root);
+  const active = call?.state === "active";
+  const { hasFrame, gaveUp } = useVideoFeed("/api/calls/video", canvas, stage, active);
   // Quem abriu o painel (Atender, "Ver vídeo") estava na faixa, que sai junto: o foco fica no painel, não no `body`.
   useEffect(() => {
     if (document.activeElement === document.body) collapse.current?.focus();
@@ -117,10 +141,12 @@ export function VideoPanel({ ctl, panel, onOpenChat }: { ctl: CallController; pa
   if (!call) return null;
 
   const name = callName(call);
-  const status = call.peerCameraOff ? "Câmera desligada" : gaveUp ? "Vídeo indisponível" : hasFrame ? null : "Conectando vídeo…";
+  const waiting = call.state === "calling" ? "Chamando…" : "Conectando vídeo…";
+  const status = call.peerCameraOff ? "Câmera desligada" : gaveUp ? "Vídeo indisponível" : hasFrame ? null : waiting;
   const ExpandIcon = expanded ? Minimize2 : Maximize2;
   return (
     <section
+      ref={root}
       className="call-video"
       aria-label="Chamada de vídeo"
       {...exitAttrs(closing)}
@@ -135,7 +161,7 @@ export function VideoPanel({ ctl, panel, onOpenChat }: { ctl: CallController; pa
         <div className="call-video__who">
           <button type="button" className="call-video__name" title="Abrir a conversa" onClick={() => onOpenChat(call.chatJid)}>{name}</button>
           <p className="call-video__meta">
-            <span className="call-bar__dot" aria-hidden /> Vídeo · <Elapsed startedAt={call.startedAt} />
+            <span className={`call-bar__dot${active ? "" : " call-bar__dot--pulse"}`} aria-hidden /> Vídeo · {active ? <Elapsed startedAt={call.startedAt} /> : call.state === "calling" ? "chamando" : "conectando"}
           </p>
         </div>
         {panel.canExpand && (
@@ -159,12 +185,25 @@ export function VideoPanel({ ctl, panel, onOpenChat }: { ctl: CallController; pa
             </>
           )}
         </div>
+        {/* Na saída (e com a chamada já encerrada) a própria imagem some na hora. */}
+        {!closing && cameraLive(call) && <OwnVideo on={call.camera === "on"} />}
       </div>
       <footer className="call-video__footer">
+        <CameraProblem ctl={ctl} />
+        {/* Também com a câmera com defeito: é por aqui que se sai dela. */}
+        {!closing && (cameraLive(call) || call.camera === "unavailable") && ctl.videoCalls && ctl.cameras.length > 1 && (
+          <label className="call-pill call-pill--select call-video__camera">
+            <select aria-label="Trocar câmera" value={ctl.cameraId} onChange={(e) => ctl.pickCamera(e.target.value)}>
+              {ctl.cameras.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+            <ChevronDown size={13} aria-hidden />
+          </label>
+        )}
         <TalkBadge talk={ctl.talk} />
         {ctl.error && <span className="call-bar__error" role="alert">{ctl.error}</span>}
         <div className="call-video__actions">
-          <MuteButton ctl={ctl} round />
+          {active && <MuteButton ctl={ctl} round />}
+          <CameraButton ctl={ctl} round />
           <HangupButton ctl={ctl} round />
         </div>
       </footer>

@@ -442,6 +442,10 @@ pub fn merge_quick_replies(current: &[QuickReply], incoming: &[QuickReply]) -> (
 pub async fn save_settings(app: &Shared, s: crate::schemas::SettingsIn) -> R<()> {
     if let Some(prefs) = s.prefs {
         crate::prefs::save(&app.store, prefs)?;
+        // Sem a opção as rotas da câmera deixam de responder: ela não pode ficar ligada sem ter como desligar.
+        if !app.store.video_calls() {
+            app.wa.release_camera();
+        }
     }
     let st = &app.store;
     if let Some(k) = &s.jev {

@@ -168,7 +168,7 @@ fn tentativas_em_paralelo_contam_uma_a_uma() {
 
 #[test]
 fn so_chamada_feita_ou_atendida_usa_o_microfone() {
-    let mut call = Call { id: "1".into(), peer: String::new(), chat_jid: String::new(), name: None, direction: inbox_core::calls::CallDirection::In, state: CallPhase::Ringing, muted: false, started_at: None, end_reason: None, video: false, peer_camera_off: false };
+    let mut call = Call { id: "1".into(), peer: String::new(), chat_jid: String::new(), name: None, direction: inbox_core::calls::CallDirection::In, state: CallPhase::Ringing, muted: false, started_at: None, end_reason: None, video: false, peer_camera_off: false, camera: inbox_core::calls::OwnCamera::Off, camera_reason: None, video_request: None };
     for (state, holds) in [(CallPhase::Ringing, false), (CallPhase::Calling, true), (CallPhase::Connecting, true), (CallPhase::Active, true), (CallPhase::Ended, false)] {
         call.state = state;
         assert_eq!(mic_in_use(&call), holds, "{state:?}");

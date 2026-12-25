@@ -450,7 +450,7 @@ try {
   }
   await prefs(page, { theme: "light", uiStyle: "classic" });
   await panel(page).getByRole("button", { name: "Mariana" }).focus();
-  for (const name of ["Recolher", "Mudo", "Encerrar"]) {
+  for (const name of ["Recolher", "Mudo", "Ligar câmera", "Encerrar"]) {
     await page.keyboard.press("Tab");
     const focus = await page.evaluate(() => [document.activeElement.getAttribute("aria-label") || document.activeElement.textContent.trim(), getComputedStyle(document.activeElement).boxShadow]);
     assert.equal(focus[0], name);

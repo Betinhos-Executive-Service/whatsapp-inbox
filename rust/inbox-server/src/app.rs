@@ -45,7 +45,7 @@ pub struct AppState {
     pub photos: Arc<Photos>,
     /// Eventos já serializados no formato SSE (`event: x\ndata: {...}\n\n`).
     pub events: broadcast::Sender<Arc<str>>,
-    /// Prévia da câmera; `None` num servidor sem câmera.
+    /// Câmera do aparelho (prévia e chamada); `None` num servidor sem câmera.
     pub camera: Option<Arc<crate::camera::Preview>>,
     /// Bloqueio por senha, o mesmo em todas as contas do app.
     pub lock: Arc<crate::lock::AppLock>,
@@ -62,13 +62,13 @@ pub const LOCKED_MARK: &str = ": trancada\n";
 
 /// Cliente do WhatsApp: o `inbox-wa` (sessão em `data_dir/wa-rust`); com WA_DISABLED=1, `DisabledWa`
 /// (as ações falham com o aviso de "iniciando").
-pub fn make_wa(wa_disabled: bool, store: &Arc<Store>, data_dir: &std::path::Path, audio: Option<Arc<dyn inbox_core::call_audio::CallAudio>>) -> Arc<dyn WaClient> {
+pub fn make_wa(wa_disabled: bool, store: &Arc<Store>, data_dir: &std::path::Path, audio: Option<Arc<dyn inbox_core::call_audio::CallAudio>>, camera: Option<Arc<inbox_core::call_camera::SharedCamera>>) -> Arc<dyn WaClient> {
     if wa_disabled {
         return Arc::new(DisabledWa::new());
     }
     // Sem áudio do aparelho (servidor sozinho) não há chamadas: `calls_supported` fica falso.
     match audio {
-        Some(audio) => Arc::new(inbox_wa::WhatsApp::with_audio(store.clone(), data_dir, audio)),
+        Some(audio) => Arc::new(inbox_wa::WhatsApp::with_audio(store.clone(), data_dir, audio, camera)),
         None => Arc::new(inbox_wa::WhatsApp::new(store.clone(), data_dir)),
     }
 }

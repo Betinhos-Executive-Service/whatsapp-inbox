@@ -1,4 +1,5 @@
-//! `GET /api/calls/video`: o vídeo recebido na chamada, por WebSocket, para a página desta conta.
+//! `GET /api/calls/video`, o vídeo recebido na chamada, e `GET /api/calls/own-video`, a própria câmera como sai
+//! para o outro lado: por WebSocket, para a página desta conta.
 //!
 //! A página pede e o servidor responde, um quadro por pedido: ela manda um texto com a largura máxima que
 //! vai mostrar, em pixels (`0` = tamanho original), e recebe um binário com a imagem mais nova que ainda não
@@ -24,6 +25,11 @@ use crate::http::{HttpError, own_origin};
 /// Página que parou de ler não segura a conexão: sem o prazo, o fim da chamada e o bloqueio esperariam por ela.
 const SEND_LIMIT: Duration = Duration::from_secs(5);
 
+/// O pedido saiu da página do app. Processo local não manda `Origin`.
+pub(crate) fn from_page(app: &Shared, headers: &HeaderMap) -> bool {
+    headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()).is_some_and(|o| own_origin(o, app.port))
+}
+
 /// As travas de quem mostra imagem na tela: vídeo da chamada e prévia da câmera.
 pub(crate) fn refusal(app: &Shared, headers: &HeaderMap) -> Option<HttpError> {
     // Imagem é só para a tela: o MCP não tem estas rotas.
@@ -31,18 +37,28 @@ pub(crate) fn refusal(app: &Shared, headers: &HeaderMap) -> Option<HttpError> {
         return Some(HttpError::new(404, "Rota não encontrada."));
     }
     // WebSocket abre por GET, que o `guard` não confere: sem isto um site aberto neste PC leria o vídeo.
-    if !headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()).is_some_and(|o| own_origin(o, app.port)) {
+    if !from_page(app, headers) {
         return Some(HttpError::new(403, "Origem não permitida."));
     }
     app.lock.locked().then(|| HttpError::new(423, "O app está bloqueado."))
 }
 
 pub async fn open(State(app): State<Shared>, headers: HeaderMap, ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
-    if let Some(e) = refusal(&app, &headers) {
+    let frames = app.wa.call_video();
+    show(app, &headers, ws, frames, "Não há vídeo para mostrar.")
+}
+
+pub async fn open_own(State(app): State<Shared>, headers: HeaderMap, ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
+    let frames = app.wa.own_video();
+    show(app, &headers, ws, frames, "A sua câmera está desligada.")
+}
+
+fn show(app: Shared, headers: &HeaderMap, ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>, frames: Option<Frames>, none: &str) -> Response {
+    if let Some(e) = refusal(&app, headers) {
         return e.into_response();
     }
-    let Some(frames) = app.wa.call_video().filter(|_| app.store.video_calls() && !app.call_video_hidden()) else {
-        return HttpError::new(409, "Não há vídeo para mostrar.").into_response();
+    let Some(frames) = frames.filter(|_| app.store.video_calls() && !app.call_video_hidden()) else {
+        return HttpError::new(409, none).into_response();
     };
     match ws {
         Ok(ws) => ws.on_upgrade(move |mut socket| async move {
@@ -53,9 +69,9 @@ pub async fn open(State(app): State<Shared>, headers: HeaderMap, ws: Result<WebS
     }
 }
 
-/// Até as imagens acabarem (fim da chamada, câmera que para), o app ser bloqueado, a pasta de trancadas fechar
-/// com a chamada sendo de uma delas, a página sair ou, com `idle`, ela passar esse tempo sem pedir quadro. Quem
-/// chama fecha o WebSocket.
+/// Até as imagens acabarem (fim da chamada, câmera que para), o app ser bloqueado, a página sair ou, na chamada, a
+/// pasta de trancadas fechar sendo ela de uma delas. `idle` é só da prévia de Configurações, que não mostra a
+/// chamada: ela acaba quando a página passa esse tempo sem pedir quadro. Quem chama fecha o WebSocket.
 pub(crate) async fn stream(app: &Shared, socket: &mut WebSocket, mut frames: Frames, idle: Option<Duration>) {
     let mut lock = app.lock.changes();
     let mut end = frames.clone();
@@ -84,7 +100,7 @@ pub(crate) async fn stream(app: &Shared, socket: &mut WebSocket, mut frames: Fra
                 if let (Some(frame), Some(width)) = (frame, asked.take()) {
                     // Reduzir 720p custa alguns ms: fora das threads do tokio.
                     let Ok(bytes) = tokio::task::spawn_blocking(move || encode(&frame, width)).await else { break };
-                    if app.lock.locked() || app.call_video_hidden() || !send(socket, Message::Binary(bytes.into())).await {
+                    if app.lock.locked() || (idle.is_none() && app.call_video_hidden()) || !send(socket, Message::Binary(bytes.into())).await {
                         break;
                     }
                     since = Instant::now();
@@ -111,29 +127,8 @@ fn encode(f: &Frame, max_width: usize) -> Vec<u8> {
     for n in [w as u32, h as u32, u32::from(f.rotation), f.seq] {
         out.extend_from_slice(&n.to_le_bytes());
     }
-    if (w, h) == (f.width, f.height) {
-        out.extend_from_slice(&f.i420);
-        return out;
-    }
-    let (y, uv) = f.i420.split_at(f.width * f.height);
-    let (u, v) = uv.split_at(uv.len() / 2);
-    shrink(y, (f.width, f.height), (w, h), &mut out);
-    for plane in [u, v] {
-        shrink(plane, (f.width / 2, f.height / 2), (w / 2, h / 2), &mut out);
-    }
+    out.extend_from_slice(&f.shrunk(w, h));
     out
-}
-
-/// Reduz um plano pela média dos pixels que caem em cada ponto.
-fn shrink(plane: &[u8], (sw, sh): (usize, usize), (dw, dh): (usize, usize), out: &mut Vec<u8>) {
-    for y in 0..dh {
-        let rows = y * sh / dh..(y + 1) * sh / dh;
-        for x in 0..dw {
-            let cols = x * sw / dw..(x + 1) * sw / dw;
-            let sum: usize = rows.clone().flat_map(|r| &plane[r * sw..][cols.clone()]).map(|p| usize::from(*p)).sum();
-            out.push((sum / (rows.len() * cols.len())) as u8);
-        }
-    }
 }
 
 #[cfg(test)]

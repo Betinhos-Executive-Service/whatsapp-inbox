@@ -41,6 +41,14 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Sem imagem: avatar e uma linha ("Conectando vídeo…", "Câmera desligada", "Vídeo indisponível").
 - Entrada `panel` de 32 px do lado dele, saída `exit`; ampliar e reduzir são instantâneos. Esc no painel só reduz, nunca encerra.
 
+## Própria câmera e pedido de vídeo (só com a opção ligada)
+- Cabeçalho da conversa: "Ligar com vídeo" ao lado do telefone; em cabeçalho com menos de 400 px, "Notas" fica só com o ícone. O painel abre já chamando, com "Vídeo · chamando".
+- Miniatura da própria imagem no canto de baixo, à direita, espelhada (só no desenho); "Abrindo câmera…" até o primeiro quadro. Some com a câmera desligada, sem lugar reservado.
+- Rodapé do painel: botão redondo de câmera (cheio quando desligada, como o Mudo) e, só com 2 ou mais, a lista de câmeras. A troca vale só para a chamada.
+- Na faixa: "Pedir vídeo" na chamada de voz. O que pede decisão vai numa 2ª linha da faixa: "Pedido de vídeo" (Ignorar, Aceitar), "Aguardando resposta do vídeo" (Cancelar pedido) e o motivo inteiro da câmera indisponível (Tentar de novo).
+- No painel, com mais de uma câmera, o seletor fica também com a escolhida indisponível. Controle que some com o foco (aviso respondido) passa o foco ao botão de câmera ou ao Mudo.
+- Conversa trancada com a pasta fechada: nenhuma imagem; a faixa mantém "Desligar câmera".
+
 ## Teste da câmera (Configurações → Chamadas → Vídeo, `ui/camera-settings.tsx`)
 - Aparece só com a chamada de vídeo marcada e num app com câmera: seletor **Câmera**, botão **Testar câmera** (vira **Parar**) e, rodando, a prévia 16:9 de até 420 px sobre `--bt-color-navy-900`, com a imagem inteira e espelhada (só no desenho) e o selo "Câmera ligada". Antes da primeira imagem, "Abrindo a câmera".
 - Sem câmera: "Nenhuma câmera encontrada" e o botão desabilitado. Aviso de erro ou do prazo de 2 minutos em `hint--warning`, abaixo do botão. Trocar de câmera, minimizar ou esconder a janela param a prévia.

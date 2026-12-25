@@ -558,7 +558,7 @@ async fn chamada_de_trancada_nao_mostra_quem_e() {
     let r = Rig::new("chamada");
     let s = server(&r.dir.join("a"), &r.app_lock(), &r.open()).await;
     s.state.store.set_locked(HIDDEN, true).unwrap();
-    let mut call = Call { id: "1".into(), peer: HIDDEN.into(), chat_jid: HIDDEN.into(), name: Some("Nome".into()), direction: CallDirection::In, state: CallPhase::Ringing, muted: false, started_at: None, end_reason: None, video: false, peer_camera_off: false };
+    let mut call = Call { id: "1".into(), peer: HIDDEN.into(), chat_jid: HIDDEN.into(), name: Some("Nome".into()), direction: CallDirection::In, state: CallPhase::Ringing, muted: false, started_at: None, end_reason: None, video: false, peer_camera_off: false, camera: inbox_core::calls::OwnCamera::Off, camera_reason: None, video_request: None };
     assert!(s.state.call_view(&call, true).is_none());
     assert_eq!(s.state.call_view(&call, false).unwrap()["name"], "Nome");
     call.state = CallPhase::Active;
