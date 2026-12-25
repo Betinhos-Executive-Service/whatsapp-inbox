@@ -43,16 +43,19 @@ pub struct ConnectionState {
     pub syncing: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub received: Option<u64>,
+    /// O pareamento por número falhou depois do código entregue (ou o WhatsApp pediu outro).
+    #[serde(rename = "pairError", default, skip_serializing_if = "Option::is_none")]
+    pub pair_error: Option<String>,
 }
 
 impl ConnectionState {
     /// Antes do primeiro `start` (o `bootingState` do app.ts).
     pub fn booting() -> Self {
-        Self { status: ConnectionStatus::Iniciando, qr: None, me: None, error: None, syncing: None, received: None }
+        Self { status: ConnectionStatus::Iniciando, qr: None, me: None, error: None, syncing: None, received: None, pair_error: None }
     }
     /// Estado fixo com WA_DISABLED=1.
     pub fn disabled() -> Self {
-        Self { status: ConnectionStatus::Desconectado, qr: None, me: None, error: Some(WA_DISABLED_ERROR.into()), syncing: None, received: None }
+        Self { status: ConnectionStatus::Desconectado, qr: None, me: None, error: Some(WA_DISABLED_ERROR.into()), syncing: None, received: None, pair_error: None }
     }
     pub fn is_connected(&self) -> bool {
         self.status == ConnectionStatus::Conectado
@@ -315,6 +318,50 @@ pub fn event_channel() -> broadcast::Sender<WaEvent> {
 
 // ---- cliente
 
+/// Código de pareamento por número: 8 caracteres e quantos segundos ainda vale.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PairCode {
+    pub code: String,
+    #[serde(rename = "expiresIn")]
+    pub expires_in: u64,
+}
+
+/// Falhas esperadas do pareamento por número; o servidor as traduz em 409, 502 e 503.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PairFailure {
+    /// Este cliente não faz pareamento por número.
+    Unsupported,
+    /// Ainda não há conexão esperando leitura (abrindo ou reconectando).
+    NotReady,
+    AlreadyConnected,
+    /// Outro pedido de código ainda está em andamento.
+    Busy,
+    /// O pedido foi retirado por "Voltar ao QR".
+    Cancelled,
+    /// O WhatsApp recusou: número errado ou pedidos demais (ele responde igual nos dois casos).
+    Refused,
+    /// A conta não tem conexão por número liberada: repetir não muda nada.
+    NotAllowed,
+    NoAnswer,
+}
+
+impl std::fmt::Display for PairFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unsupported => "Este app não conecta por número.",
+            Self::NotReady => WA_STARTING_ERROR,
+            Self::AlreadyConnected => "Este WhatsApp já está conectado.",
+            Self::Busy => "Já estou gerando um código. Aguarde.",
+            Self::Cancelled => "Pedido de código cancelado.",
+            Self::Refused => "O WhatsApp não aceitou o pedido. Confira o número; se estiver certo, espere alguns minutos e tente de novo.",
+            Self::NotAllowed => "O WhatsApp não liberou a conexão por número para esta conta. Use o QR.",
+            Self::NoAnswer => "O WhatsApp não respondeu. Confira a internet e tente de novo.",
+        })
+    }
+}
+
+impl std::error::Error for PairFailure {}
+
 /// Métodos públicos da classe WhatsApp usados por app.ts, mesmas semânticas.
 /// Erros em português, prontos para a tela (sem conexão: `WA_NOT_CONNECTED_ERROR`).
 #[async_trait]
@@ -334,6 +381,12 @@ pub trait WaClient: Send + Sync {
     async fn stop(&self) -> Result<()>;
     /// Desconecta este aparelho, apaga a sessão e volta a mostrar o QR.
     async fn logout(&self) -> Result<()>;
+    /// Pede o código de 8 caracteres para conectar digitando-o no celular; `phone` só dígitos, com DDI.
+    async fn pair_with_phone(&self, _phone: &str) -> Result<PairCode> {
+        Err(PairFailure::Unsupported.into())
+    }
+    /// Desiste do código pedido e volta a valer só o QR.
+    async fn cancel_pairing(&self) {}
     /// Força reconexão já (volta da suspensão ou "Reconectar agora"); `None` usa `WAKE_REASON`.
     fn wake(&self, reason: Option<&str>);
 

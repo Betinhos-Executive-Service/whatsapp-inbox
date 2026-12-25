@@ -69,6 +69,11 @@ description: "Verifica a interface do WhatsApp Inbox no navegador, sem WhatsApp:
 - Sem `node_modules`: monte esbuild/react/lucide-react fora do repo e use `uiOptions` de `scripts/ui-build.mjs` (feito na tarefa 4; prints em `docs/features/chamadas-voz-video/prints/`).
 - Áudio real, notificação do sistema e as rotas de ação contra o WhatsApp não se provam aqui.
 
+## Conectar por número (tela de conexão)
+- Só com o servidor Rust. Com `WA_DISABLED=1` a tela de conexão não aparece: no Playwright, troque o `EventSource` por um stub que dispara `state` com `connection.status: "qr"` e intercepte `GET /api/state` e `/api/pair-code` (GET `{supported:true}`, POST `{code, expiresIn}`, DELETE 204; 404 = Node).
+- Esperado: botão abaixo do QR → campo com "+55 " e cursor no fim → duplo clique gera um só POST → código `ABCD-1234`, "Copiar" sem hífen. `connection` com `pairError`, queda (`reconectando` → `qr`) ou prazo vencido tiram o código e sobra "Gerar outro código"; "Voltar ao QR" faz DELETE; `conectado` abre as conversas. No formulário do número, `reconectando`/`iniciando` não tiram a tela de conexão. Prints: `docs/features/funcoes-do-zeus/prints/numero-*.png`.
+- Pareamento de verdade (celular digitando o código) só no PC do Renan.
+
 ## Tradução automática (balão e Tab)
 - Sem IA na VM: grave 2 ou 3 mensagens recebidas em inglês numa conversa do seed e o cache em `data/translations/<jid>/<id>.json` (`{"from":"en","to":"pt","text":"..."}`); reabra a conversa.
 - Esperado: abaixo de cada balão, "Traduzido · inglês" e o texto em português; o original intacto. Um único `GET /api/translations/<jid>` por conversa aberta, nenhum por balão.

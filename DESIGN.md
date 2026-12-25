@@ -12,3 +12,8 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - `prefers-reduced-motion`: sem animação de entrada, saída, anel, ponto, balanço do telefone, erro e menu; sobram só trocas de cor.
 - Ligar: telefone no cabeçalho (32 px, `--bt-color-action-soft`, desabilitado se já há chamada). Só no cabeçalho da conversa aberta: a lista não tem atalho de ligar (decisão do Renan em 14/12/2026, para evitar ligação acidental). Grupo, WhatsApp desconectado e servidor sem o recurso: sem botão.
 - Celular (≤ 820 px): a faixa quebra em duas linhas, botões embaixo.
+
+## Conexão (QR ou número, `ui/pair.tsx`)
+- Mesmo cartão da tela do QR. "Conectar com número de telefone" é botão secundário abaixo do QR; só aparece se o servidor anuncia o recurso. No caminho por número, "Voltar ao QR" (ghost) fica sempre à vista.
+- Código em dois blocos (`ABCD-1234`), `--bt-font-size-34`, `--bt-font-family-mono`, caixa `--bt-color-surface-soft` de 72 px (a mesma altura enquanto gera, para nada pular). Embaixo, "Vale até HH:MM" (hora fixa, sem contagem regressiva). Código que deixou de valer sai da tela junto com o passo a passo: fica o aviso e "Gerar outro código" vira o botão principal.
+- O caminho por número entra só com opacidade, 150 ms `--bt-ease-out`; a volta ao QR é instantânea. Com animações reduzidas a entrada também é instantânea (regra global dos tokens).

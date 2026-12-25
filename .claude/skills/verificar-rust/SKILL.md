@@ -37,6 +37,8 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - Link `whatsapp://send` (wa.me no navegador) com o app ainda subindo: a 2ª instância guarda o link em `early_link` até `links_ready` e ele abre na conta ativa com o `text` no rascunho. Testar no Windows: feche o app, clique o link e clique de novo logo em seguida.
 
 - Chamadas de voz (`inbox-core/src/calls.rs`, `inbox-wa/src/calls.rs`, `client/voice.rs`, `inbox-server/src/calls.rs`): testes cobrem estados, 2ª oferta recusada, rotas 409/503/400 e o registro no chat (`ingest::tests::chamada_feita_*`: chamada feita sai como mensagem minha; "não atendida" não soma não lida).
+- Conectar por número (`inbox-server/src/pair.rs`, `inbox-wa/src/client.rs`): `cargo test -p inbox-server pair` (WaClient falso). Os métodos obrigatórios novos do trait precisam entrar no `Fake` de `pair/tests.rs`. `DELETE` sem `content-type: application/json` leva 415: a tela manda `{}`. Com código vivo a biblioteca não derruba a conexão quando os QRs acabam (`disconnected: false`); quem reconecta é o app.
+- `CARGO_TARGET_DIR` dividido entre worktrees pode reaproveitar crate de outra árvore: em dúvida, `touch rust/*/src/*.rs` antes.
 - `inbox-audio`: testes do conversor (48k/2ch, 44.1k/1ch → 960 amostras a 16 kHz) e do AEC em eco sintético. Som real só com `cargo run -p inbox-audio --example eco_local` na máquina do Renan (fala → ouve de volta sem microfonia).
 
 ## Evidência obrigatória
