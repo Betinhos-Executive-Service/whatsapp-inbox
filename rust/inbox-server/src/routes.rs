@@ -227,7 +227,13 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     let action = chat_match.as_ref().map(|(_, a)| a.clone()).unwrap_or_default();
 
     if path == "/api/events" && get {
-        return Ok(crate::http::events(&app));
+        return Ok(crate::http::events(&app, ctx.q("only") == Some("lock")));
+    }
+    if path == "/api/lock" && get {
+        return json(&app.lock.status());
+    }
+    if let (["api", "lock", action], true) = (segs.as_slice(), post) {
+        return crate::lock::act(ctx, action).await;
     }
     if path == "/api/calls" && get {
         return json(&crate::calls::info(&app));

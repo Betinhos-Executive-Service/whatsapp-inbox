@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, LoaderCircle, Mic, Pause, Pencil, Play, RefreshCw, Reply, Sparkles, Sticker, Trash2, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, mediaUrl, type AudioSummary, type Message, type OutgoingMedia } from "./api.ts";
+import { activity } from "./lock-state.ts";
 import { mediaPreview } from "./media-preview.ts";
 import { desktop } from "./desktop.ts";
 import { canEditImage } from "./image-editor/model.ts";
@@ -1476,6 +1477,8 @@ export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Re
     const levels: number[] = Array(LEVEL_BARS).fill(0);
     const tick = () => {
       const s = sample();
+      // Falando, a pessoa não toca no teclado: sem isto o bloqueio automático perderia a gravação.
+      if (!paused) activity.note();
       if (s.level !== null) {
         levels.shift();
         levels.push(s.level);
@@ -1488,7 +1491,7 @@ export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Re
     tick();
     const timer = window.setInterval(tick, 66);
     return () => window.clearInterval(timer);
-  }, [sample]);
+  }, [sample, paused]);
   const transcribe = async () => {
     setTranscribing(true);
     try {

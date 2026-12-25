@@ -1,4 +1,5 @@
 import type { Call, CallsInfo } from "./call-state.ts";
+import type { LockStatus } from "./lock-state.ts";
 
 export type Status = "aberta" | "aguardando" | "resolvida";
 export type Priority = "alta" | "media" | "baixa";
@@ -281,6 +282,9 @@ export type AppState = {
   labels: Label[];
 };
 
+/** Erro da API: `status` é o HTTP; `retryAfterMs` vem com senha errada no bloqueio do app. */
+export type ApiError = Error & { status?: number; retryAfterMs?: number };
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -294,7 +298,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw new Error("Sem comunicação com o WhatsApp Inbox. Confira se o app está aberto e tente de novo.");
   }
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error ?? `Falha na comunicação com o app (${res.status}).`);
+  if (!res.ok) throw Object.assign(new Error(data?.error ?? `Falha na comunicação com o app (${res.status}).`), { status: res.status, retryAfterMs: data?.retryAfterMs });
   return data as T;
 }
 
@@ -312,6 +316,17 @@ export const api = {
   hangupCall: (id: string) => request<Call>("POST", `${callPath(id)}/hangup`, {}),
   muteCall: (id: string, muted: boolean) => request<Call>("POST", `${callPath(id)}/mute`, { muted }),
   setCallDevice: (id: string | null) => request<{ device: string | null }>("POST", "/api/calls/device", { id }),
+  /** Bloqueio do app (só o servidor Rust): 404 no Node/Electron. */
+  lock: () => request<LockStatus>("GET", "/api/lock"),
+  lockNow: () => request<LockStatus>("POST", "/api/lock/lock", {}),
+  unlock: (password: string) => request<LockStatus>("POST", "/api/lock/unlock", { password }),
+  lockActivity: () => request<LockStatus>("POST", "/api/lock/activity", {}),
+  /** Define a senha; se já há uma, troca (exige a atual). */
+  setLockPassword: (password: string, current: string) => request<LockStatus>("POST", "/api/lock/password", { password, current }),
+  removeLockPassword: (current: string) => request<LockStatus>("POST", "/api/lock/remove", { current }),
+  setAutoLock: (minutes: number) => request<LockStatus>("POST", "/api/lock/auto", { minutes }),
+  /** Sai de todas as contas, apaga as conversas deste computador e só então a senha. */
+  forgotLock: (confirm: string) => request<LockStatus>("POST", "/api/lock/forgot", { confirm }),
   chats: () => request<Chat[]>("GET", "/api/chats"),
   messages: (jid: string, before?: number) =>
     request<Message[]>("GET", `${chatPath(jid)}/messages${before ? `?before=${before}` : ""}`),

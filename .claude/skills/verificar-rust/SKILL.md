@@ -39,6 +39,8 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - Chamadas de voz (`inbox-core/src/calls.rs`, `inbox-wa/src/calls.rs`, `client/voice.rs`, `inbox-server/src/calls.rs`): testes cobrem estados, 2ª oferta recusada, rotas 409/503/400 e o registro no chat (`ingest::tests::chamada_feita_*`: chamada feita sai como mensagem minha; "não atendida" não soma não lida).
 - `inbox-audio`: testes do conversor (48k/2ch, 44.1k/1ch → 960 amostras a 16 kHz) e do AEC em eco sintético. Som real só com `cargo run -p inbox-audio --example eco_local` na máquina do Renan (fala → ouve de volta sem microfonia).
 
+- Bloqueio do app (mudou `password.rs`, `lock.rs` ou um toast): `cargo test -p inbox-server lock` e `password`, `cargo test -p inbox-desktop bloqueado`. O relógio é injetado: nada de `sleep`. Todo toast novo com dado de conversa passa por `show_toast` (`main.rs`), nunca direto por `toast::show`; canal novo da ponte já nasce descartado no bloqueio (`policy::allowed_while_locked`).
+
 ## Evidência obrigatória
 - Saída do `cargo test` e das duas paridades em `.verificacao/<data>-<branch>/`.
 

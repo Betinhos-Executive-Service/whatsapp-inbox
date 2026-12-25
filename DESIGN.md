@@ -12,3 +12,11 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - `prefers-reduced-motion`: sem animação de entrada, saída, anel, ponto, balanço do telefone, erro e menu; sobram só trocas de cor.
 - Ligar: telefone no cabeçalho (32 px, `--bt-color-action-soft`, desabilitado se já há chamada). Só no cabeçalho da conversa aberta: a lista não tem atalho de ligar (decisão do Renan em 14/12/2026, para evitar ligação acidental). Grupo, WhatsApp desconectado e servidor sem o recurso: sem botão.
 - Celular (≤ 820 px): a faixa quebra em duas linhas, botões embaixo.
+
+## Bloqueio do app (`ui/lock.tsx`, `ui/lock-settings.tsx`)
+- Tela de bloqueio: um cartão `.surface` de até 400 px no centro do fundo `--bt-color-canvas`, com o ícone azul da tela de conexão. Nada do app aparece em volta: nem lista, nem contas, nem versão borrada (o app não é montado).
+- Sem animação para bloquear nem desbloquear: é ação de teclado, repetida o dia todo.
+- Senha errada: erro no próprio campo e a espera no botão ("Tente de novo em 4 s"), desabilitado. Sem tremer e sem toast.
+- Durante uma chamada feita ou atendida o app não bloqueia: aviso "Encerre a chamada antes de bloquear o app.", para o Encerrar nunca sumir com o microfone aberto. Chamada recebida com o app bloqueado: só o aviso do sistema, sem nome.
+- "Esqueci a senha" troca o conteúdo do mesmo cartão (não abre outra janela): o que se perde em lista, palavra APAGAR digitada e botão `danger`.
+- Configurações: formulário de senha com até 360 px, dentro da própria seção; cada ação vale na hora, sem o "Salvar alterações".

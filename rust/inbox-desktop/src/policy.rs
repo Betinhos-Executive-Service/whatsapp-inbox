@@ -23,6 +23,12 @@ pub fn media_permission(kind: PermissionKind, url: Option<&url::Url>, port: Opti
     if url.is_some_and(|u| own_origin(u, port)) { PermissionResponse::Allow } else { PermissionResponse::Deny }
 }
 
+/// Com o app bloqueado só passa o que não toca em conversa nem em conta: atualização do app, selo da barra de
+/// tarefas e o que as páginas pedem ao abrir. O resto é descartado em silêncio (quem chama recebe nulo, não erro).
+pub fn allowed_while_locked(channel: &str) -> bool {
+    channel.starts_with("update:") || matches!(channel, "app:info" | "app:unread" | "app:focus" | "account:info" | "rail:ready" | "rail:badge")
+}
+
 /// Intervalo em que a thread confere os relógios, e a folga acima dele que só a suspensão explica.
 pub const RESUME_TICK_MS: u64 = 5_000;
 const RESUME_GAP_MS: u64 = 30_000;
@@ -62,6 +68,16 @@ mod tests {
         // O resto fica com o WebView.
         assert_eq!(media_permission(PermissionKind::Geolocation, Some(&own), Some(4100)), PermissionResponse::Default);
         assert_eq!(media_permission(PermissionKind::Notifications, Some(&u("https://example.com/")), Some(4100)), PermissionResponse::Default);
+    }
+
+    #[test]
+    fn bloqueado_descarta_acoes() {
+        for c in ["media:open", "media:copy-files", "media:copy-image", "media:warm", "chat:export", "app:open-url", "app:take-link", "account:add", "account:rename", "shortcut", "rail:select", "rail:menu", "rail:add", "novo:canal"] {
+            assert!(!allowed_while_locked(c), "{c}");
+        }
+        for c in ["update:get", "update:install", "app:info", "account:info", "rail:ready", "rail:badge"] {
+            assert!(allowed_while_locked(c), "{c}");
+        }
     }
 
     #[test]

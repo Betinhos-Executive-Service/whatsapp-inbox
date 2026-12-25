@@ -625,6 +625,14 @@ ul, ol { margin: 0; padding: 0; }
 .connect__qr { width: 280px; height: 280px; border-radius: var(--bt-radius-md); border: var(--bt-border-width-default) solid var(--bt-color-border); background-color: var(--bt-color-white); }
 .connect__qr--loading { display: grid; place-content: center; justify-items: center; gap: var(--bt-space-2); color: var(--bt-color-text-secondary); background-color: var(--bt-color-surface-soft); }
 
+/* ---- bloqueio do app */
+.lock { height: 100dvh; overflow-y: auto; display: grid; place-items: center; padding: var(--bt-space-4); background-color: var(--bt-color-canvas); }
+.lock__card { width: min(100%, 400px); display: flex; flex-direction: column; gap: var(--bt-space-3); padding: var(--bt-space-6); }
+.lock__card > .connect__icon, .lock__card > .connect__icon + h1 { align-self: center; }
+.lock__list { display: flex; flex-direction: column; gap: var(--bt-space-1); padding-left: var(--bt-space-5); }
+.lock__actions { justify-content: flex-end; }
+.lock-form { max-width: 360px; }
+
 /* ---- drawer */
 .drawer { position: fixed; inset: 0; z-index: var(--bt-z-index-drawer); }
 .drawer__overlay { position: absolute; inset: 0; background-color: rgba(0, 26, 61, var(--bt-opacity-backdrop)); animation: fade var(--bt-duration-normal) var(--bt-ease-out); }

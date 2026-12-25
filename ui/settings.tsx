@@ -1,6 +1,6 @@
 import { EASE_OUT, SWAP_IN, useLinger, usePulse } from "./motion.ts";
 import { exitAttrs } from "./exit.tsx";
-import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
+import { Bell, Briefcase, ChartColumn, Copy, Download, Lock, Monitor, Moon, Palette, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type QuickReply, type Theme, type UiStyle, type Accent, type TextSize, type Density, type Corners } from "./api.ts";
 import { desktop, useAccount, type ReleaseInfo, type UpdateState } from "./desktop.ts";
@@ -9,6 +9,8 @@ import { ClaudeOptionsPanel, DeepSeekOptionsPanel, JevContextField } from "./ai-
 import { applyAppearance, applyTheme } from "./theme.ts";
 import { Button, buttonClassName, Checkbox, Field, Input, Radio, SegmentedControl, Select, Textarea } from "./ds/index.ts";
 import { AiUsagePanel } from "./ai-usage.tsx";
+import { useLock } from "./lock.tsx";
+import { LockPanel } from "./lock-settings.tsx";
 import { languageLabel } from "./organize.tsx";
 import { releaseChanges } from "./update.tsx";
 
@@ -22,11 +24,12 @@ type Props = {
   notify: (kind: "error" | "success", text: string) => void;
 };
 
-export type Tab = "geral" | "aparencia" | "notificacoes" | "ia" | "gastos" | "etiquetas" | "respostas" | "conta";
+export type Tab = "geral" | "aparencia" | "notificacoes" | "bloqueio" | "ia" | "gastos" | "etiquetas" | "respostas" | "conta";
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "geral", label: "Geral", icon: <Settings2 size={16} aria-hidden /> },
   { id: "aparencia", label: "Aparência", icon: <Palette size={16} aria-hidden /> },
   { id: "notificacoes", label: "Notificações", icon: <Bell size={16} aria-hidden /> },
+  { id: "bloqueio", label: "Bloqueio do app", icon: <Lock size={16} aria-hidden /> },
   { id: "ia", label: "IA", icon: <KeyRound size={16} aria-hidden /> },
   { id: "gastos", label: "Gastos com IA", icon: <ChartColumn size={16} aria-hidden /> },
   { id: "etiquetas", label: "Etiquetas", icon: <Tags size={16} aria-hidden /> },
@@ -605,6 +608,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   const panel = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<Element | null>(null);
   const isDesktop = !!desktop();
+  const hasLock = !!useLock();
   const liveAi = useAiStatus();
 
   // Abre sempre a partir do estado salvo.
@@ -779,7 +783,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
 
         <div className="settings-layout">
         <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Seções das configurações">
-          {TABS.map((t) => (
+          {TABS.filter((t) => t.id !== "bloqueio" || hasLock).map((t) => (
             <button
               key={t.id}
               role="tab"
@@ -1250,6 +1254,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
             </section>
           )}
 
+          {tab === "bloqueio" && <LockPanel notify={notify} />}
           {tab === "conta" && isDesktop && <AccountsPanel />}
           {tab === "conta" && (
             <section className="surface stack">

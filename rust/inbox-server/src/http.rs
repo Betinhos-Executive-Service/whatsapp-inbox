@@ -118,12 +118,18 @@ impl AsRef<[u8]> for SseChunk {
     }
 }
 
-/// `/api/events`: primeiro o estado, depois cada evento (SSE).
-pub fn events(app: &Shared) -> Response {
-    let first = format!("event: state\ndata: {}\n\n", serde_json::to_string(&app.public_state()).unwrap_or_default());
+/// `/api/events`: primeiro o estado e o bloqueio, depois cada evento (SSE). Com `only_lock` (tela de bloqueio)
+/// saem só os eventos `lock`: a página bloqueada não recebe conversa nenhuma.
+pub fn events(app: &Shared, only_lock: bool) -> Response {
+    // Assina antes de ler o estado: um bloqueio que caia entre os dois não se perde.
     let rx = BroadcastStream::new(app.events.subscribe());
+    let state = if only_lock { String::new() } else { format!("event: state\ndata: {}\n\n", serde_json::to_string(&app.public_state()).unwrap_or_default()) };
+    let lock = app.lock.clone();
+    let lock_event = move || format!("event: lock\ndata: {}\n\n", serde_json::to_string(&lock.status()).unwrap_or_default());
+    let first = state + &lock_event();
     let stream = tokio_stream::once(Ok::<Bytes, Infallible>(Bytes::from(first)))
-        .chain(rx.filter_map(|m| m.ok().map(|s| Ok::<Bytes, Infallible>(Bytes::from_owner(SseChunk(s))))));
+        // Página lenta que perdeu eventos: um deles pode ter sido o bloqueio, então o estado dele vai de novo.
+        .chain(rx.map(move |m| m.unwrap_or_else(|_| lock_event().into())).filter(move |s| !only_lock || s.starts_with("event: lock\n")).map(|s| Ok(Bytes::from_owner(SseChunk(s)))));
     let mut res = Response::new(Body::from_stream(stream));
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
@@ -195,6 +201,8 @@ pub async fn static_file(app: &Shared, method: &Method, headers: &HeaderMap, pat
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type(&file)));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(if hashed { "public, max-age=31536000, immutable" } else { "no-cache" }));
     h.insert(header::ETAG, HeaderValue::from_str(&entry.etag).unwrap());
+    // Outro site não embute o app para induzir cliques (Bloquear, "Esqueci a senha").
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
     if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(entry.etag.as_str()) {
         *res.status_mut() = StatusCode::NOT_MODIFIED;
         return Ok(res);
