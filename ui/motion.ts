@@ -217,7 +217,7 @@ export function clipTo(box: Box, area: { width: number; height: number }, radius
 
 /**
  * Saída animada para quem fecha a si mesmo (modal, painel, menu): `close()` liga `closing`
- * (o componente põe `data-closing` e o CSS toca a saída) e chama `onClose` depois de `ms`.
+ * (o componente põe `data-closing` e o CSS toca a saída) e chama `onClose` quando ela acaba.
  * Fechar duas vezes não repete; com animações reduzidas fecha na hora. Usa relógio e não
  * `animationend`, que não dispara se o elemento estiver oculto ou sem animação.
  */
@@ -244,8 +244,8 @@ export function useExit(onClose: () => void): [closing: boolean, close: () => vo
 }
 
 /**
- * Saída animada para o que o pai mostra com `valor && <Coisa />`: segura o último valor por
- * `ms` depois que ele some, para a saída ter o que desenhar. Devolve `[valor, saindo]`.
+ * Saída animada para o que o pai mostra com `valor && <Coisa />`: segura o último valor pelo tempo
+ * da saída depois que ele some, para ela ter o que desenhar. Devolve `[valor, saindo]`.
  */
 export function useLinger<T>(value: T | null | undefined | false): [shown: T | null, closing: boolean] {
   const live = value || null;

@@ -6,7 +6,7 @@ import { animate, MOTION, motionOff } from "./motion.ts";
  * próprio selo (`.rolling-count` em motion.css). `className` é a do selo ("count"). Só a troca rola: na
  * primeira vez que aparece, o número já está no lugar. Não use `key` com o valor: remontar perde a troca.
  */
-export function RollingCount({ value, className, label, ref }: { value: number | string; className?: string; label?: string; ref?: Ref<HTMLSpanElement> }) {
+export function RollingCount({ value, className, label, ref }: { value: number | string; className: string; label?: string; ref?: Ref<HTMLSpanElement> }) {
   const [now, setNow] = useState(value);
   const [old, setOld] = useState<number | string | null>(null);
   if (now !== value) {
@@ -31,7 +31,7 @@ export function RollingCount({ value, className, label, ref }: { value: number |
     else setOld(null);
   }, [now]);
   return (
-    <span ref={ref} className={`rolling-count${className ? ` ${className}` : ""}`} aria-label={label}>
+    <span ref={ref} className={`rolling-count ${className}`} aria-label={label}>
       <span ref={inEl} className="rolling-count__value">{now}</span>
       {old !== null && <span ref={outEl} className="rolling-count__value rolling-count__value--old" aria-hidden>{old}</span>}
     </span>

@@ -1564,6 +1564,9 @@ function useAttending() {
 /** Uma só para o app: compara a hora em que cada conversa foi aberta. */
 const calmOpening = openingGate();
 
+/** O elemento que uma animação move. */
+const targetOf = (a: Animation) => (a.effect as KeyframeEffect).target as HTMLElement;
+
 function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, notify, onChat, onOpen, quickReplies, onSetupAi, sendTyping, focus, privateReply, onPrivateReply, onContact, incoming, onIncoming }: {
   /** Arquivos soltos sobre esta conversa na lista: entram na bandeja de anexos. */
   incoming: IncomingFiles | null;
@@ -2133,14 +2136,13 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   /** A mensagem real entrou no lugar da provisória (outro elemento): a entrada em curso segue nela, de onde estava. */
   const followSwap = (el: HTMLElement) => {
     for (const a of tailAnims.current) {
-      const effect = a.effect as KeyframeEffect;
-      const target = effect.target as HTMLElement;
+      const target = targetOf(a);
       if (target.isConnected || a.playState !== "running") continue;
       const localId = target.closest<HTMLElement>(".message-row")?.dataset.messageId;
       const realId = [...claimed.current].find(([, local]) => local === localId)?.[0];
       const row = realId ? el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(realId)}"]`) : null;
       const next = target.matches(".message-row") ? row : row?.querySelector(".bubble");
-      if (next) effect.target = next;
+      if (next) (a.effect as KeyframeEffect).target = next;
     }
   };
 
@@ -2150,7 +2152,6 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     const top = el.getBoundingClientRect().top;
     // Chegou com a subida anterior em andamento: parte de onde as linhas estão agora, sem salto nem fila.
     let carry = 0;
-    const targetOf = (a: Animation) => (a.effect as KeyframeEffect).target as HTMLElement;
     const running = tailAnims.current.filter((a) => a.playState === "running" && targetOf(a).isConnected);
     const sliding = running.filter((a) => targetOf(a).matches(".message-row"));
     if (sliding[0]) {
