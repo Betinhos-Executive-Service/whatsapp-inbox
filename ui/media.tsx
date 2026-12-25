@@ -9,7 +9,7 @@ import { computeWaveform } from "./waveform.ts";
 import { ChatGallery } from "./gallery.tsx";
 import { ImageReady, ZoomableImage, type ZoomableImageHandle } from "./zoomable-image.tsx";
 import { useCrispSrcSet } from "./crisp-image.ts";
-import { animate, MOTION, motionOff, useExit, useLingerList } from "./motion.ts";
+import { animate, MOTION, motionOff, useExit, useLingerList, VIEWER_READY_WAIT } from "./motion.ts";
 import { exitAttrs, useClosing, useHeld, useLeaveInPlace, useReturnFocus } from "./exit.tsx";
 import { messageBody } from "./conversation.tsx";
 import { Button, Select } from "./ds/index.ts";
@@ -306,8 +306,6 @@ const closeOnBackdrop = (onClose: () => void) => (e: React.MouseEvent<HTMLDivEle
   if (t === e.currentTarget || t.classList.contains("zoomable") || t.classList.contains("viewer-shell__center")) onClose();
 };
 
-/** Imagem que demora mais que isto para ter tamanho entra sem crescer da miniatura (não espera a rede). */
-const READY_WAIT = 150;
 const REST = "translate(0px, 0px) scale(1)";
 
 /** Parte de `el` que aparece na janela, recortada pelos pais que rolam ou escondem o excesso. */
@@ -423,7 +421,7 @@ function useViewerMotion(panel: React.RefObject<HTMLElement | null>, id: string 
         return;
       }
       s.shown = true;
-      const thumb = performance.now() - s.t0 <= READY_WAIT ? findThumb(p, idRef.current, opener.current ?? null) : null;
+      const thumb = performance.now() - s.t0 <= VIEWER_READY_WAIT ? findThumb(p, idRef.current, opener.current ?? null) : null;
       if (thumb) {
         const fly = animate(b, [thumbPose(b, img, thumb), restPose(b, img)], MOTION.move);
         s.anim = fly;
