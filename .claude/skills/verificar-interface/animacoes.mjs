@@ -266,7 +266,9 @@ async function openWithMedia(p, name) {
   p.media = { jid, list: [img("IMG-PAISAGEM", "Foto da frente do hotel"), img("IMG-RETRATO", "Placa do carro"), img("IMG-ALBUM-1", "", "ALB-1"), img("IMG-ALBUM-2", "", "ALB-1"), message(jid, `TXT-${seq}`, "Seguem as fotos.")] };
   await openChat(p, name);
   await p.waitForSelector('img[data-media-id="IMG-ALBUM-2"]');
-  await p.evaluate(() => Promise.all([...document.querySelectorAll("img[data-media-id]")].map((i) => i.decode().catch(() => undefined))));
+  await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  // `decode()` de miniatura fora da tela (conversa reaberta em outra posição) pode nunca resolver: espera no máximo 2 s.
+  await p.evaluate(() => Promise.race([Promise.all([...document.querySelectorAll("img[data-media-id]")].map((i) => i.decode().catch(() => undefined))), new Promise((ok) => setTimeout(ok, 2000))]));
   await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await esperaFicha(p, "fast");
   return jid;
@@ -946,6 +948,9 @@ await scene(p, "7 abrir e fechar imagem", async (check) => {
   check(rest.tf === "none" && rest.clip === "none" && rest.anims === 0, "no fim, imagem em repouso sem transform nem recorte sobrando", rest);
   const ratio = SIZE["IMG-PAISAGEM"][0] / SIZE["IMG-PAISAGEM"][1];
   check(o.frames.every((f) => Math.abs(f.w / f.h / ratio - 1) <= 0.02), "proporção constante no voo (2%)");
+  const pouso = await p.evaluate(() => document.querySelector(".viewer-shell .zoomable img").getBoundingClientRect().width);
+  const pico = Math.max(...o.frames.map((f) => f.w));
+  check(pico > pouso + 1, "o voo passa do tamanho final e volta (quique da mola)", { pico: +pico.toFixed(1), pouso: +pouso.toFixed(1) });
   await watch();
   await p.evaluate(() => window.__mark("fechar a imagem"));
   const c = await closeViewer(p, true);
@@ -956,6 +961,32 @@ await scene(p, "7 abrir e fechar imagem", async (check) => {
   await esperaFicha(p, "exit");
   check((await p.locator(".viewer-shell").count()) === 0 && (await p.locator(".message-row").count()) > 0, "Esc e clique repetidos na saída não quebram nada (conversa aberta)");
   check(await p.evaluate(() => !!document.activeElement?.querySelector?.('img[data-media-id="IMG-PAISAGEM"]')), "o foco volta para a miniatura");
+  // Fechar no meio do voo: a volta parte de onde a imagem está, sem saltar para o tamanho cheio.
+  await p.evaluate(() => window.__mark("fechar no meio do voo"));
+  const meio = await p.evaluate(({ id, quando }) => new Promise((done) => {
+    const thumb = document.querySelector(`img[data-media-id="${id}"]`);
+    const btn = thumb.closest("button") ?? thumb;
+    btn.focus();
+    btn.click();
+    let t0 = null;
+    const step = () => {
+      const box = document.querySelector(".viewer-shell .zoomable");
+      const img = box?.querySelector("img");
+      const voo = box?.getAnimations()[0];
+      if (voo && img && t0 === null) t0 = performance.now();
+      if (t0 === null || performance.now() - t0 < quando) return requestAnimationFrame(step);
+      const caixa = (r) => ({ x: r.x, y: r.y, w: r.width, h: r.height });
+      const antes = caixa(img.getBoundingClientRect());
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      const volta = box.getAnimations()[0];
+      done({ antes, depois: caixa(img.getBoundingClientRect()), miniatura: caixa(thumb.getBoundingClientRect()), fichas: volta ? window.__fichas(volta) : [], saindo: !!document.querySelector(".viewer-shell[data-closing]") || volta !== voo });
+    };
+    requestAnimationFrame(step);
+  }), { id: "IMG-PAISAGEM", quando: 90 });
+  check(meio.antes.w > meio.miniatura.w + 4 && meio.antes.w < pouso - 4, "o Esc chegou no meio do voo (imagem entre a miniatura e o tamanho final)", { antes: meio.antes.w, miniatura: meio.miniatura.w, pouso });
+  check(near(meio.antes, meio.depois, 2) && meio.fichas.includes("exit"), "fechar no meio do voo: a volta (ficha exit) parte de onde a imagem está (2 px)", meio);
+  await p.waitForSelector(".viewer-shell", { state: "detached" });
+  check(await p.evaluate(() => !!document.activeElement?.querySelector?.('img[data-media-id="IMG-PAISAGEM"]')), "fechar no meio do voo: o foco volta para a miniatura");
   // Álbum: miniatura recortada (cover), voo com clip-path e sem distorcer.
   await p.evaluate(() => window.__mark("abrir a imagem do álbum"));
   const a = await openViewer(p, "IMG-ALBUM-2");
