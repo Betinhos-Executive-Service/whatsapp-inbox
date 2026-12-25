@@ -1812,7 +1812,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         registry: Mutex::new(registry.clone()),
         lock,
         mcp_write: Mutex::new(()),
-        camera: inbox_server::camera::Preview::new(Arc::new(inbox_camera::DeviceCamera), inbox_server::camera::PREVIEW_LIMIT),
+        camera: inbox_server::camera::Preview::new(Arc::new(inbox_camera::DeviceCamera), inbox_server::camera::PREVIEW_LIMIT, inbox_server::camera::PREVIEW_IDLE),
         insts: Mutex::new(HashMap::new()),
         counter: Mutex::new(UnreadCounter::default()),
         toasts: Mutex::new(HashMap::new()),

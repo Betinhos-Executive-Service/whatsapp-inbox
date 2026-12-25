@@ -51,19 +51,25 @@ pub fn choose_mode(modes: &[Mode], budget: (usize, usize), fps: u32) -> Option<M
         .copied()
 }
 
-/// Converte um quadro da câmera, cortando a última linha ou coluna ímpar. `stride` (bytes por linha) só
-/// vale para o I420. `None` quando os dados não têm um quadro inteiro.
+/// Converte um quadro da câmera, cortando a última linha ou coluna ímpar. `stride` são os bytes por linha
+/// do primeiro plano: menor que uma linha cheia quer dizer sem folga (o I420 o recusa). `None` quando os
+/// dados não têm um quadro inteiro ou o JPEG se diz bem maior que o negociado.
 pub fn to_i420(pixel: Pixel, data: &[u8], width: usize, height: usize, stride: usize) -> Option<Frame> {
     if pixel == Pixel::Mjpeg {
+        // O cabeçalho é que manda quanto alocar: um JPEG de 1 KB pode se dizer com 13000×13000.
+        let size = image::ImageReader::with_format(std::io::Cursor::new(data), image::ImageFormat::Jpeg).into_dimensions().ok()?;
+        if size.0 as usize * size.1 as usize > width * height * 2 {
+            return None;
+        }
         let picture = image::load_from_memory_with_format(data, image::ImageFormat::Jpeg).ok()?.to_rgb8();
-        return rgb(picture.as_raw(), picture.width() as usize, picture.height() as usize, false);
+        return rgb(picture.as_raw(), picture.width() as usize, picture.height() as usize, 0, false);
     }
     match pixel {
         Pixel::I420 => planar(data, width, height, stride),
-        Pixel::Nv12 => nv12(data, width, height),
-        Pixel::Yuyv => yuyv(data, width, height),
-        Pixel::Rgb => rgb(data, width, height, false),
-        Pixel::Bgr => rgb(data, width, height, true),
+        Pixel::Nv12 => nv12(data, width, height, stride),
+        Pixel::Yuyv => yuyv(data, width, height, stride),
+        Pixel::Rgb => rgb(data, width, height, stride, false),
+        Pixel::Bgr => rgb(data, width, height, stride, true),
         Pixel::Mjpeg => None,
     }
 }
@@ -100,12 +106,12 @@ fn planar(data: &[u8], width: usize, height: usize, stride: usize) -> Option<Fra
     ))
 }
 
-fn yuyv(data: &[u8], width: usize, height: usize) -> Option<Frame> {
+fn yuyv(data: &[u8], width: usize, height: usize, stride: usize) -> Option<Frame> {
     let (even_w, even_h) = (width & !1, height & !1);
-    if even_w == 0 || even_h == 0 || data.len() < width * height * 2 {
+    let stride = stride.max(width * 2);
+    if even_w == 0 || even_h == 0 || data.len() < stride.checked_mul(height)? {
         return None;
     }
-    let stride = width * 2;
     let mut y = Vec::with_capacity(even_w * even_h * 3 / 2);
     let mut u = Vec::with_capacity(even_w * even_h / 4);
     let mut v = Vec::with_capacity(even_w * even_h / 4);
@@ -123,17 +129,20 @@ fn yuyv(data: &[u8], width: usize, height: usize) -> Option<Frame> {
     Some(frame(even_w, even_h, y, u, v))
 }
 
-fn nv12(data: &[u8], width: usize, height: usize) -> Option<Frame> {
+/// O plano de cor vem logo depois do de luz, com a mesma folga.
+fn nv12(data: &[u8], width: usize, height: usize, stride: usize) -> Option<Frame> {
     let (even_w, even_h) = (width & !1, height & !1);
-    let chroma_stride = width.div_ceil(2) * 2;
-    if even_w == 0 || even_h == 0 || data.len() < width * height + chroma_stride * height.div_ceil(2) {
+    let stride = stride.max(width);
+    let chroma_stride = stride.max(width.div_ceil(2) * 2);
+    let y_len = stride.checked_mul(height)?;
+    if even_w == 0 || even_h == 0 || data.len() < y_len.checked_add(chroma_stride.checked_mul(height.div_ceil(2))?)? {
         return None;
     }
     let mut y = Vec::with_capacity(even_w * even_h * 3 / 2);
     for row in 0..even_h {
-        y.extend_from_slice(&data[row * width..][..even_w]);
+        y.extend_from_slice(&data[row * stride..][..even_w]);
     }
-    let chroma = &data[width * height..];
+    let chroma = &data[y_len..];
     let mut u = Vec::with_capacity(even_w * even_h / 4);
     let mut v = Vec::with_capacity(even_w * even_h / 4);
     for row in 0..even_h / 2 {
@@ -146,13 +155,14 @@ fn nv12(data: &[u8], width: usize, height: usize) -> Option<Frame> {
 }
 
 /// BT.601 de faixa limitada, o mesmo que a página desfaz ao desenhar.
-fn rgb(data: &[u8], width: usize, height: usize, bgr: bool) -> Option<Frame> {
+fn rgb(data: &[u8], width: usize, height: usize, stride: usize, bgr: bool) -> Option<Frame> {
     let (even_w, even_h) = (width & !1, height & !1);
-    if even_w == 0 || even_h == 0 || data.len() < width * height * 3 {
+    let stride = stride.max(width * 3);
+    if even_w == 0 || even_h == 0 || data.len() < stride.checked_mul(height)? {
         return None;
     }
     let pixel = |x: usize, y: usize| {
-        let at = (y * width + x) * 3;
+        let at = y * stride + x * 3;
         let (r, g, b) = (i32::from(data[at]), i32::from(data[at + 1]), i32::from(data[at + 2]));
         if bgr { (b, g, r) } else { (r, g, b) }
     };

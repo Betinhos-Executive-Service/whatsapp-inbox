@@ -240,7 +240,7 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         return json(&crate::calls::info(&app));
     }
     if path == "/api/calls/cameras" && get {
-        return crate::camera::list(&app).await;
+        return crate::camera::list(&app, &ctx.headers).await;
     }
     if path == "/api/calls/history" && get {
         let missed = ctx.q("missed") == Some("1");

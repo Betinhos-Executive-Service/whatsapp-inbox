@@ -17,3 +17,5 @@ linuxvideo = "0.3.5"
 # Media Foundation.
 [target.'cfg(windows)'.dependencies]
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"] }
+# Iniciar o COM em cada thread que usa a câmera (a mesma versão que o nokhwa traz).
+windows = { version = "0.62", features = ["Win32_System_Com"] }

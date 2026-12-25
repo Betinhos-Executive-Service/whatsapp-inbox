@@ -1,30 +1,34 @@
 //! Câmera do aparelho nas Configurações: `GET /api/calls/cameras` lista (sem ligar nenhuma) e
 //! `GET /api/calls/camera?id=` é o WebSocket da prévia, no formato do vídeo recebido (`video.rs`).
-//! A câmera só fica ligada enquanto a conexão existe. Antes de fechar por conta própria, o servidor
-//! manda um texto com o motivo. Nada é gravado nem sai deste PC.
+//! A câmera só fica ligada enquanto a conexão existe e a página pede quadros. Antes de fechar por conta
+//! própria, o servidor manda um texto com o motivo (menos à página que parou de pedir). Nada é gravado nem
+//! sai deste PC.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
-use inbox_core::call_camera::CallCamera;
+use inbox_core::call_camera::{CallCamera, CameraDevice};
 use inbox_core::call_video::Frame;
 use serde_json::json;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 
 use crate::app::Shared;
-use crate::http::{ApiResult, HttpError, json};
+use crate::http::{ApiResult, HttpError, json, own_origin};
 use crate::video::{refusal, send, stream};
 
 /// Prévia esquecida aberta não deixa a câmera ligada.
 pub const PREVIEW_LIMIT: Duration = Duration::from_secs(120);
+/// Página que não pede quadro há isto (encoberta, travada, bloqueio por tempo parado) perde a prévia.
+pub const PREVIEW_IDLE: Duration = Duration::from_secs(5);
 /// Quem acabou de parar a prévia ainda está soltando a câmera: a seguinte espera isto antes de ser recusada.
-const HANDOVER: Duration = Duration::from_secs(2);
+/// Abrir a câmera no Windows pode levar mais de 2 s. Curto nos testes, para não esperarem.
+const HANDOVER: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(5) };
 
 const NONE: &str = "Nenhuma câmera encontrada.";
 const FAILED: &str = if cfg!(windows) {
@@ -39,12 +43,19 @@ const EXPIRED: &str = "A prévia parou depois de 2 minutos.";
 pub struct Preview {
     camera: Arc<dyn CallCamera>,
     limit: Duration,
+    idle: Duration,
     turn: Arc<Semaphore>,
+    /// A última lista, para responder enquanto a câmera está em uso.
+    listed: Mutex<Vec<CameraDevice>>,
 }
 
 impl Preview {
-    pub fn new(camera: Arc<dyn CallCamera>, limit: Duration) -> Arc<Self> {
-        Arc::new(Self { camera, limit, turn: Arc::new(Semaphore::new(1)) })
+    pub fn new(camera: Arc<dyn CallCamera>, limit: Duration, idle: Duration) -> Arc<Self> {
+        Arc::new(Self { camera, limit, idle, turn: Arc::new(Semaphore::new(1)), listed: Mutex::default() })
+    }
+
+    async fn turn(&self) -> Option<OwnedSemaphorePermit> {
+        tokio::time::timeout(HANDOVER, self.turn.clone().acquire_owned()).await.ok()?.ok()
     }
 }
 
@@ -54,9 +65,36 @@ impl std::fmt::Debug for Preview {
     }
 }
 
-pub async fn list(app: &Shared) -> ApiResult {
+/// Bloqueio e chamada (a chamada vai usar a câmera: o teste não disputa com ela).
+fn unavailable(app: &Shared) -> Option<HttpError> {
+    if app.lock.locked() {
+        return Some(HttpError::new(423, "O app está bloqueado."));
+    }
+    app.wa.current_call().is_some().then(|| HttpError::new(409, "Há uma chamada em andamento."))
+}
+
+pub async fn list(app: &Shared, headers: &HeaderMap) -> ApiResult {
     let Some(preview) = app.camera.clone() else { return Err(HttpError::new(404, "Rota não encontrada.")) };
-    let cameras = tokio::task::spawn_blocking(move || preview.camera.devices()).await?;
+    // Os nomes das câmeras são só para a página do app. Processo local não manda nenhum dos dois cabeçalhos.
+    let foreign_site = headers.get("sec-fetch-site").is_some_and(|site| site != "same-origin");
+    let foreign_origin = headers.get(header::ORIGIN).is_some_and(|o| !o.to_str().is_ok_and(|o| own_origin(o, app.port)));
+    if foreign_site || foreign_origin {
+        return Err(HttpError::new(403, "Origem não permitida."));
+    }
+    // Na vez da câmera: no Windows, soltar uma derruba o Media Foundation no meio de uma enumeração.
+    if let Some(turn) = preview.turn().await {
+        let (done, listed) = oneshot::channel();
+        let shared = preview.clone();
+        // A vez vai junto: pedido cancelado não a solta antes de a enumeração acabar.
+        std::thread::spawn(move || {
+            let devices = shared.camera.devices();
+            *shared.listed.lock().unwrap() = devices;
+            drop(turn);
+            let _ = done.send(());
+        });
+        let _ = listed.await;
+    }
+    let cameras = preview.listed.lock().unwrap().clone();
     json(&json!({ "cameras": cameras }))
 }
 
@@ -65,17 +103,20 @@ pub async fn open(State(app): State<Shared>, headers: HeaderMap, Query(query): Q
         return e.into_response();
     }
     let Some(preview) = app.camera.clone() else { return HttpError::new(404, "Rota não encontrada.").into_response() };
-    // A chamada vai usar a câmera: o teste não disputa com ela.
-    if app.wa.current_call().is_some() {
-        return HttpError::new(409, "Há uma chamada em andamento.").into_response();
+    if let Some(e) = unavailable(&app) {
+        return e.into_response();
     }
     let ws = match ws {
         Ok(ws) => ws,
         Err(e) => return e.into_response(),
     };
-    let Ok(Ok(turn)) = tokio::time::timeout(HANDOVER, preview.turn.clone().acquire_owned()).await else {
+    let Some(turn) = preview.turn().await else {
         return HttpError::new(409, "Já há uma prévia aberta.").into_response();
     };
+    // A espera dá tempo de o app ser bloqueado ou de uma chamada chegar.
+    if let Some(e) = unavailable(&app) {
+        return e.into_response();
+    }
     let id = query.get("id").cloned();
     ws.on_upgrade(move |socket| show(app, socket, preview, id, turn))
 }
@@ -89,7 +130,7 @@ async fn show(app: Shared, mut socket: WebSocket, preview: Arc<Preview>, id: Opt
         Err(why) => Some(why),
         Ok(()) => {
             let watching = frames.clone();
-            match tokio::time::timeout(preview.limit, stream(&app, &mut socket, frames)).await {
+            match tokio::time::timeout(preview.limit, stream(&app, &mut socket, frames, Some(preview.idle))).await {
                 Err(_) => Some(EXPIRED),
                 // Só a câmera solta o lado que envia.
                 Ok(()) => watching.has_changed().is_err().then_some(LOST),

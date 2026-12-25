@@ -40,10 +40,12 @@ export function CameraSettings({ value, onChange }: { value: string | null; onCh
   const [cameras, setCameras] = useState<{ id: string; name: string }[] | null>(null);
   const [testing, setTesting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // Sem o recurso (404) não há o que mostrar.
+  const load = useCallback(() => api.cameras().then((r) => setCameras(r.cameras)).catch(() => undefined), []);
+  // Ao abrir e quando a prévia acaba: a câmera escolhida pode ter sido ligada ou desligada.
   useEffect(() => {
-    // Sem o recurso (404) não há o que mostrar.
-    api.cameras().then((r) => setCameras(r.cameras)).catch(() => undefined);
-  }, []);
+    if (!testing) void load();
+  }, [testing, load]);
   const ended = useCallback((why: string | null) => {
     setTesting(false);
     setNotice(why);
@@ -84,6 +86,8 @@ export function CameraSettings({ value, onChange }: { value: string | null; onCh
           disabled={!chosen}
           onClick={() => {
             setNotice(null);
+            // A câmera escolhida pode ter sido desligada desde que a aba abriu.
+            if (!testing) void load();
             setTesting(!testing);
           }}
         >

@@ -3,6 +3,7 @@
 use anyhow::Context;
 use inbox_core::call_video::Frame;
 use nokhwa::utils::{ApiBackend, CameraFormat, CameraInfo, FrameFormat, RequestedFormat, RequestedFormatType, Resolution};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
 
 use crate::convert::{Mode, Pixel, choose_mode};
 use crate::{BUDGET, FPS};
@@ -21,6 +22,13 @@ fn pixel(format: FrameFormat) -> Option<Pixel> {
     READABLE.iter().find(|(f, _)| *f == format).map(|(_, p)| *p)
 }
 
+/// O COM é por thread e o nokhwa só o inicia na primeira que o usa. Com as flags dele, a chamada que ele
+/// fizer depois só ouve "já iniciado"; o resultado daqui não importa.
+fn init_com() {
+    // SAFETY: sem ponteiros; repetir na mesma thread é permitido.
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+}
+
 fn query() -> Vec<CameraInfo> {
     nokhwa::query(ApiBackend::Auto).unwrap_or_else(|e| {
         eprintln!("[câmera] não foi possível listar: {e}");
@@ -30,6 +38,7 @@ fn query() -> Vec<CameraInfo> {
 
 /// O id é o link simbólico do aparelho: o índice muda quando se liga ou desliga uma câmera.
 pub fn list() -> Vec<(String, String)> {
+    init_com();
     query().into_iter().map(|info| (info.misc(), info.human_name())).collect()
 }
 
@@ -37,6 +46,7 @@ pub struct Camera(nokhwa::Camera);
 
 impl Camera {
     pub fn open(id: &str) -> anyhow::Result<Self> {
+        init_com();
         let info = query().into_iter().find(|info| info.misc() == id).context("a câmera não está mais ligada")?;
         let any = RequestedFormat::with_formats(RequestedFormatType::None, &FORMATS);
         let mut camera = nokhwa::Camera::new(info.index().clone(), any).context("a câmera não abriu")?;

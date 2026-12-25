@@ -16,6 +16,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use inbox_core::call_video::{Frame, Frames};
+use tokio::time::Instant;
 
 use crate::app::Shared;
 use crate::http::{HttpError, own_origin};
@@ -45,16 +46,16 @@ pub async fn open(State(app): State<Shared>, headers: HeaderMap, ws: Result<WebS
     };
     match ws {
         Ok(ws) => ws.on_upgrade(move |mut socket| async move {
-            stream(&app, &mut socket, frames).await;
+            stream(&app, &mut socket, frames, None).await;
             send(&mut socket, Message::Close(None)).await;
         }),
         Err(e) => e.into_response(),
     }
 }
 
-/// Até as imagens acabarem (fim da chamada, câmera que para), o app ser bloqueado ou a página sair.
-/// Quem chama fecha o WebSocket.
-pub(crate) async fn stream(app: &Shared, socket: &mut WebSocket, mut frames: Frames) {
+/// Até as imagens acabarem (fim da chamada, câmera que para), o app ser bloqueado, a página sair ou, com
+/// `idle`, ela passar esse tempo sem pedir quadro. Quem chama fecha o WebSocket.
+pub(crate) async fn stream(app: &Shared, socket: &mut WebSocket, mut frames: Frames, idle: Option<Duration>) {
     let mut lock = app.lock.changes();
     let mut end = frames.clone();
     let ended = async move {
@@ -62,10 +63,13 @@ pub(crate) async fn stream(app: &Shared, socket: &mut WebSocket, mut frames: Fra
     };
     tokio::pin!(ended);
     let mut asked: Option<usize> = None;
+    // Desde quando a página deve um pedido.
+    let mut since = Instant::now();
     while !app.lock.locked() {
         tokio::select! {
             () = &mut ended => break,
             _ = lock.changed() => {}
+            () = tokio::time::sleep_until(since + idle.unwrap_or_default()), if idle.is_some() && asked.is_none() => break,
             message = socket.recv() => match message {
                 Some(Ok(Message::Text(width))) => match width.parse() {
                     Ok(width) => asked = Some(width),
@@ -82,6 +86,7 @@ pub(crate) async fn stream(app: &Shared, socket: &mut WebSocket, mut frames: Fra
                     if app.lock.locked() || !send(socket, Message::Binary(bytes.into())).await {
                         break;
                     }
+                    since = Instant::now();
                 }
             }
         }

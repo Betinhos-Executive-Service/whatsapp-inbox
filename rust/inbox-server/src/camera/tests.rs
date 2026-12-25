@@ -1,4 +1,5 @@
-use std::sync::atomic::AtomicUsize;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use inbox_core::call_camera::{CameraDevice, CameraStream, FakeCamera};
 use inbox_core::calls::{Call, CallDirection, CallPhase};
@@ -33,7 +34,7 @@ async fn server(name: &str, preview: Option<Arc<Preview>>, wa: Arc<FakeWa>) -> R
 
 async fn rig_with(name: &str, fake: FakeCamera, limit: Duration) -> Rig {
     let (opened, released) = (fake.opened.clone(), fake.released.clone());
-    let server = server(name, Some(Preview::new(Arc::new(fake), limit)), Arc::default()).await;
+    let server = server(name, Some(Preview::new(Arc::new(fake), limit, PREVIEW_IDLE)), Arc::default()).await;
     Rig { server, opened, released }
 }
 
@@ -107,10 +108,15 @@ async fn reason(socket: &mut Socket) -> Option<String> {
 }
 
 async fn get(s: &Running, path: &str) -> (u16, serde_json::Value) {
+    get_with(s, path, &[]).await
+}
+
+async fn get_with(s: &Running, path: &str, headers: &[(&'static str, &str)]) -> (u16, serde_json::Value) {
+    let headers: Vec<(&'static str, String)> = headers.iter().map(|(name, value)| (*name, (*value).to_owned())).collect();
     let agent = ureq::Agent::new_with_config(ureq::Agent::config_builder().proxy(None).http_status_as_error(false).build());
     let url = format!("http://127.0.0.1:{}{path}", s.port);
     tokio::task::spawn_blocking(move || {
-        let mut res = agent.get(url).call().unwrap();
+        let mut res = headers.iter().fold(agent.get(url), |req, (name, value)| req.header(*name, value)).call().unwrap();
         (res.status().as_u16(), res.body_mut().read_json().unwrap_or_default())
     })
     .await
@@ -223,7 +229,7 @@ impl CameraStream for Once {
 
 #[tokio::test]
 async fn camera_que_para_avisa_e_fecha() {
-    let server = server("parou", Some(Preview::new(Arc::new(Unplugged), PREVIEW_LIMIT)), Arc::default()).await;
+    let server = server("parou", Some(Preview::new(Arc::new(Unplugged), PREVIEW_LIMIT, PREVIEW_IDLE)), Arc::default()).await;
     let mut socket = page(&server, "a").await.unwrap();
     assert_eq!(reason(&mut socket).await.as_deref(), Some(LOST));
     server.shutdown().await;
@@ -234,11 +240,115 @@ async fn durante_uma_chamada_nao_abre() {
     let wa = Arc::new(FakeWa::default());
     let fake = cameras();
     let opened = fake.opened.clone();
-    let server = server("chamada", Some(Preview::new(Arc::new(fake), PREVIEW_LIMIT)), wa.clone()).await;
+    let server = server("chamada", Some(Preview::new(Arc::new(fake), PREVIEW_LIMIT, PREVIEW_IDLE)), wa.clone()).await;
     let jid = "1@s.whatsapp.net".to_string();
     let call = Call { id: "c1".into(), peer: jid.clone(), chat_jid: jid, name: None, direction: CallDirection::In, state: CallPhase::Ringing, muted: false, started_at: None, end_reason: None, video: false, peer_camera_off: false };
     *wa.call.lock().unwrap() = Some(call);
     assert_eq!(page(&server, "a").await.err(), Some(409));
     assert_eq!(opened.load(Ordering::SeqCst), 0);
     server.shutdown().await;
+}
+
+/// Trava o app como a página faria.
+async fn lock(s: &Running) {
+    let agent = ureq::Agent::new_with_config(ureq::Agent::config_builder().proxy(None).build());
+    let url = format!("http://127.0.0.1:{}/api/lock/lock", s.port);
+    tokio::task::spawn_blocking(move || agent.post(url).header("content-type", "application/json").send("{}").unwrap()).await.unwrap();
+}
+
+#[tokio::test]
+async fn reconectar_logo_depois_de_sair_espera_a_camera_ser_solta() {
+    let r = rig("vez").await;
+    for _ in 0..3 {
+        let mut socket = page(&r.server, "a").await.unwrap();
+        frame(&mut socket).await;
+        drop(socket);
+    }
+    r.released(3).await;
+    assert_eq!(r.counts(), (3, 3));
+    r.server.shutdown().await;
+}
+
+#[tokio::test]
+async fn bloquear_durante_a_espera_da_vez_nao_liga_a_camera() {
+    let r = rig("espera").await;
+    let s = &r.server;
+    s.state.lock.set_password(&String::new(), &test_password()).unwrap();
+    let mut first = page(s, "a").await.unwrap();
+    frame(&mut first).await;
+    let (second, ()) = tokio::join!(page(s, "b"), async {
+        tokio::time::sleep(HANDOVER / 3).await;
+        lock(s).await;
+    });
+    assert_eq!(second.err(), Some(423));
+    r.released(1).await;
+    assert_eq!(r.counts(), (1, 1));
+    r.server.shutdown().await;
+}
+
+#[tokio::test]
+async fn pagina_que_para_de_pedir_perde_a_previa() {
+    let fake = cameras();
+    let released = fake.released.clone();
+    let server = server("ociosa", Some(Preview::new(Arc::new(fake), PREVIEW_LIMIT, Duration::from_millis(300))), Arc::default()).await;
+    let mut socket = page(&server, "a").await.unwrap();
+    // Pedindo, segue aberta além do prazo.
+    for _ in 0..12 {
+        frame(&mut socket).await;
+    }
+    assert_eq!(reason(&mut socket).await, None);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while released.load(Ordering::SeqCst) < 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("câmera não foi solta");
+    server.shutdown().await;
+}
+
+/// Lista que muda, como quando se liga ou desliga uma câmera.
+#[derive(Clone)]
+struct Hotplug(Arc<Mutex<FakeCamera>>);
+
+impl CallCamera for Hotplug {
+    fn devices(&self) -> Vec<CameraDevice> {
+        self.0.lock().unwrap().devices()
+    }
+    fn open(&self, id: &str) -> anyhow::Result<Box<dyn CameraStream>> {
+        self.0.lock().unwrap().open(id)
+    }
+}
+
+#[tokio::test]
+async fn com_previa_aberta_a_lista_e_a_ultima_lida() {
+    let camera = Hotplug(Arc::new(Mutex::new(FakeCamera::new(&[("a", "Primeira")]))));
+    let server = server("lista-previa", Some(Preview::new(Arc::new(camera.clone()), PREVIEW_LIMIT, PREVIEW_IDLE)), Arc::default()).await;
+    let names = async || {
+        let (status, body) = get(&server, "/api/calls/cameras").await;
+        assert_eq!(status, 200);
+        body["cameras"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(names().await, ["a"]);
+    let mut socket = page(&server, "a").await.unwrap();
+    frame(&mut socket).await;
+    *camera.0.lock().unwrap() = FakeCamera::new(&[("b", "Segunda")]);
+    assert_eq!(names().await, ["a"], "não enumera com a câmera em uso");
+    drop(socket);
+    assert_eq!(names().await, ["b"]);
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_lista_recusa_outro_site() {
+    let r = rig("lista-site").await;
+    let s = &r.server;
+    let own = format!("http://localhost:{}", s.port);
+    for headers in [&[("sec-fetch-site", "cross-site")][..], &[("sec-fetch-site", "same-site")], &[("sec-fetch-site", "none")], &[("origin", "https://mau.example")], &[("origin", "null")], &[("sec-fetch-site", "same-origin"), ("origin", "https://mau.example")]] {
+        assert_eq!(get_with(s, "/api/calls/cameras", headers).await.0, 403, "{headers:?}");
+    }
+    for headers in [&[][..], &[("sec-fetch-site", "same-origin")], &[("origin", own.as_str())]] {
+        assert_eq!(get_with(s, "/api/calls/cameras", headers).await.0, 200, "{headers:?}");
+    }
+    r.server.shutdown().await;
 }

@@ -2724,6 +2724,7 @@ dependencies = [
  "inbox-core",
  "linuxvideo",
  "nokhwa",
+ "windows",
 ]
 
 [[package]]

@@ -92,6 +92,34 @@ fn mjpeg_e_decodificado() {
 }
 
 #[test]
+fn mjpeg_que_se_diz_bem_maior_que_o_negociado_e_recusado() {
+    let mut jpeg = Vec::new();
+    image::RgbImage::new(8, 4).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+    assert!(to_i420(Pixel::Mjpeg, &jpeg, 2, 2, 2).is_none());
+    // Até o dobro da área passa, com o tamanho do próprio JPEG.
+    let f = to_i420(Pixel::Mjpeg, &jpeg, 4, 4, 4).unwrap();
+    assert_eq!((f.width, f.height), (8, 4));
+}
+
+/// Acrescenta `extra` bytes de lixo ao fim de cada linha de `row` bytes.
+fn padded(data: &[u8], row: usize, extra: usize) -> Vec<u8> {
+    data.chunks(row).flat_map(|line| line.iter().copied().chain(std::iter::repeat_n(99, extra))).collect()
+}
+
+#[test]
+fn a_folga_por_linha_e_pulada_nos_formatos_crus() {
+    // 4x4, um valor por byte. Bytes por linha: NV12 4 (6 linhas, contando a cor), YUYV 8, RGB e BGR 12.
+    for (pixel, row, rows) in [(Pixel::Nv12, 4, 6), (Pixel::Yuyv, 8, 4), (Pixel::Rgb, 12, 4), (Pixel::Bgr, 12, 4)] {
+        let tight: Vec<u8> = (0..row * rows).map(|n| (n * 5) as u8).collect();
+        let want = convert(pixel, &tight, 4, 4).i420;
+        let data = padded(&tight, row, 4);
+        assert_eq!(to_i420(pixel, &data, 4, 4, row + 4).map(|f| f.i420), Some(want.clone()), "{pixel:?}");
+        assert!(to_i420(pixel, &data[..data.len() - 5], 4, 4, row + 4).is_none(), "{pixel:?} curto");
+        assert_eq!(to_i420(pixel, &tight, 4, 4, 0).map(|f| f.i420), Some(want), "{pixel:?} stride 0");
+    }
+}
+
+#[test]
 fn quadro_curto_e_recusado() {
     for pixel in [Pixel::Yuyv, Pixel::Nv12, Pixel::Rgb, Pixel::Bgr] {
         assert!(to_i420(pixel, &[0; 4], 2, 2, 2).is_none(), "{pixel:?}");
@@ -108,6 +136,8 @@ fn pede_o_maior_modo_que_cabe_numa_taxa_usavel() {
     assert_eq!(choose_mode(&tie, (1280, 720), 20), Some(tie[1]), "YUV cru ganha o empate");
     let big = [mode(3840, 2160, Pixel::Mjpeg, 30), mode(1920, 1080, Pixel::Mjpeg, 30)];
     assert_eq!(choose_mode(&big, (1280, 720), 20), Some(big[1]));
+    let slow = [mode(1280, 720, Pixel::Yuyv, 10), mode(640, 480, Pixel::Yuyv, 30)];
+    assert_eq!(choose_mode(&slow, (1280, 720), 20), Some(slow[1]), "o maior não vale a 10 qps");
     let upright = [mode(720, 1280, Pixel::Nv12, 30)];
     assert_eq!(choose_mode(&upright, (1280, 720), 20), Some(upright[0]));
     assert_eq!(choose_mode(&[], (1280, 720), 20), None);

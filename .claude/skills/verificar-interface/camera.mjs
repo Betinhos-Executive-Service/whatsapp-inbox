@@ -13,7 +13,8 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE 
 const out = process.argv[2] ?? ".verificacao/camera";
 const port = process.env.PORT ?? "38310";
 const base = `http://localhost:${port}`;
-const LIMIT = 15;
+// Folga para o cenário 6: a segunda prévia espera a vez 5 s antes de ser recusada.
+const LIMIT = 30;
 const SENHA = "camera-teste-1";
 const { CAMERA_BIN, DATA_DIR } = process.env;
 assert.ok(CAMERA_BIN && DATA_DIR, "defina CAMERA_BIN e DATA_DIR");

@@ -1,12 +1,20 @@
 //! Video4Linux. Portado de `src/camera.rs` do Zeus (MIT, Copyright (c) 2026 Carmine Paolino).
 
-use anyhow::Context;
+use std::io;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, ensure};
 use inbox_core::call_video::Frame;
 use linuxvideo::format::{FrameIntervals, FrameSizes, PixFormat, PixelFormat};
 use linuxvideo::{BufType, CapabilityFlags, Device, Fract};
 
 use crate::convert::{Mode, Pixel, choose_mode};
 use crate::{BUDGET, FPS};
+
+/// Espera por um quadro: a pausa entre conferências, quanto até devolver a vez a quem lê e quanto até desistir.
+const PAUSE: Duration = Duration::from_millis(5);
+const PATIENCE: Duration = Duration::from_millis(200);
+const STALLED: Duration = Duration::from_secs(5);
 
 fn pixel(format: PixelFormat) -> Option<Pixel> {
     match &format.as_fourcc() {
@@ -84,6 +92,8 @@ pub struct Camera {
     width: usize,
     height: usize,
     stride: usize,
+    /// Quando veio o último quadro (ou quando abriu).
+    last: Instant,
 }
 
 impl Camera {
@@ -98,11 +108,48 @@ impl Camera {
         // Sem a taxa pedida, a câmera segue na dela.
         let _ = capture.set_frame_interval(Fract::new(1, FPS));
         let stream = capture.into_stream().context("a câmera não começou")?;
-        Ok(Self { stream, pixel, width, height, stride })
+        Ok(Self { stream, pixel, width, height, stride, last: Instant::now() })
     }
 
-    /// Espera um quadro e o entrega a `convert`.
+    /// Espera um quadro e o entrega a `convert`. `None` também quando ainda não veio nenhum.
     pub fn read_with(&mut self, convert: fn(Pixel, &[u8], usize, usize, usize) -> Option<Frame>) -> anyhow::Result<Option<Frame>> {
-        Ok(self.stream.dequeue(|view| Ok(if view.is_error() { None } else { convert(self.pixel, &view, self.width, self.height, self.stride) }))?)
+        if !wait_frame(|| self.stream.will_block(), self.last)? {
+            return Ok(None);
+        }
+        let frame = self.stream.dequeue(|view| Ok(if view.is_error() { None } else { convert(self.pixel, &view, self.width, self.height, self.stride) }))?;
+        if frame.is_some() {
+            self.last = Instant::now();
+        }
+        Ok(frame)
+    }
+}
+
+/// Espera sem travar no `dequeue`, que não volta se a câmera parar sem erro. `false`: nada ainda, mas
+/// quem lê precisa conferir se alguém ainda olha.
+fn wait_frame(mut will_block: impl FnMut() -> io::Result<bool>, last: Instant) -> anyhow::Result<bool> {
+    let since = Instant::now();
+    loop {
+        ensure!(last.elapsed() < STALLED, "a câmera parou de entregar imagens");
+        if !will_block()? {
+            return Ok(true);
+        }
+        if since.elapsed() >= PATIENCE {
+            return Ok(false);
+        }
+        std::thread::sleep(PAUSE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_calada_devolve_a_vez_e_depois_de_5_s_e_erro() {
+        let now = Instant::now();
+        assert!(wait_frame(|| Ok(false), now).unwrap());
+        assert!(!wait_frame(|| Ok(true), now).unwrap());
+        assert!((PATIENCE..STALLED).contains(&now.elapsed()));
+        assert!(wait_frame(|| Ok(true), now.checked_sub(STALLED).unwrap()).is_err());
     }
 }
