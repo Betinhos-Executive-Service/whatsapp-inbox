@@ -6,7 +6,7 @@
 - Nível: 2 (várias telas, questão de gosto)
 - Etapa: 7 de 7 Entregar
 - Próximo passo: CI verde no PR; medir a fluidez do Vidro numa máquina com placa de vídeo; Renan usa o instalador do job `windows` (C18) e decide o merge · com você
-- Branch e PR: claude/determined-allen-9iqzvx (da `main`) · ainda não
+- Branch e PR: claude/determined-allen-9iqzvx (da `main`) · [#208](https://github.com/Betinhos-Executive-Service/whatsapp-inbox/pull/208), rascunho até a fluidez do Vidro ser medida com placa de vídeo
 - Protótipo: C · Expressiva, escolhida em 24/12/2026 (`prototipos/tres-direcoes.html`, que guarda as três para comparação)
 - Go: 24/12/2026 19:58 por Renan (clique no card)
 - PROD: ainda não
