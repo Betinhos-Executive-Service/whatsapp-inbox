@@ -180,6 +180,7 @@ function useToasts() {
     // Sucesso some sozinho; com "Desfazer", fica um pouco mais para dar tempo de clicar. Erro fica até fechar.
     const ttl = kind === "success" ? (action ? 8000 : 4000) : undefined;
     setToasts((t) => [...t.slice(-2), { id, kind, text, action, ttl }]);
+    return id;
   }, []);
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
   const clear = useCallback(() => setToasts([]), []);
@@ -860,7 +861,9 @@ function ChatList(props: {
   useEffect(() => onVisible(filtered.map((c) => c.jid)), [filtered, onVisible]);
 
   // Busca também no texto das mensagens (servidor), a partir de 2 letras.
-  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [found, setHits] = useState<SearchHit[]>([]);
+  // Trancada depois da busca, a conversa sai de `byJid` e o resultado dela sai junto, sem esperar outra busca.
+  const hits = useMemo(() => found.filter((h) => props.byJid.has(h.chatJid) && !props.byJid.get(h.chatJid)!.locked), [found, props.byJid]);
   const [hitsLoading, setHitsLoading] = useState(false);
   const messageQuery = deferredQuery.trim().length >= 2 ? deferredQuery.trim() : "";
   useEffect(() => {
@@ -3756,6 +3759,8 @@ function App() {
   const [locked, setLocked] = useState<LockedStatus | null>(null);
   const [folderOpen, setFolderOpen] = useState(false);
   const folderRef = useRef(false);
+  /** Aberta no servidor até ele confirmar que fechou; a tela já pode ter saído dela. */
+  const serverOpen = useRef(false);
   /** Diálogo do código aberto; `lock`: conversa a trancar assim que o código for definido. */
   const [codeFor, setCodeFor] = useState<{ define: boolean; lock?: Chat } | null>(null);
   const chatsRef = useRef(chats);
@@ -3763,7 +3768,7 @@ function App() {
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selected;
   const { toasts, push, dismiss, clear: clearToasts } = useToasts();
-  /** Tira as trancadas desta página: a pasta já está fechada no servidor. */
+  /** Tira as trancadas desta página. */
   const leaveFolder = useCallback(() => {
     if (!folderRef.current) return;
     folderRef.current = false;
@@ -3777,22 +3782,35 @@ function App() {
     // A faixa de chamada relê quem mostrar.
     window.dispatchEvent(new Event("inbox:agent-sync"));
   }, [clearToasts]);
-  /** Fecha no servidor e só então na tela: sair da vista com a pasta aberta enganaria. */
+  /** Fecha no servidor; se falhar, avisa e tenta mais algumas vezes antes de deixar a decisão com a pessoa. */
+  const closeOnServer = useCallback(async () => {
+    let warned: number | undefined;
+    for (const wait of [0, 1000, 2000, 4000]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      // Fechada por outro caminho (bloqueio, outra página) ou aberta de novo aqui.
+      if (!serverOpen.current || folderRef.current) break;
+      try {
+        setLocked(await api.closeLocked());
+        serverOpen.current = false;
+        break;
+      } catch {
+        warned ??= push("error", "O app ainda não confirmou que a pasta foi trancada. Tentando de novo…");
+      }
+    }
+    if (warned !== undefined) dismiss(warned);
+    if (serverOpen.current && !folderRef.current) push("error", "Não foi possível trancar a pasta no app. As conversas já saíram desta tela.", { label: "Tentar de novo", run: () => void closeOnServer() });
+  }, [push, dismiss]);
+  /** Sai da vista na hora, com ou sem a confirmação do servidor. */
   const closeFolder = useCallback(() => {
     if (!folderRef.current) return;
-    api.closeLocked().then(
-      (s) => {
-        setLocked(s);
-        leaveFolder();
-      },
-      (e: Error) => push("error", `Não foi possível trancar a pasta de novo. ${e.message}`),
-    );
-  }, [leaveFolder, push]);
+    leaveFolder();
+    void closeOnServer();
+  }, [leaveFolder, closeOnServer]);
   useEffect(() => {
     // Página nova começa com a pasta fechada, mesmo que a anterior tenha caído sem fechá-la.
     api.closeLocked().then(setLocked).catch(() => undefined);
     const onHide = () => {
-      if (folderRef.current) navigator.sendBeacon("/api/locked/close", new Blob(["{}"], { type: "application/json" }));
+      if (serverOpen.current) navigator.sendBeacon("/api/locked/close", new Blob(["{}"], { type: "application/json" }));
     };
     window.addEventListener("pagehide", onHide);
     return () => {
@@ -3977,7 +3995,9 @@ function App() {
       forgetChat(jid);
     });
     es.addEventListener("locked-folder", (e) => {
-      if (!(JSON.parse((e as MessageEvent).data) as { open: boolean }).open) leaveFolder();
+      if ((JSON.parse((e as MessageEvent).data) as { open: boolean }).open) return;
+      serverOpen.current = false;
+      leaveFolder();
     });
     es.addEventListener("ai", (e) => window.dispatchEvent(new CustomEvent("inbox:ai", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("reminder", (e) => {
@@ -4163,6 +4183,7 @@ function App() {
   };
   const enterFolder = (status: LockedStatus) => {
     setLocked(status);
+    serverOpen.current = true;
     // A pasta só aparece com a lista na mão: antes disso diria "Nenhuma conversa trancada".
     api.lockedChats().then(
       (list) => {
@@ -4175,7 +4196,7 @@ function App() {
       },
       (e: Error) => {
         push("error", `Não foi possível abrir a pasta. ${e.message}`);
-        void api.closeLocked().catch(() => undefined);
+        void closeOnServer();
       },
     );
   };

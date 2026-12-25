@@ -73,6 +73,21 @@ const back = p.getByRole("button", { name: "Trancar e voltar para as conversas" 
 const toast = p.locator(".toast");
 const field = p.locator(".composer__field textarea");
 const stored = () => p.evaluate((key) => localStorage.getItem(key), `inbox:draft:${jid}`);
+/** Trancada por outra página com a busca aberta aqui: o resultado sai sem mudar o texto. */
+const searchWhileLocking = async () => {
+  const lock = (locked) => post(`/api/chats/${encodeURIComponent(jid)}/lock`, { locked });
+  await post("/api/locked/open", { code: right });
+  await lock(false);
+  await post("/api/locked/close", {});
+  await row("Mariana").first().waitFor();
+  await search("LA3420");
+  const hit = p.locator(".list-pane__scroll", { hasText: "Voo LA3420" });
+  await hit.waitFor();
+  await lock(true);
+  await hit.waitFor({ state: "detached" });
+  assert.equal(await p.getByText(/\d+ mensage[mn]s? com/).count(), 0, "a contagem da busca ficou");
+  await p.locator("#chat-search").fill("");
+};
 /** Nem a tela nem a API entregam a trancada. */
 const gone = async () => {
   await row("Mariana").first().waitFor({ state: "detached" });
@@ -149,6 +164,7 @@ const run = async () => {
   await search("LA3420");
   assert.ok(!(await p.locator(".list-pane__scroll").innerText()).includes("Voo LA3420"), "a busca nas mensagens achou a trancada");
   await p.locator("#chat-search").fill("");
+  await searchWhileLocking();
   await entry.waitFor();
   await toast.waitFor({ state: "detached" });
   await shot("entrada");
@@ -248,16 +264,38 @@ const run = async () => {
   await still();
   assert.equal(await folder.count(), 1, "o Esc da seleção fechou a pasta");
 
-  // O servidor não confirmou: a pasta continua à vista, com o erro.
+  // O servidor não confirma: a tela sai da pasta na hora, avisa e insiste sozinha; esgotadas as tentativas, oferece outra.
+  const left = async () => {
+    await folder.waitFor({ state: "detached" });
+    await row("Mariana").first().waitFor({ state: "detached" });
+    await still();
+    const html = await p.content();
+    for (const text of ["Mariana", "outro rascunho reservado"]) assert.ok(!html.includes(text), `${text} ficou na tela`);
+  };
+  const isOpen = async () => JSON.parse((await api("/api/locked")).text).open;
   await p.route("**/api/locked/close", (route) => route.abort(), { times: 1 });
   await back.click();
-  await p.getByText("Não foi possível trancar a pasta de novo.").waitFor();
-  await still();
-  assert.equal(await folder.count(), 1);
-  await back.click();
-  await folder.waitFor({ state: "detached" });
+  await p.getByText("Tentando de novo…").waitFor();
+  await left();
+  await toast.waitFor({ state: "detached" });
+  assert.equal(await isOpen(), false, "a segunda tentativa não fechou a pasta");
   await gone();
-  ok("sem a confirmação do servidor a pasta não some da tela");
+  await enter();
+  await openLocked();
+  let tries = 0;
+  await p.route("**/api/locked/close", (route) => (tries++, route.abort()));
+  await back.click();
+  await left();
+  const again = toast.getByRole("button", { name: "Tentar de novo" });
+  await again.waitFor();
+  assert.equal(tries, 4);
+  assert.equal(await isOpen(), true);
+  await p.unroute("**/api/locked/close");
+  await again.click();
+  await toast.waitFor({ state: "detached" });
+  await p.waitForFunction(() => fetch("/api/locked").then((r) => r.json()).then((s) => !s.open));
+  await gone();
+  ok("sem a confirmação do servidor a tela sai da pasta assim mesmo, avisa e tenta de novo");
 
   await enter();
   await folder.getByRole("button").first().focus();

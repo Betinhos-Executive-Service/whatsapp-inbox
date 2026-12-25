@@ -237,12 +237,10 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     // recebem no corpo conferem `hides` cada uma.
     if let ["api", kind @ ("chats" | "media" | "transcribe" | "translations" | "chat-language" | "profile" | "photo" | "contacts"), x, ..] = segs.as_slice() {
         let target = decode(x)?;
-        // O recado do perfil é público e não vem da conversa: o MCP recebe o mesmo de um número sem conversa.
-        let public = *kind == "profile" && ctx.from_mcp() && !inbox_wa::jid::is_group(&target);
-        // Nestas, a conversa que não existe responde como a trancada, antes de baixar ou perguntar qualquer coisa ao WhatsApp.
-        let needs_chat = matches!(*kind, "media" | "transcribe" | "translations" | "chat-language") || (*kind == "profile" && ctx.from_mcp());
-        // A foto trancada responde como a de quem não tem foto, na própria rota.
-        if *kind != "photo" && !public && (ctx.hides(&target)? || (needs_chat && !app.store.has_chat(&target)?)) {
+        // Nestas, a conversa que não existe responde como a trancada também para a tela, antes de baixar ou perguntar qualquer coisa ao WhatsApp.
+        let needs_chat = matches!(*kind, "media" | "transcribe" | "translations" | "chat-language");
+        // A foto trancada responde como a de quem não tem foto, na própria rota; `contacts/check` não leva jid.
+        if *kind != "photo" && path != "/api/contacts/check" && (ctx.missing(&target)? || (needs_chat && !app.store.has_chat(&target)?)) {
             return Err(no_chat());
         }
     }
@@ -297,7 +295,11 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     }
     if path == "/api/open-chat" && post {
         let v = ctx.body().await?;
-        let target = actions::open_target(&app, sc::open_chat(&v)?).await?;
+        let asked = sc::open_chat(&v)?;
+        if ctx.from_mcp() && matches!(asked, sc::OpenChat::Jid(_)) {
+            return Err(HttpError::new(400, "Informe o telefone."));
+        }
+        let target = actions::open_target(&app, asked).await?;
         if ctx.hides(&target)? {
             return Err(actions::no_whatsapp());
         }
@@ -398,9 +400,10 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
                 connected(&app)?;
                 return json(&app.wa.profile(&target).await?);
             }
-            // Fora do cache do navegador, que a entregaria com a pasta já fechada.
-            let cache = if app.store.is_locked(&target)? { "no-store" } else { "private, max-age=3600" };
-            let bytes = if ctx.hides(&target)? {
+            let missing = ctx.missing(&target)?;
+            // Trancada vista com a pasta aberta fica fora do cache do navegador, que a entregaria depois de fechada.
+            let cache = if !missing && app.store.is_locked(&target)? { "no-store" } else { "private, max-age=3600" };
+            let bytes = if missing {
                 None
             } else if ctx.has("full") {
                 app.photos.full(&target).await
@@ -495,7 +498,9 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     }
     if path == "/api/translate" && post {
         let v = ctx.body().await?;
-        if ctx.hides(v["jid"].as_str().unwrap_or_default())? {
+        if let Some(jid) = v["jid"].as_str()
+            && ctx.missing(jid)?
+        {
             return Err(no_chat());
         }
         return ai(ctx, "translate", None, None, v).await;
@@ -834,7 +839,7 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
         ("/sticker", "POST") => {
             let v = ctx.body().await?;
             let (from_chat, from_id) = sc::sticker(&v)?;
-            if ctx.hides(&from_chat)? {
+            if ctx.missing(&from_chat)? {
                 return Err(no_chat());
             }
             actions::send_sticker(&app, jid, &from_chat, &from_id).await?;

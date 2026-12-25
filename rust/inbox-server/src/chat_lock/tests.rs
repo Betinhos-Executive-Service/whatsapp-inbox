@@ -188,17 +188,17 @@ async fn assert_hidden(s: &Running, mcp: bool) {
     let app = &s.state;
     for (method, path, body) in routes_of(HIDDEN) {
         let (status, body) = call(s, method, &path, body, mcp).await;
-        // A foto responde como a de quem não tem foto; o recado do perfil é público, e o MCP o pede ao WhatsApp como o de qualquer número.
+        // A foto responde como a de quem não tem foto.
         let expected = match path.split('/').nth(2) {
             Some("photo") => (404, ""),
-            Some("profile") if mcp => (500, r#"{"error":"O WhatsApp ainda está iniciando. Tente de novo em instantes."}"#),
             _ => (404, r#"{"error":"Conversa não encontrada."}"#),
         };
         assert_eq!((status, String::from_utf8_lossy(&body).as_ref()), expected, "{method} {path} (mcp {mcp})");
     }
-    // Sem dizer que a conversa existe: a mesma resposta do número sem WhatsApp.
+    // Sem dizer que a conversa existe: a mesma resposta do número sem WhatsApp. O MCP só abre por telefone.
     let (status, body) = call(s, "POST", "/api/open-chat", json!({ "jid": HIDDEN }), mcp).await;
-    assert_eq!((status, serde_json::from_slice::<Value>(&body).unwrap()["error"].as_str()), (500, Some("Este número não tem WhatsApp. Confira o DDD e os dígitos.")));
+    let expected = if mcp { (400, "Informe o telefone.") } else { (500, "Este número não tem WhatsApp. Confira o DDD e os dígitos.") };
+    assert_eq!((status, serde_json::from_slice::<Value>(&body).unwrap()["error"].as_str().unwrap()), expected);
     let reminder = app.store.list_reminders(HIDDEN).unwrap()[0].id;
     let shown = format!("/api/chats/{}", path_of(SHOWN));
     let by_body = [
@@ -350,13 +350,77 @@ async fn mcp_responde_como_se_a_trancada_nao_existisse() {
         }
         assert!(compared > 25, "só {compared} ferramentas receberam o jid");
         let profile = rpc("tools/call", json!({ "name": "perfil_contato", "arguments": { "jid": HIDDEN } }));
-        assert!(profile["content"][0]["text"].as_str().unwrap().starts_with(r#"{"conversa":null,"perfil":{"#), "{profile}");
+        assert_eq!(profile["content"][0]["text"], r#"{"conversa":null,"perfil":{"erro":"Conversa não encontrada."}}"#);
         // Trancada como destino de uma mensagem de outra conversa.
         let forward = |to: &str| rpc("tools/call", json!({ "name": "encaminhar_mensagem", "arguments": { "jid": SHOWN, "id": "M1", "para": to } })).to_string();
         assert_eq!(forward(HIDDEN), forward(UNKNOWN));
     })
     .await
     .unwrap();
+    s.shutdown().await;
+}
+
+/// O mesmo direto na API, com o token: em toda rota que recebe um jid, e nos caminhos que não existem, status, corpo e
+/// cabeçalhos são os mesmos.
+#[tokio::test]
+async fn token_do_mcp_nao_distingue_trancada_de_inexistente() {
+    let r = Rig::new("oraculo");
+    let s = server(&r.dir.join("a"), &r.app_lock(), &r.open()).await;
+    let code = test_password();
+    post(&s, "/api/locked/code", json!({ "code": code })).await;
+    s.state.store.set_locked(HIDDEN, true).unwrap();
+    // Com foto guardada, para a rota da foto ter o que entregar.
+    std::fs::create_dir_all(r.dir.join("a/photos")).unwrap();
+    std::fs::write(r.dir.join("a/photos/foto.jpg"), b"\xff\xd8xx").unwrap();
+    s.state.store.set_photo(HIDDEN, Some("foto.jpg"), None).unwrap();
+    let answer = async |method: &'static str, path: &str, body: &Value, mcp: bool| {
+        let (url, token, body) = (format!("http://127.0.0.1:{}{path}", s.port), mcp.then(|| s.token.clone()), body.to_string());
+        tokio::task::spawn_blocking(move || {
+            let agent = ureq::Agent::new_with_config(ureq::Agent::config_builder().http_status_as_error(false).proxy(None).allow_non_standard_methods(true).build());
+            let mut req = ureq::http::Request::builder().method(method).uri(&url).header("content-type", "application/json");
+            if let Some(t) = &token {
+                req = req.header("x-inbox-token", t);
+            }
+            let mut res = if method == "GET" { agent.run(req.body(()).unwrap()) } else { agent.run(req.body(body).unwrap()) }.unwrap();
+            let mut headers: Vec<String> = res.headers().iter().filter(|(name, _)| *name != "date").map(|(name, value)| format!("{name}: {value:?}")).collect();
+            headers.sort();
+            (res.status().as_u16(), headers, res.body_mut().read_to_string().unwrap())
+        })
+        .await
+        .unwrap()
+    };
+    let all = |jid: &str| {
+        let (x, shown) = (path_of(jid), format!("/api/chats/{}", path_of(SHOWN)));
+        let mut all = routes_of(jid);
+        for path in ["contacts/{x}", "contacts/{x}/a", "chats/{x}", "chats/{x}/a/b", "chats/{x}/XX", "chats/{x}/nada", "photo/{x}?full", "photo/{x}/a", "profile/{x}/a", "media/{x}", "media/{x}/M1/a/b", "transcribe/{x}", "translations/{x}/a/b", "chat-language/{x}/a", "nada/{x}"] {
+            for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+                all.push((method, format!("/api/{}", path.replace("{x}", &x)), json!({})));
+            }
+        }
+        all.push(("POST", "/api/open-chat".into(), json!({ "jid": jid })));
+        all.push(("POST", "/api/translate".into(), json!({ "jid": jid, "text": "oi" })));
+        all.push(("POST", format!("{shown}/forward"), json!({ "id": "M1", "to": jid })));
+        for id in ["M1", "nada"] {
+            all.push(("POST", format!("{shown}/sticker"), json!({ "chatJid": jid, "id": id })));
+            all.push(("POST", format!("{shown}/send"), json!({ "text": "oi", "quotedId": id, "quotedChat": jid })));
+        }
+        all
+    };
+    for open in [false, true] {
+        if open {
+            assert_eq!(post(&s, "/api/locked/open", json!({ "code": code })).await.0, 200);
+        }
+        for ((method, a, body_a), (_, b, body_b)) in all(HIDDEN).into_iter().zip(all(UNKNOWN)) {
+            assert_eq!(answer(method, &a, &body_a, true).await, answer(method, &b, &body_b, true).await, "{method} {a} {body_a} (pasta aberta: {open})");
+        }
+        assert!(!s.state.store.has_chat(UNKNOWN).unwrap(), "comparar criou a conversa");
+    }
+    // Para a tela com a pasta fechada, a foto trancada é igual à de quem não tem foto.
+    post(&s, "/api/locked/close", json!({})).await;
+    let photo = async |jid: &str| answer("GET", &format!("/api/photo/{}", path_of(jid)), &Value::Null, false).await;
+    assert_eq!(photo(HIDDEN).await, photo(UNKNOWN).await);
+    // Conversa comum continua funcionando com o token.
+    assert_eq!(answer("GET", &format!("/api/chats/{}/messages", path_of(SHOWN)), &Value::Null, true).await.0, 200);
     s.shutdown().await;
 }
 
@@ -423,23 +487,27 @@ async fn evento_de_trancada_so_sai_com_a_pasta_aberta_e_nunca_para_o_mcp() {
     assert!(desktop.try_recv().is_err());
 
     assert_eq!(post(&s, "/api/locked/open", json!({ "code": code })).await.0, 200);
-    assert!(desktop.try_recv().unwrap().starts_with("event: locked-folder\n"));
+    assert!(desktop.try_recv().unwrap().contains("event: locked-folder\n"));
     let mut mcp = crate::http::events(&app, false, true).into_body().into_data_stream();
     let mut next = async || String::from_utf8(tokio_stream::StreamExt::next(&mut mcp).await.unwrap().unwrap().to_vec()).unwrap();
     assert!(next().await.starts_with("event: state\n"));
+    // Lido antes de trancar: a cópia que ficou para o Claude abrir sai junto.
+    let copy = crate::mcp_server::media_dir().join("teste-da-tranca");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::write(copy.join("contrato.txt"), TEXT).unwrap();
     send();
     assert_eq!(std::iter::from_fn(|| desktop.try_recv().ok()).count(), 7);
     app.broadcast("ping", &1);
     assert!(next().await.starts_with("event: ping\n"), "o MCP recebeu evento de trancada");
     let _ = std::iter::from_fn(|| desktop.try_recv().ok()).count();
 
-    // Trancar avisa a tela e o desktop com a pasta fechada, já com a marca gravada; o MCP só vê o `reload`.
+    // Trancar avisa a tela e o desktop com a pasta fechada, já com a marca gravada; o MCP só vê o `reload`, nem que a pasta fechou.
     post(&s, "/api/locked/close", json!({})).await;
-    assert!(next().await.starts_with("event: locked-folder\n"));
     assert_eq!(post(&s, &format!("/api/chats/{}/lock", path_of(SHOWN)), json!({ "locked": true })).await.0, 200);
     let sent: Vec<String> = std::iter::from_fn(|| desktop.try_recv().ok()).map(|e| e.to_string()).collect();
     assert!(sent.len() == 3 && sent[1].contains("event: chat-hidden\n") && sent[1].contains(SHOWN) && sent[2].starts_with("event: reload\n"), "{sent:?}");
-    assert!(next().await.starts_with("event: reload\n"), "o MCP soube qual conversa foi trancada");
+    assert!(next().await.starts_with("event: reload\n"), "o MCP soube da pasta ou de qual conversa foi trancada");
+    assert!(!copy.exists(), "a cópia do documento ficou na pasta temporária");
     s.shutdown().await;
 }
 

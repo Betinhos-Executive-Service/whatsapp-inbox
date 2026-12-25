@@ -81,8 +81,6 @@ struct Ctx {
     counter: Mutex<UnreadCounter>,
     /// Linux: id do toast vivo de cada conversa (chave conta:jid), para a mensagem seguinte substituí-lo.
     toasts: Mutex<HashMap<String, u32>>,
-    /// Tags dos avisos de falha por conversa (chave conta:jid): citam nome e texto, e saem quando ela é trancada.
-    failures: Mutex<HashMap<String, Vec<String>>>,
     /// Toast de chamada recebida por id da chamada (Linux: id para fechar quando ela sai de `ringing`).
     call_toasts: Mutex<HashMap<String, u32>>,
     /// Link esperando a página da conta buscar: ela pode estar carregando, e com o app aberto pelo
@@ -649,11 +647,13 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
             push_rail(app);
         }
         "chat-hidden" => {
-            let jid = v["jid"].as_str().unwrap_or("");
-            clear_chat(app, id, jid);
-            let failed = c.failures.lock().unwrap().remove(&format!("{id}:{jid}")).unwrap_or_default();
+            clear_chat(app, id, v["jid"].as_str().unwrap_or(""));
             let id = id.to_string();
-            tauri::async_runtime::spawn_blocking(move || failed.iter().for_each(|tag| toast::remove(&id, Some(tag))));
+            tauri::async_runtime::spawn_blocking(move || {
+                // Todos os da conta: os de lembrete e de falha não se acham pela conversa, e os de antes de reabrir o app ninguém contou.
+                toast::remove(&id, None);
+                let _ = std::fs::remove_dir_all(media_dir(&id));
+            });
         }
         // Conversa lida (por aqui ou em outro aparelho): some o toast e a contagem recomeça.
         "chat" if v["unread"] == 0 => clear_chat(app, id, v["jid"].as_str().unwrap_or("")),
@@ -897,6 +897,11 @@ fn prefs_of(c: &Ctx, id: &str) -> Option<Value> {
     Some(Value::Object(inbox_server::prefs::read(&state.store)))
 }
 
+/// Arquivos copiados ou abertos fora do app; trancar uma conversa apaga a pasta da conta.
+fn media_dir(id: &str) -> PathBuf {
+    std::env::temp_dir().join(PRODUCT).join(id)
+}
+
 fn clear_chat(app: &AppHandle, id: &str, jid: &str) {
     let c = ctx(app);
     let key = format!("{id}:{jid}");
@@ -943,7 +948,6 @@ fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: Strin
     let (app2, id2, jid) = (app.clone(), id.to_string(), chat["jid"].as_str().unwrap_or("").to_string());
     // Um por falha: o texto que não foi enviado não some com a falha seguinte.
     let tag = format!("falha:{jid}:{}", now_ms());
-    c.failures.lock().unwrap().entry(format!("{id}:{jid}")).or_default().push(tag.clone());
     let t = toast::Toast {
         title: with_account(&c, id, title),
         body: detail.chars().take(180).collect(),
@@ -1536,7 +1540,7 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
     let (origin, temp) = {
         let insts = c.insts.lock().unwrap();
         let Some(i) = insts.get(&id) else { return Err("Origem não autorizada.".into()) };
-        (i.origin.clone(), std::env::temp_dir().join(PRODUCT).join(&id))
+        (i.origin.clone(), media_dir(&id))
     };
     let updates = c.updates.get().cloned();
     let blocking = |f: Box<dyn FnOnce() -> Result<Value, String> + Send>| async move { tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())? };
@@ -1835,7 +1839,6 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         insts: Mutex::new(HashMap::new()),
         counter: Mutex::new(UnreadCounter::default()),
         toasts: Mutex::new(HashMap::new()),
-        failures: Mutex::new(HashMap::new()),
         call_toasts: Mutex::new(HashMap::new()),
         pending_link: Mutex::new(None),
         early_link: Mutex::new(None),
