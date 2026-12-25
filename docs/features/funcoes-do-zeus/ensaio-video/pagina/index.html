@@ -1,0 +1,109 @@
+<!doctype html><meta charset="utf-8"><title>ensaio-video</title>
+<style>body{margin:0;background:#111;color:#ddd;font:13px sans-serif}canvas{display:block;max-width:100%}</style>
+<canvas id="c"></canvas><pre id="p">medindo…</pre>
+<script type="module">
+// ENSAIO: recebe quadros por WebSocket, desenha e mede. ?modo=webgl|2d|vf|h264 &w &h &fps &s
+const q = new URLSearchParams(location.search);
+const modo = q.get("modo") ?? "webgl", w = +(q.get("w") ?? 640), h = +(q.get("h") ?? 480), fps = +(q.get("fps") ?? 30), seg = +(q.get("s") ?? 8);
+const SELO = 32, canvas = document.getElementById("c");
+canvas.width = w; canvas.height = h;
+const agora = () => performance.timeOrigin + performance.now();
+
+let desenhar, ler, renderizador = "";
+if (modo === "webgl") {
+  const gl = canvas.getContext("webgl", { alpha: false, antialias: false, preserveDrawingBuffer: true });
+  if (!gl) throw await falhou("sem WebGL");
+  const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+  renderizador = gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+  const pr = gl.createProgram();
+  gl.attachShader(pr, sh(gl.VERTEX_SHADER, "attribute vec2 a;varying vec2 v;void main(){v=vec2(a.x*.5+.5,.5-a.y*.5);gl_Position=vec4(a,0.,1.);}"));
+  gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, "precision mediump float;varying vec2 v;uniform sampler2D Y,U,V;void main(){float y=1.164*(texture2D(Y,v).r-.0625);float u=texture2D(U,v).r-.5,w=texture2D(V,v).r-.5;gl_FragColor=vec4(y+1.596*w,y-.392*u-.813*w,y+2.017*u,1.);}"));
+  gl.linkProgram(pr); gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.bindAttribLocation(pr, 0, "a"); gl.vertexAttribPointer(gl.getAttribLocation(pr, "a"), 2, gl.FLOAT, false, 0, 0);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  ["Y", "U", "V"].forEach((n, i) => {
+    gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
+    gl.uniform1i(gl.getUniformLocation(pr, n), i);
+  });
+  const um = new Uint8Array(4);
+  desenhar = (f) => {
+    const p = f.dados;
+    let o = 0;
+    [[w, h], [w / 2, h / 2], [w / 2, h / 2]].forEach(([a, b], i) => {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, a, b, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, p.subarray(o, o + a * b));
+      o += a * b;
+    });
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, um); // espera o desenho terminar de verdade
+  };
+  ler = (x, y) => { gl.readPixels(x, h - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, um); return um[1]; };
+} else {
+  const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: modo === "2d" });
+  const img = ctx.createImageData(w, h), out = new Uint32Array(img.data.buffer);
+  const lim = (v) => (v < 0 ? 0 : v > 255 ? 255 : v);
+  desenhar = (f) => {
+    if (modo === "h264") { ctx.drawImage(f.vf, 0, 0); f.vf.close(); return; }
+    if (modo === "vf") {
+      const vf = new VideoFrame(f.dados, { format: "I420", codedWidth: w, codedHeight: h, timestamp: 0 });
+      ctx.drawImage(vf, 0, 0); vf.close(); return;
+    }
+    const p = f.dados, n = w * h, cw = w / 2;
+    for (let l = 0, i = 0; l < h; l++) for (let c = 0; c < w; c++, i++) {
+      const k = (l >> 1) * cw + (c >> 1), y = 298 * (p[i] - 16), u = p[n + k] - 128, v = p[n + n / 4 + k] - 128;
+      out[i] = 0xff000000 | (lim((y + 516 * u) >> 8) << 16) | (lim((y - 100 * u - 208 * v) >> 8) << 8) | lim((y + 409 * v) >> 8);
+    }
+    ctx.putImageData(img, 0, 0);
+  };
+  ler = (x, y) => ctx.getImageData(x, y, 1, 1).data[1];
+}
+const numeroNaTela = () => { let n = 0; for (let b = 0; b < 16; b++) if (ler((b % 8) * SELO + 16, (b >> 3) * SELO + 16) > 128) n |= 1 << b; return n; };
+
+const atrasos = [], chegadas = [], custos = [], intervalos = [], sse = [];
+let ultimo = null, recebidos = 0, desenhados = 0, ultimaTela = 0, conferidos = 0, errados = 0, bytes = 0, contando = false;
+const marcas = new Map();
+const dec = modo !== "h264" ? null : new VideoDecoder({
+  output: (vf) => { const f = marcas.get(vf.timestamp); marcas.delete(vf.timestamp); ultimo?.vf?.close(); ultimo = { ...f, vf }; },
+  error: (e) => falhou("VideoDecoder: " + e.message),
+});
+dec?.configure({ codec: "avc1.42E01F", optimizeForLatency: true });
+function quadro() {
+  requestAnimationFrame(quadro);
+  if (!ultimo) return;
+  const f = ultimo; ultimo = null;
+  const t0 = performance.now(); desenhar(f); const t1 = performance.now();
+  if (!contando) return;
+  desenhados++; custos.push(t1 - t0); atrasos.push(agora() - f.t);
+  if (ultimaTela) intervalos.push(t1 - ultimaTela);
+  ultimaTela = t1;
+  if (desenhados % 15 === 0) { conferidos++; if (numeroNaTela() !== (f.n & 0xffff)) errados++; }
+}
+requestAnimationFrame(quadro);
+
+const ws = new WebSocket(`ws://${location.host}/ws?formato=${modo === "h264" ? "h264" : "i420"}&w=${w}&h=${h}&fps=${fps}`);
+ws.binaryType = "arraybuffer";
+ws.onmessage = (m) => {
+  const v = new DataView(m.data), f = { n: v.getUint32(0, true), chave: v.getUint32(4, true) === 1, t: v.getFloat64(8, true), dados: new Uint8Array(m.data, 16) };
+  if (contando) { recebidos++; bytes += m.data.byteLength; chegadas.push(agora() - f.t); }
+  if (!dec) { ultimo = f; return; }
+  const ts = f.n * 1000; marcas.set(ts, { n: f.n, t: f.t });
+  dec.decode(new EncodedVideoChunk({ type: f.chave ? "key" : "delta", timestamp: ts, data: f.dados }));
+};
+new EventSource("/sse").onmessage = (e) => contando && sse.push(agora() - +e.data);
+const pc = (a, p) => a.length ? +[...a].sort((x, y) => x - y)[Math.floor((a.length - 1) * p)].toFixed(1) : null;
+async function falhou(erro) { await fetch("/resultado", { method: "POST", body: JSON.stringify({ modo, erro }) }); return new Error(erro); }
+setTimeout(() => (contando = true), 2000);
+setTimeout(async () => {
+  contando = false;
+  const r = { modo, quadro: `${w}x${h}@${fps}`, fps_recebido: +(recebidos / seg).toFixed(1), fps_desenhado: +(desenhados / seg).toFixed(1), MBps: +(bytes / seg / 1e6).toFixed(1),
+    chegada_p50: pc(chegadas, .5), atraso_p50: pc(atrasos, .5), atraso_p95: pc(atrasos, .95), intervalo_max: pc(intervalos, 1), desenho_p50: pc(custos, .5), desenho_p95: pc(custos, .95),
+    sse_p95: pc(sse, .95), conferidos, errados, renderizador, ua: navigator.userAgent.match(/(Chrome|Version)\/[\d.]+/)?.[0] };
+  document.getElementById("p").textContent = JSON.stringify(r, null, 1);
+  await fetch("/resultado", { method: "POST", body: JSON.stringify(r) });
+}, 2000 + seg * 1000);
+</script>

@@ -1,0 +1,37 @@
+<!doctype html><meta charset="utf-8"><title>sondagem</title><pre id="p">sondando…</pre>
+<script type="module">
+// ENSAIO: o que ESTE motor sabe fazer de vídeo; ida e volta H.264 (e VP8 como controle) pelo WebCodecs.
+const r = { ua: navigator.userAgent, contextoSeguro: isSecureContext, VideoEncoder: typeof VideoEncoder, VideoDecoder: typeof VideoDecoder, VideoFrame: typeof VideoFrame,
+  MediaStreamTrackProcessor: typeof MediaStreamTrackProcessor, requestVideoFrameCallback: "requestVideoFrameCallback" in HTMLVideoElement.prototype,
+  webgl: !!document.createElement("canvas").getContext("webgl") };
+const prazo = (p, ms) => Promise.race([p, new Promise((_, n) => setTimeout(() => n(new Error("sem resposta em " + ms + " ms")), ms))]);
+const suporte = async (C, c) => { try { const s = await prazo(C.isConfigSupported(c), 5000); return s.supported; } catch (e) { return String(e); } };
+const W = 640, H = 480;
+async function volta(codec, extra) {
+  const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d");
+  const partes = []; let saida = 0, erro = null;
+  const e = new VideoEncoder({ output: (k) => partes.push(k), error: (z) => (erro = "encoder: " + z.message) });
+  e.configure({ codec, width: W, height: H, bitrate: 700000, framerate: 25, latencyMode: "realtime", ...extra });
+  const t0 = performance.now();
+  for (let i = 0; i < 25; i++) { x.fillStyle = `hsl(${i * 14} 60% 50%)`; x.fillRect(0, 0, W, H); x.fillStyle = "#fff"; x.fillRect(i * 20, 100, 80, 80); const f = new VideoFrame(c, { timestamp: i * 40000 }); e.encode(f, { keyFrame: i === 0 }); f.close(); }
+  await prazo(e.flush(), 10000); const t1 = performance.now();
+  const d = new VideoDecoder({ output: (f) => { saida++; f.close(); }, error: (z) => (erro = "decoder: " + z.message) });
+  d.configure({ codec, optimizeForLatency: true });
+  partes.forEach((k) => d.decode(k)); await prazo(d.flush(), 10000);
+  return { codificados: partes.length, decodificados: saida, erro, ms_por_quadro_enc: +((t1 - t0) / 25).toFixed(2), ms_por_quadro_dec: +((performance.now() - t1) / 25).toFixed(2) };
+}
+for (const [n, codec, extra] of [["h264", "avc1.42E01F", { avc: { format: "annexb" } }], ["vp8", "vp8", {}]]) {
+  if (r.VideoEncoder === "undefined") break;
+  const enc = { codec, width: W, height: H, bitrate: 700000, framerate: 25, ...extra };
+  const o = { encode: await suporte(VideoEncoder, enc), decode: await suporte(VideoDecoder, { codec }) };
+  for (const hw of ["prefer-hardware", "prefer-software"]) o["encode_" + hw] = await suporte(VideoEncoder, { ...enc, hardwareAcceleration: hw });
+  try { o.ida_e_volta = await volta(codec, extra); } catch (z) { o.ida_e_volta = String(z); }
+  r[n] = o;
+}
+try {
+  const s = await prazo(navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } }), 8000);
+  r.camera = s.getVideoTracks()[0].label + " " + JSON.stringify(s.getVideoTracks()[0].getSettings()).slice(0, 160);
+} catch (z) { r.camera = String(z); }
+document.getElementById("p").textContent = JSON.stringify(r, null, 1);
+await fetch("/resultado", { method: "POST", body: JSON.stringify(r) });
+</script>
