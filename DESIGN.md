@@ -35,6 +35,31 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Celular (≤ 820 px): a faixa quebra em duas linhas, botões embaixo.
 - Apertar para falar: selo de 24 px depois do timer, contorno translúcido "Segure <tecla> para falar" e cheio em `--bt-color-success` "Falando". Com tecla que digita e o cursor num campo de texto, o contorno diz "Clique fora do campo para falar". Sem transição nem anúncio para leitor de tela (é resposta a tecla, muitas vezes por chamada). "Mudo ligado" esconde o selo.
 
+## Vídeo recebido (painel ao lado da conversa, `ui/call-video.tsx`, experimental)
+- Só com a opção ligada (Configurações → Chamadas). Tocando: a mesma faixa, com "chamada de vídeo". Atendida: painel de 380 px à direita (≥ 1100 px); abaixo disso cobre a área da conversa, e abrir uma conversa o recolhe. Com o painel aberto a faixa não aparece; **Recolher** volta para ela, que ganha "Ver vídeo". Por cima da conversa (ampliado ou em janela estreita), ela não marca mensagem como lida nem recebe os atalhos; pedir uma conversa ou a busca (lista, resultado, Ctrl+K) tira o painel da frente.
+- Cabeçalho: nome (abre a conversa), "Vídeo · mm:ss", Ampliar/Reduzir (ampliado ocupa a área da conversa, a lista continua) e Recolher. Corpo `--bt-color-navy-900` com a imagem inteira, sem cortar. Rodapé: estado do apertar para falar e botões redondos de 44 px (mudo e encerrar). Sem controle desabilitado de enfeite.
+- Sem imagem: avatar e uma linha ("Conectando vídeo…", "Câmera desligada", "Vídeo indisponível").
+- Entrada `panel` de 32 px do lado dele, saída `exit`; ampliar e reduzir são instantâneos. Esc no painel só reduz, nunca encerra.
+
+## Janela flutuante do vídeo (só no app desktop, `ui/call-float.tsx`, `rust/inbox-desktop/src/float.rs`)
+- Aparece quando o Inbox perde o foco (ou é minimizado) numa chamada de vídeo atendida com a imagem do contato; fecha quando ele volta. Uma só, 320×220, sem moldura, fora da barra de tarefas, no canto inferior direito da tela do Inbox (ou onde foi deixada nesta execução), arrastável por onde não há botão. Nunca ganha o foco sozinha; sem animação própria.
+- Só o vídeo do contato e uma barra de 44 px: nome, **Voltar** (também Esc) e **Encerrar**. Sem a própria imagem, sem mensagens.
+- Câmera do contato desligada: avatar e "Câmera desligada"; depois de 30 s a janela fecha. Fim da chamada, app bloqueado, conversa trancada com a pasta fechada ou vídeo indisponível: fecha.
+- Wayland não garante "sempre por cima": a janela abre e pode ficar atrás.
+- Comportamento conhecido, a conferir no Windows: um diálogo do próprio Inbox (Anexar, Salvar como) tira o foco da janela e faz a flutuante aparecer; o Alt+Tab mostra a miniatura dela com o vídeo; e Encerrar por ela pode trazer o Inbox para a frente.
+
+## Própria câmera e pedido de vídeo (só com a opção ligada)
+- Cabeçalho da conversa: "Ligar com vídeo" ao lado do telefone; em cabeçalho com menos de 400 px, "Notas" fica só com o ícone. O painel abre já chamando, com "Vídeo · chamando".
+- Miniatura da própria imagem no canto de baixo, à direita, espelhada (só no desenho); "Abrindo câmera…" até o primeiro quadro. Some com a câmera desligada, sem lugar reservado.
+- Rodapé do painel: botão redondo de câmera (cheio quando desligada, como o Mudo) e, só com 2 ou mais, a lista de câmeras. A troca vale só para a chamada.
+- Na faixa: "Pedir vídeo" na chamada de voz. O que pede decisão vai numa 2ª linha da faixa: "Pedido de vídeo" (Ignorar, Aceitar), "Aguardando resposta do vídeo" (Cancelar pedido) e o motivo inteiro da câmera indisponível (Tentar de novo).
+- No painel, com mais de uma câmera, o seletor fica também com a escolhida indisponível. Controle que some com o foco (aviso respondido) passa o foco ao botão de câmera ou ao Mudo.
+- Conversa trancada com a pasta fechada: nenhuma imagem; a faixa mantém "Desligar câmera".
+
+## Teste da câmera (Configurações → Chamadas → Vídeo, `ui/camera-settings.tsx`)
+- Aparece só com a chamada de vídeo marcada e num app com câmera: seletor **Câmera**, botão **Testar câmera** (vira **Parar**) e, rodando, a prévia 16:9 de até 420 px sobre `--bt-color-navy-900`, com a imagem inteira e espelhada (só no desenho) e o selo "Câmera ligada". Antes da primeira imagem, "Abrindo a câmera".
+- Sem câmera: "Nenhuma câmera encontrada" e o botão desabilitado. Aviso de erro ou do prazo de 2 minutos em `hint--warning`, abaixo do botão. Trocar de câmera, minimizar ou esconder a janela param a prévia.
+
 ## Perfil do grupo: link e permissões (`ui/group-admin.tsx`)
 - Ordem no painel: Descrição, Link de convite, Permissões, Participantes; mesmas seções e eyebrows do perfil.
 - Link em texto quebrável, selecionável com um clique, e abaixo Copiar (secundário, com texto; confirma "Copiado" por 1,5 s) e Redefinir (ghost, só admin, sempre com o diálogo de ação irreversível). Para admin a seção já nasce no lugar, com os botões desabilitados, para os interruptores não descerem sob o cursor.

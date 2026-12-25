@@ -259,6 +259,9 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     if path == "/api/calls" && get {
         return json(&crate::calls::info(ctx));
     }
+    if path == "/api/calls/cameras" && get {
+        return crate::camera::list(&app, &ctx.headers).await;
+    }
     if path == "/api/calls/history" && get {
         let missed = ctx.q("missed") == Some("1");
         let before = match ctx.q("before") {
@@ -827,7 +830,7 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             chat_json(&app, jid)
         }
         ("/lock", "POST") => crate::chat_lock::set(ctx, jid).await,
-        ("/call", "POST") => crate::calls::start(&app, jid).await,
+        ("/call", "POST") => crate::calls::start(ctx, jid).await,
         ("/send", "POST") => {
             let v = ctx.body().await?;
             let s = sc::send(&v)?;

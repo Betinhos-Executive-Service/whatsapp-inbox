@@ -594,16 +594,18 @@ fn prefs_partial(v: &Value) -> V<serde_json::Map<String, Value>> {
             out.insert(k.into(), Value::String(t));
         }
     }
-    for k in ["reduceMotion", "useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona"] {
+    for k in ["reduceMotion", "useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona", "videoCalls"] {
         if let Some(b) = o.opt_bool(k)? {
             out.insert(k.into(), Value::Bool(b));
         }
     }
-    if let Some(p) = o.raw("pushToTalk") {
-        if !crate::prefs::valid("pushToTalk", p) {
-            return Err(bad("Invalid input: pushToTalk".to_string()));
+    for k in ["pushToTalk", "camera"] {
+        if let Some(x) = o.raw(k) {
+            if !crate::prefs::valid(k, x) {
+                return Err(bad(format!("Invalid input: {k}")));
+            }
+            out.insert(k.into(), x.clone());
         }
-        out.insert("pushToTalk".into(), p.clone());
     }
     Ok(out)
 }
@@ -646,6 +648,27 @@ pub fn translate(v: &Value) -> V<(String, String)> {
 pub fn call_reject(v: &Value) -> V<Option<String>> {
     let o = object(v)?;
     o.opt_str("message", s().trim().min(1).max(1000))
+}
+
+/// Corpo de `POST /api/chats/:jid/call`: `{ video? }`.
+pub fn call_start(v: &Value) -> V<bool> {
+    Ok(object(v)?.opt_bool("video")?.unwrap_or(false))
+}
+
+/// Corpo de `POST /api/calls/:id/accept`: `{ camera? }`; sem ele, atende com a câmera.
+pub fn call_accept(v: &Value) -> V<bool> {
+    Ok(object(v)?.opt_bool("camera")?.unwrap_or(true))
+}
+
+/// Corpo de `POST /api/calls/:id/camera`: `{ on, id? }`.
+pub fn call_camera(v: &Value) -> V<(bool, Option<String>)> {
+    let o = object(v)?;
+    Ok((o.bool("on")?, o.opt_str("id", s().min(1).max(500))?))
+}
+
+/// Corpo de `POST /api/calls/:id/video`: `{ accept? }`; sem ele, pede vídeo.
+pub fn call_video(v: &Value) -> V<bool> {
+    Ok(object(v)?.opt_bool("accept")?.unwrap_or(false))
 }
 
 /// Corpo de `POST /api/calls/:id/mute`.

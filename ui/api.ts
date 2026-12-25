@@ -283,6 +283,10 @@ export type Prefs = {
   usePersona: boolean;
   /** Ausente em servidor sem o recurso (Node/Electron): a tela esconde a opção. */
   pushToTalk?: PushToTalk;
+  /** Chamada de vídeo (experimental). Ausente em servidor sem o recurso. */
+  videoCalls?: boolean;
+  /** Câmera escolhida (`null` = a primeira). Só tem uso onde `GET /api/calls/cameras` existe. */
+  camera?: string | null;
 };
 export type AppState = {
   prefs: Prefs;
@@ -326,11 +330,17 @@ export const api = {
   state: () => request<AppState>("GET", "/api/state"),
   /** Chamadas de voz (só o servidor Rust): 404 no Node/Electron. */
   calls: () => request<CallsInfo>("GET", "/api/calls"),
-  startCall: (jid: string) => request<Call>("POST", `${chatPath(jid)}/call`, {}),
+  startCall: (jid: string, video = false) => request<Call>("POST", `${chatPath(jid)}/call`, video ? { video } : {}),
+  /** Liga (ou troca, com `id`) e desliga a própria câmera. */
+  setCallCamera: (callId: string, on: boolean, id?: string) => request<Call>("POST", `${callPath(callId)}/camera`, { on, ...(id && { id }) }),
+  /** Pede vídeo numa chamada de voz; com `accept`, aceita o pedido do outro lado. */
+  callVideo: (callId: string, accept = false) => request<Call>("POST", `${callPath(callId)}/video`, accept ? { accept } : {}),
   acceptCall: (id: string) => request<Call>("POST", `${callPath(id)}/accept`, {}),
   rejectCall: (id: string, message?: string) => request<Call>("POST", `${callPath(id)}/reject`, message ? { message } : {}),
   hangupCall: (id: string) => request<Call>("POST", `${callPath(id)}/hangup`, {}),
   muteCall: (id: string, muted: boolean) => request<Call>("POST", `${callPath(id)}/mute`, { muted }),
+  /** Câmeras do aparelho (só o app Rust no PC: 404 sem o recurso). */
+  cameras: () => request<{ cameras: { id: string; name: string }[] }>("GET", "/api/calls/cameras"),
   /** Ligações de todas as conversas, mais recentes primeiro (só o servidor Rust: 404 no Node). */
   callHistory: (missed = false, before?: string) =>
     request<CallHistoryPage>("GET", `/api/calls/history?${new URLSearchParams({ ...(missed && { missed: "1" }), ...(before && { before }) })}`),

@@ -17,7 +17,7 @@ type Props = {
 
 const STEP = 16;
 /** Painéis de largura fixa que dividem a tela com a conversa. */
-const FIXED_PANES = ".list-pane, .notes";
+const FIXED_PANES = ".list-pane, .notes, .app--video-docked .call-video";
 const root = () => document.documentElement;
 
 function read(key: string, fallback: number) {

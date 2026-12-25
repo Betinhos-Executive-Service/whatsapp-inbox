@@ -88,6 +88,25 @@ description: "Verifica a interface do WhatsApp Inbox no navegador, sem WhatsApp:
 - Servidor Rust também serve a tradução: `cd rust && cargo build -p inbox-server`, depois `PORT=38291 INBOX_ROOT=$PWD DATA_DIR=<pasta do seed> WA_DISABLED=1 DIST_DIR=$PWD/dist rust/target/debug/inbox-server` (UI de `node scripts/build.mjs`; desfaça o `package.json`). O mesmo roteiro vale contra ele.
 - Tradução real pela IA, automática ao receber e Ctrl+Z depois do Tab: só no app com chave real.
 
+## Vídeo recebido (painel, `ui/call-video*.ts(x)`, só servidor Rust)
+- Servidor Rust com `WA_DISABLED=1` e pasta de dados descartável do `seed.ts`, `pnpm build` feito: `PORT=<porta> PLAYWRIGHT_CORE=<pasta do playwright-core> node .claude/skills/verificar-interface/video.mjs <saída>`. Esperado: linhas `ok` de 1 a 9 e a de borda (sem WebGL) e "Tudo certo." (~1 min). Grava `video-*.png`; os do repo ficam em `docs/features/funcoes-do-zeus/prints/`. Mudou `ui/call.tsx`, o layout de `.app` ou a preferência `videoCalls`: rode também (e o `video-camera.mjs`).
+- A chamada, as rotas de ação, o `EventSource` e o WebSocket do vídeo (`page.routeWebSocket`) são falsos; cada quadro leva um número em blocos, lido de volta dos pixels do canvas (o roteiro força `preserveDrawingBuffer`).
+- Armadilhas: o `EventSource` falso precisa mandar `state` ao conectar (como o servidor), senão a página recarregada fica sem preferências; o servidor real recusa bloquear com chamada em curso (aqui a chamada é falsa, por isso o cenário 8 bloqueia); o fim do roteiro devolve as preferências e remove a senha, e morto no meio deixa `app-lock.json` na pasta.
+- Não prova: chamada real, WebView2/WebKitGTK, fluidez, câmera.
+
+## Própria câmera e pedido de vídeo (`ui/call.tsx`, `ui/call-video.tsx`, só servidor Rust)
+- Mesmo servidor e dados do roteiro acima: `PORT=<porta> PLAYWRIGHT_CORE=<pasta do playwright-core> node .claude/skills/verificar-interface/video-camera.mjs <saída>`. Esperado: linhas `ok` de 1 a 10 e "Tudo certo." (~1,5 min). `SO=2,6` roda só esses; `CONTINUA=1` segue depois de uma falha. Grava `propria-*.png`; uma seleção fica em `docs/features/funcoes-do-zeus/prints/` como `video-propria-*`.
+- Cobre: botão "Ligar com vídeo", miniatura espelhada (número do quadro por câmera), desligar/religar, duplo clique, trocar de câmera, "Pedir vídeo", pedido recebido, motivo da câmera indisponível e recusas 409/423/501, reconexão da própria imagem, opção desligada, conversa trancada, bloqueio e 1000/375 px.
+- Chamada, rotas, lista de câmeras e os dois WebSockets são falsos (com `WA_DISABLED=1` o servidor não faz chamada, mesmo com `camera_falsa`). Mudou `ui/call.tsx` ou `ui/call-video.tsx`: rode este e o `video.mjs`.
+- Armadilhas: suba o servidor em subshell (`( ... setsid ... & echo $! > pid )`) para o PID guardado ser o do servidor, não o do `setsid`. O campo de mensagem tem um botão "câmera" (tirar foto): procure controles só na faixa, no painel e no cabeçalho.
+- Não prova: chamada real, câmera física, o que o outro lado vê, WebView2/WebKitGTK.
+
+## Teste da câmera (Configurações → Chamadas, `ui/camera-settings.tsx`, `ui/call-video-feed.ts`)
+- Roteiro contra o servidor de verdade com câmera de mentira (`rust/inbox-server/examples/camera_falsa.rs`), que ele mesmo sobe e encerra: `cargo build -p inbox-server --example camera_falsa`, `pnpm build`, `seed.ts <dados>` e `PORT=<porta> DATA_DIR=<dados> CAMERA_BIN=$CARGO_TARGET_DIR/debug/examples/camera_falsa PLAYWRIGHT_CORE=<pasta do playwright-core> node .claude/skills/verificar-interface/camera.mjs <saída>`. Esperado: linhas `ok` 1, 2, 6, 3, 4, 5, borda, 5, 8 e "Tudo certo." (~1,5 min). Grava `camera-*.png`; uma seleção fica em `docs/features/funcoes-do-zeus/prints/`.
+- Mudou `ui/call-video-feed.ts`: rode este e o `video.mjs`.
+- Armadilhas: o prazo do roteiro é 30 s (`INBOX_CAMERA_LIMIT`), então a prévia pode vencer no meio de uma série de prints (o cenário 8 religa); o aviso na tela diz "2 minutos" mesmo assim. O servidor reduz o quadro à largura da prévia: ler os blocos em proporção. Trocar a câmera suja o rascunho e o fechar pede "Descartar". O seletor é `role="combobox"`. A segunda prévia leva 5 s para ser recusada (o servidor espera a primeira soltar a câmera), e o prazo do roteiro precisa cobrir isso. A página que passa 5 s sem pedir quadro perde a prévia (janela encoberta: nada de `requestAnimationFrame`).
+- Não prova: câmera física, permissão do Windows, luz da câmera, WebView2/WebKitGTK, nem o `nokhwa` (só o CI compila com MSVC).
+
 ## Ligações e apertar para falar (servidor Rust)
 - Dados: depois do `seed.ts`, `node .claude/skills/verificar-interface/seed-chamadas.ts <pasta> [--muitas]` (7 ligações; `--muitas` soma 60 para "Mostrar mais").
 - Telefone "Ligações" no cabeçalho da lista → linhas da mais nova à mais antiga; "Perdidas" deixa 3; clicar abre a conversa na ligação (o painel fica); Esc com o foco no painel fecha; `remove` no SSE falso tira a linha. 404 em `GET /api/calls/history` = sem o botão. Funciona com `WA_DISABLED=1`.
@@ -102,3 +121,9 @@ description: "Verifica a interface do WhatsApp Inbox no navegador, sem WhatsApp:
 ## Conversas trancadas (só no servidor Rust)
 - Mesmo servidor do bloqueio, com a pasta do `seed.ts` recém-criada (sem código definido): `PORT=<porta> PLAYWRIGHT_CORE=<pasta do playwright> node .claude/skills/verificar-interface/trancadas.mjs <saída>`. Esperado: linhas `ok` de T1, T2, T5, T6 e das saídas da pasta, e "Tudo certo." (~40 s). O roteiro finge a conexão com o WhatsApp só na página; no fim destranca e tira a senha, mesmo com falha.
 - Armadilhas: no servidor Node o item do menu e a entrada não aparecem (404 em `/api/locked`); o código fica em `<pasta>/chat-lock.json`; abrir outra janela na mesma conta fecha a pasta da primeira; tela nova que mostre conversa tem de ignorar `chat.locked` com a pasta fechada.
+
+## Janela flutuante do vídeo (`ui/call-float.tsx`, `rust/inbox-desktop/src/float*.rs`, só servidor Rust)
+- Mesmo servidor do vídeo recebido: `PORT=<porta> PLAYWRIGHT_CORE=<pasta do playwright-core> node .claude/skills/verificar-interface/video-flutuante.mjs <saída>`. Esperado: linhas `ok` de 1 a 6 e "Tudo certo." (~40 s). Grava `video-flutuante-*.png`; três ficam em `docs/features/funcoes-do-zeus/prints/`.
+- Cobre: a página `/?janela=video` em 320×220 (vídeo do contato, Voltar, Esc, Encerrar, câmera desligada, trancada, bloqueio, recusa do WebSocket, claro e escuro) com a ponte de verdade (`bridge.js`) e o `invoke` falso; no navegador sem Tauri nada muda.
+- Quando abre e fecha: `cargo test -p inbox-desktop float_rule` (dentro de `rust/`, com `dist` montado).
+- Não prova: a janela real (sempre por cima, arrastar, foco, barra de tarefas, posição) no Windows e no Linux, nem Wayland.

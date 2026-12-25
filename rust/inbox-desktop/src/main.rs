@@ -6,6 +6,8 @@
 mod accounts;
 mod clipboard;
 mod files;
+mod float;
+mod float_rule;
 mod platform;
 mod policy;
 mod splash;
@@ -77,6 +79,8 @@ struct Ctx {
     chat_lock: Arc<ChatLock>,
     /// Uma gravação do `mcp.json` por vez: as contas sobem em paralelo.
     mcp_write: Mutex<()>,
+    /// Uma prévia de câmera por vez no app inteiro, não uma por conta.
+    camera: Arc<inbox_server::camera::Preview>,
     insts: Mutex<HashMap<String, Inst>>,
     counter: Mutex<UnreadCounter>,
     /// Linux: id do toast vivo de cada conversa (chave conta:jid), para a mensagem seguinte substituí-lo.
@@ -95,6 +99,7 @@ struct Ctx {
     tray_hint: AtomicBool,
     badge_draw: AtomicU64,
     updates: OnceLock<Arc<updates::Updates>>,
+    float: float::FloatWindow,
 }
 
 fn ctx(app: &AppHandle) -> Arc<Ctx> {
@@ -192,6 +197,9 @@ fn layout(app: &AppHandle) {
     let c = ctx(app);
     let background = !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false);
     let was_background = IN_BACKGROUND.swap(background, Ordering::SeqCst);
+    if background != was_background {
+        float::sync_soon(app, float::SETTLE);
+    }
     let views: Vec<tauri::Webview> = {
         let ids: Vec<String> = c.insts.lock().unwrap().keys().cloned().collect();
         ids.iter().filter_map(|id| app.get_webview(&label(id))).chain(app.get_webview("rail")).collect()
@@ -354,13 +362,16 @@ fn nav_allowed(url: &url::Url, port: Option<u16>) -> bool {
 /// O wry passa os próprios argumentos ao navegador, e a variável WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 /// é ignorada; por isso os padrões do wry são repetidos aqui. Todas as páginas da janela precisam dos mesmos.
 fn with_devtools_port<R: tauri::Runtime>(b: WebviewBuilder<R>) -> WebviewBuilder<R> {
-    match std::env::var("INBOX_DEVTOOLS_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
-        Some(port) => b.additional_browser_args(&format!(
-            // Microfone falso: o teste de permissão de mídia precisa de um aparelho para o pedido chegar ao app.
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --use-fake-device-for-media-stream --remote-debugging-port={port}"
-        )),
+    match devtools_args() {
+        Some(args) => b.additional_browser_args(&args),
         None => b,
     }
+}
+
+fn devtools_args() -> Option<String> {
+    let port = std::env::var("INBOX_DEVTOOLS_PORT").ok().and_then(|p| p.parse::<u16>().ok())?;
+    // Microfone falso: o teste de permissão de mídia precisa de um aparelho para o pedido chegar ao app.
+    Some(format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --use-fake-device-for-media-stream --remote-debugging-port={port}"))
 }
 
 fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
@@ -500,6 +511,7 @@ async fn start_instance(app: AppHandle, account: Account) {
         mcp_file,
         // Microfone e alto-falante do aparelho para as chamadas de voz.
         audio: Some(std::sync::Arc::new(inbox_audio::DeviceAudio::new())),
+        camera: Some(c.camera.clone()),
         lock: Some(c.lock.clone()),
         chat_lock: Some(c.chat_lock.clone()),
     };
@@ -554,8 +566,12 @@ async fn start_instance(app: AppHandle, account: Account) {
                         Err(RecvError::Lagged(_)) => {
                             layout(&app2);
                             push_rail(&app2);
+                            float::sync_soon(&app2, Duration::ZERO);
                         }
-                        Err(RecvError::Closed) => break,
+                        Err(RecvError::Closed) => {
+                            float::sync_soon(&app2, Duration::ZERO);
+                            break;
+                        }
                     }
                 }
             });
@@ -608,6 +624,12 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
     }
     let Ok(v) = serde_json::from_str::<Value>(data) else { return };
     let c = ctx(app);
+    // O que muda se a flutuante do vídeo deve existir. O que tira a imagem de vista a fecha sem esperar.
+    match name {
+        "lock" | "locked-folder" | "chat-hidden" => float::sync_soon(app, Duration::ZERO),
+        "call" | "state" => float::sync_soon(app, float::SETTLE),
+        _ => {}
+    }
     if matches!(name, "message" | "chat" | "reload" | "lock") {
         count_unread_while_locked(app, id);
     }
@@ -820,6 +842,8 @@ async fn remove_existing(app: AppHandle, id: String) {
         persist(&c, next);
     }
     let removed = c.insts.lock().unwrap().remove(&id);
+    // Sem a conta, a chamada dela não tem mais flutuante.
+    float::sync_soon(&app, Duration::ZERO);
     if let Some(wv) = app.get_webview(&label(&id)) {
         let _ = wv.close();
     }
@@ -1410,6 +1434,8 @@ fn save_window_state_soon(app: &AppHandle) {
 
 async fn quit(app: AppHandle) {
     ctx(&app).quitting.store(true, Ordering::SeqCst);
+    // A flutuante do vídeo some já: desligar as contas pode levar até 10 s.
+    float::sync_soon(&app, Duration::ZERO);
     save_window_state(&app);
     // Sair nunca fica preso a uma conta que não termina de desligar.
     let _ = tokio::time::timeout(Duration::from_secs(10), close_all(&app)).await;
@@ -1426,6 +1452,7 @@ fn apply_update(app: &AppHandle, path: PathBuf, version: String) {
         }
     };
     c.quitting.store(true, Ordering::SeqCst);
+    float::sync_soon(app, Duration::ZERO);
     save_window_state(app);
     // Popup animado desde já: o encerramento das contas pode levar vários segundos.
     splash::show_updating(app);
@@ -1508,6 +1535,23 @@ fn arg_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) -> Result<Value, String> {
     let c = ctx(&app);
     let wl = webview.label().to_string();
+    // A flutuante do vídeo só pede para voltar ou fechar.
+    if wl.starts_with(float::LABEL) {
+        if !matches!(channel.as_str(), "video:back" | "video:close") {
+            return Err("Canal desconhecido.".into());
+        }
+        let back = channel == "video:back";
+        let a = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            // Traz o Inbox antes de fechar: destruída a janela em foco, o Windows recusaria a troca.
+            if let Some(account) = float::account(&a, &wl).filter(|_| back) {
+                activate(&a, &account);
+                show_window(&a);
+            }
+            float::dismiss(&a, &wl);
+        });
+        return Ok(Value::Null);
+    }
     if c.lock.locked() && !policy::allowed_while_locked(&channel) {
         return Ok(Value::Null);
     }
@@ -1743,6 +1787,7 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
             layout(&app2);
             let states: Vec<Shared> = c.insts.lock().unwrap().values().filter_map(|i| i.state.clone()).collect();
             states.iter().for_each(|s| s.close_folder());
+            float::sync_soon(&app2, float::SETTLE);
             if !c.tray_hint.swap(true, Ordering::SeqCst) {
                 let t = toast::Toast {
                     title: PRODUCT.into(),
@@ -1781,7 +1826,9 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
             if let Some(w) = app2.get_window("main") {
                 let _ = w.request_user_attention(None);
             }
+            float::sync_soon(&app2, float::SETTLE);
         }
+        WindowEvent::Focused(false) => float::sync_soon(&app2, float::SETTLE),
         _ => {}
     });
     Ok(())
@@ -1836,6 +1883,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         lock,
         chat_lock: ChatLock::open(user_data.join(chat_lock::FILE), platform::sleep_aware_clock()),
         mcp_write: Mutex::new(()),
+        camera: inbox_server::camera::Preview::new(Arc::new(inbox_camera::DeviceCamera), inbox_server::camera::PREVIEW_LIMIT, inbox_server::camera::PREVIEW_IDLE),
         insts: Mutex::new(HashMap::new()),
         counter: Mutex::new(UnreadCounter::default()),
         toasts: Mutex::new(HashMap::new()),
@@ -1847,6 +1895,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         tray_hint: AtomicBool::new(false),
         badge_draw: AtomicU64::new(0),
         updates: OnceLock::new(),
+        float: Default::default(),
     });
     app.manage(c.clone());
     let app2 = app.clone();

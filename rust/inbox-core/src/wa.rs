@@ -526,6 +526,10 @@ pub trait WaClient: Send + Sync {
     fn current_call(&self) -> Option<crate::calls::Call> {
         None
     }
+    /// Imagens da chamada de vídeo atual (só depois de atendida).
+    fn call_video(&self) -> Option<crate::call_video::Frames> {
+        None
+    }
     /// Dispositivos de saída de áudio e o escolhido (`None` = padrão do sistema).
     fn call_devices(&self) -> (Vec<crate::call_audio::AudioDevice>, Option<String>) {
         (Vec::new(), None)
@@ -534,12 +538,27 @@ pub trait WaClient: Send + Sync {
     fn set_call_device(&self, _id: Option<&str>) -> Result<Option<String>> {
         Err(crate::calls::CallFailure::Unsupported.into())
     }
-    /// Liga para uma conversa individual (`Calling`). `CallFailure::Busy` se já há chamada.
-    async fn start_call(&self, _jid: &str) -> Result<crate::calls::Call> {
+    /// Imagens da própria câmera, enquanto ela está ligada na chamada.
+    fn own_video(&self) -> Option<crate::call_video::Frames> {
+        None
+    }
+    /// Desliga a câmera da chamada, se houver; a chamada segue com áudio e nada a religa sozinho.
+    fn release_camera(&self) {}
+    /// Liga ou desliga a câmera numa chamada de vídeo. `device`: câmera só desta chamada (`None` = a de
+    /// Configurações); outra com a câmera já ligada troca de uma para a outra.
+    async fn call_camera(&self, _id: &str, _on: bool, _device: Option<&str>) -> Result<crate::calls::Call> {
         Err(crate::calls::CallFailure::Unsupported.into())
     }
-    /// Atende a chamada recebida.
-    async fn accept_call(&self, _id: &str) -> Result<crate::calls::Call> {
+    /// Voz → vídeo: `accept` aceita o pedido do outro lado; senão pede. Os dois ligam a câmera.
+    async fn call_video_request(&self, _id: &str, _accept: bool) -> Result<crate::calls::Call> {
+        Err(crate::calls::CallFailure::Unsupported.into())
+    }
+    /// Liga para uma conversa individual (`Calling`), com vídeo ou só voz. `CallFailure::Busy` se já há chamada.
+    async fn start_call(&self, _jid: &str, _video: bool) -> Result<crate::calls::Call> {
+        Err(crate::calls::CallFailure::Unsupported.into())
+    }
+    /// Atende a chamada recebida; `camera` liga a câmera se for de vídeo.
+    async fn accept_call(&self, _id: &str, _camera: bool) -> Result<crate::calls::Call> {
         Err(crate::calls::CallFailure::Unsupported.into())
     }
     /// Recusa a chamada recebida (devolve-a já `Ended`).

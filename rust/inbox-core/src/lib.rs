@@ -1,4 +1,6 @@
 pub mod call_audio;
+pub mod call_camera;
+pub mod call_video;
 pub mod calls;
 pub mod inputs;
 pub mod js;

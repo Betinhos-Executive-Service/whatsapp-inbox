@@ -14,6 +14,7 @@ use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
 use base64::Engine as _;
 use inbox_core::Store;
+use inbox_core::call_camera::SharedCamera;
 use inbox_core::inputs::{ChatInit, ChatPatch, MessageAndChat, MessageKeyRef, NamesIn, ReadKey, ReceiptIn, WaLabelIn};
 use inbox_core::js::js_trim;
 use inbox_core::types::{Chat, Message, QuickReply};
@@ -282,18 +283,19 @@ impl EventHandler for Forward {
 impl WhatsApp {
     /// `data_dir`: pasta de dados do app; a sessão fica em `data_dir/wa-rust/`.
     pub fn new(store: Arc<Store>, data_dir: impl Into<PathBuf>) -> Self {
-        Self::build(store, data_dir, Arc::new(inbox_core::call_audio::NullAudio), false)
+        Self::build(store, data_dir, Arc::new(inbox_core::call_audio::NullAudio), None, false)
     }
 
-    /// Como `new`, com o áudio do aparelho para as chamadas de voz (os testes passam `NullAudio`).
-    pub fn with_audio(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>) -> Self {
-        Self::build(store, data_dir, audio, true)
+    /// Como `new`, com o áudio do aparelho para as chamadas (os testes passam `NullAudio`) e a câmera; sem ela, a
+    /// chamada de vídeo só recebe.
+    pub fn with_audio(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>, camera: Option<Arc<SharedCamera>>) -> Self {
+        Self::build(store, data_dir, audio, camera, true)
     }
 
-    fn build(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>, voice: bool) -> Self {
+    fn build(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>, camera: Option<Arc<SharedCamera>>, voice: bool) -> Self {
         let inner = Inner {
             core: Core::new(store, event_channel()),
-            calls: crate::calls::Calls::new(audio),
+            calls: crate::calls::Calls::new(audio, camera),
             voice,
             dir: data_dir.into().join("wa-rust"),
             state: RwLock::new(ConnectionState::booting()),
@@ -1687,6 +1689,9 @@ impl WaClient for WhatsApp {
     fn current_call(&self) -> Option<inbox_core::calls::Call> {
         self.0.calls.current()
     }
+    fn call_video(&self) -> Option<inbox_core::call_video::Frames> {
+        self.0.calls.video()
+    }
     fn call_devices(&self) -> (Vec<inbox_core::call_audio::AudioDevice>, Option<String>) {
         let audio = self.0.calls.audio();
         (audio.devices(), audio.device())
@@ -1696,11 +1701,23 @@ impl WaClient for WhatsApp {
         audio.set_device(id)?;
         Ok(audio.device())
     }
-    async fn start_call(&self, jid: &str) -> Result<inbox_core::calls::Call> {
-        self.0.voice_dial(jid).await
+    fn own_video(&self) -> Option<inbox_core::call_video::Frames> {
+        self.0.calls.own_video()
     }
-    async fn accept_call(&self, id: &str) -> Result<inbox_core::calls::Call> {
-        self.0.voice_accept(id).await
+    fn release_camera(&self) {
+        self.0.camera_release();
+    }
+    async fn call_camera(&self, id: &str, on: bool, device: Option<&str>) -> Result<inbox_core::calls::Call> {
+        self.0.voice_camera(id, on, device).await
+    }
+    async fn call_video_request(&self, id: &str, accept: bool) -> Result<inbox_core::calls::Call> {
+        self.0.voice_video(id, accept).await
+    }
+    async fn start_call(&self, jid: &str, video: bool) -> Result<inbox_core::calls::Call> {
+        self.0.voice_dial(jid, video).await
+    }
+    async fn accept_call(&self, id: &str, camera: bool) -> Result<inbox_core::calls::Call> {
+        self.0.voice_accept(id, camera).await
     }
     async fn reject_call(&self, id: &str) -> Result<inbox_core::calls::Call> {
         self.0.voice_reject(id).await
@@ -1730,6 +1747,7 @@ impl WaClient for WhatsApp {
         self.0.stopped.store(true, Ordering::SeqCst);
         self.0.stops.fetch_add(1, Ordering::SeqCst);
         self.0.wake.notify_one();
+        self.0.camera_release();
         if let Some(c) = self.0.client() {
             let _ = c.shutdown().await;
         }

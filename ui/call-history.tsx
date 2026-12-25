@@ -1,5 +1,5 @@
 // Ligações: histórico de todas as conversas num painel sobre a lista. Some se o servidor não tem a rota.
-import { ArrowLeft, LoaderCircle, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing } from "lucide-react";
+import { ArrowLeft, LoaderCircle, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Video } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, SegmentedControl } from "./ds/index.ts";
 import { api, type Message } from "./api.ts";
@@ -21,7 +21,7 @@ export function useHasCallHistory(): boolean {
 
 function Row({ item, onOpen }: { item: CallHistoryItem; onOpen: (jid: string, id: string) => void }) {
   const { canCall, inCall, start } = useCallAccess(item.chatJid);
-  const Icon = item.missed ? PhoneMissed : item.direction === "out" ? PhoneOutgoing : PhoneIncoming;
+  const Icon = item.video ? Video : item.missed ? PhoneMissed : item.direction === "out" ? PhoneOutgoing : PhoneIncoming;
   return (
     <li className="call-history__item">
       <button type="button" className="contacts-panel__row" onClick={() => onOpen(item.chatJid, item.id)}>

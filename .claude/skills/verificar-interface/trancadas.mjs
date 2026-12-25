@@ -214,8 +214,16 @@ const run = async () => {
     early = await folder.count();
     await route.continue();
   }, { times: 1 });
+  // A chamada em curso de uma trancada ganha de volta o nome e o vídeo: abrir a pasta relê a chamada.
+  let callReads = 0;
+  const countCalls = (r) => void (new URL(r.url()).pathname === "/api/calls" && callReads++);
+  p.on("request", countCalls);
   await enter();
   assert.equal(early, 0, "a pasta apareceu antes da lista");
+  await folder.waitFor();
+  for (let i = 0; i < 30 && !callReads; i++) await p.waitForTimeout(100);
+  p.off("request", countCalls);
+  assert.ok(callReads > 0, "abrir a pasta não releu a chamada");
   assert.equal(await p.getByText("Nenhuma conversa trancada").count(), 0);
   await openLocked();
   assert.equal(await field.inputValue(), "rascunho reservado", "o rascunho vale enquanto o app está aberto");

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["inbox-core", "inbox-server", "inbox-desktop", "inbox-wa", "inbox-ai", "inbox-audio"]
+members = ["inbox-core", "inbox-server", "inbox-desktop", "inbox-wa", "inbox-ai", "inbox-audio", "inbox-video", "inbox-camera"]
 
 [workspace.package]
 edition = "2024"
@@ -11,6 +11,9 @@ license = "UNLICENSED"
 inbox-core = { path = "inbox-core" }
 inbox-server = { path = "inbox-server" }
 inbox-audio = { path = "inbox-audio" }
+inbox-camera = { path = "inbox-camera" }
+# H.264 da chamada de vídeo, compilado do fonte embutido (não baixa binário).
+openh264 = "0.9"
 anyhow = "1"
 async-trait = "0.1"
 thiserror = "2"

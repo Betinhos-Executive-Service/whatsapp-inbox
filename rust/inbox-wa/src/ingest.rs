@@ -707,9 +707,9 @@ impl Core {
         Ok(())
     }
 
-    /// Chamada de voz feita por este app: o fim dela passa por `on_call` como as recebidas.
-    pub fn dial_call(&self, id: &str, chat_jid: &str) {
-        let state = CallState { chat_jid: chat_jid.to_owned(), id: format!("call-{id}"), video: false, group: false, accepted_at: None, outgoing: true };
+    /// Chamada feita por este app: o fim dela passa por `on_call` como as recebidas.
+    pub fn dial_call(&self, id: &str, chat_jid: &str, video: bool) {
+        let state = CallState { chat_jid: chat_jid.to_owned(), id: format!("call-{id}"), video, group: false, accepted_at: None, outgoing: true };
         self.calls().insert(id.to_owned(), state);
     }
 
@@ -1008,7 +1008,7 @@ mod tests {
     #[test]
     fn chamada_feita_atendida_grava_duracao_como_minha() {
         let core = core("feita-atendida");
-        core.dial_call("C1", JID);
+        core.dial_call("C1", JID, false);
         core.on_call(&ev(CallStatus::Accept)).unwrap();
         assert!(registro(&core).is_empty(), "atender não grava \"atendida em outro aparelho\"");
         core.on_call(&ev(CallStatus::Terminate)).unwrap();
@@ -1018,9 +1018,19 @@ mod tests {
     }
 
     #[test]
+    fn chamada_feita_com_video_sai_como_de_video() {
+        let core = core("feita-video");
+        core.dial_call("C1", JID, true);
+        core.on_call(&ev(CallStatus::Accept)).unwrap();
+        core.calls().get_mut("C1").unwrap().accepted_at = Some(now_ms() - 65_000);
+        core.on_call(&ev(CallStatus::Terminate)).unwrap();
+        assert_eq!(registro(&core), vec![(true, "Chamada de vídeo · 1 min".to_owned())]);
+    }
+
+    #[test]
     fn chamada_feita_sem_resposta_nao_conta_como_nao_lida() {
         let core = core("feita-sem-resposta");
-        core.dial_call("C1", JID);
+        core.dial_call("C1", JID, false);
         core.on_call(&ev(CallStatus::Terminate)).unwrap();
         assert_eq!(registro(&core), vec![(true, "Chamada de voz não atendida".to_owned())]);
         assert_eq!(core.store.get_chat(JID).unwrap().map(|c| c.unread).unwrap_or(0), 0);
@@ -1029,9 +1039,20 @@ mod tests {
     #[test]
     fn chamada_feita_recusada() {
         let core = core("feita-recusada");
-        core.dial_call("C1", JID);
+        core.dial_call("C1", JID, false);
         core.on_call(&ev(CallStatus::Reject)).unwrap();
         assert_eq!(registro(&core), vec![(true, "Chamada de voz recusada".to_owned())]);
+    }
+
+    #[test]
+    fn chamada_de_video_perdida_e_recusada() {
+        for (nome, status, texto) in [("video-perdida", CallStatus::Terminate, "perdida"), ("video-recusada", CallStatus::Reject, "recusada")] {
+            let core = core(nome);
+            core.on_call(&CallEv { is_video: true, ..ev(CallStatus::Offer) }).unwrap();
+            // O fim chega sem dizer que era vídeo: vale o que veio na oferta.
+            core.on_call(&ev(status)).unwrap();
+            assert_eq!(registro(&core), vec![(false, format!("Chamada de vídeo {texto}"))]);
+        }
     }
 
     fn open_core(tag: &str) -> (Core, std::path::PathBuf) {

@@ -59,7 +59,9 @@ import { mediaUrl, photoUrl, api, type ApiError, type OutgoingMedia, type AppSta
 import { ChatItemMenu, drafts, isMuted, useDraft, isSnoozed, MessageHits, ShortcutsDialog, untilLabel } from "./organize.tsx";
 import { Avatar, refreshAvatars } from "./avatar.tsx";
 import { mergeChats } from "./chat-list.ts";
-import { CALL_EVENT, CallAccessProvider, CallBar, CallButton, useCalls } from "./call.tsx";
+import { CALL_EVENT, CallAccessProvider, CallBar, CallButton, useCalls, VideoCallButton } from "./call.tsx";
+import { useVideoPanel, VideoPanel } from "./call-video.tsx";
+import { FloatingVideo } from "./call-float.tsx";
 import { PhonePairing, usePairing, type PairingController } from "./pair.tsx";
 import { CallHistoryPanel, useHasCallHistory } from "./call-history.tsx";
 import { createSyncDone, createSyncEnd, syncBadge } from "./sync-badge.ts";
@@ -1625,7 +1627,9 @@ const calmOpening = openingGate();
 /** O elemento que uma animação move. */
 const targetOf = (a: Animation) => (a.effect as KeyframeEffect).target as HTMLElement;
 
-function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, notify, onChat, onOpen, quickReplies, onSetupAi, sendTyping, focus, privateReply, onPrivateReply, onContact, incoming, onIncoming }: {
+function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, notify, onChat, onOpen, quickReplies, onSetupAi, sendTyping, focus, privateReply, onPrivateReply, onContact, incoming, onIncoming, covered }: {
+  /** O vídeo da chamada está por cima desta conversa: nada aqui conta como visto. */
+  covered: boolean;
   /** Arquivos soltos sobre esta conversa na lista: entram na bandeja de anexos. */
   incoming: IncomingFiles | null;
   onIncoming: () => void;
@@ -2245,8 +2249,9 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
 
   // Abrir lê a conversa; com ela aberta, só mensagem nova lê de novo. Marcada como não lida no celular enquanto
   // aberta, fica marcada (ler na hora desfaria a marca no celular). Sem a pessoa olhando (janela atrás, em outra tela
-  // ou minimizada), espera o foco: ler na hora fechava o toast da mensagem logo depois de ele aparecer.
-  const attending = useAttending();
+  // ou minimizada), espera o foco: ler na hora fechava o toast da mensagem logo depois de ele aparecer. Coberta pelo
+  // vídeo da chamada também espera: o contato não recebe "lida" do que ninguém viu.
+  const attending = useAttending() && !covered;
   const openedJid = useRef<string | null>(null);
   useEffect(() => {
     if (!attending) return;
@@ -3219,6 +3224,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         {/* Ações rápidas ficam sempre na linha do perfil, mesmo quando a classificação desce. */}
         <div className="chat-pane__actions">
           <CallButton jid={chat.jid} />
+          <VideoCallButton jid={chat.jid} />
           {!chat.isGroup && chat.phone && !chat.saved && (
             <Button
               variant="ghost"
@@ -3777,6 +3783,8 @@ function App() {
   const clearIncoming = useCallback(() => setIncoming(null), []);
   const fileDrag = useFileDrag();
   const springTo = useSpringLoad(fileDrag);
+  // O painel de vídeo nasce mais abaixo (depende da chamada): quem abre uma conversa o tira da frente por aqui.
+  const revealVideo = useRef<() => void>(() => undefined);
   // Conversas trancadas: null = servidor sem o recurso. A pasta vale só nesta página e enquanto o servidor concordar.
   const [locked, setLocked] = useState<LockedStatus | null>(null);
   const [folderOpen, setFolderOpen] = useState(false);
@@ -3842,6 +3850,7 @@ function App() {
     };
   }, []);
   const openChat = useCallback((jid: string | null) => {
+    if (jid) revealVideo.current();
     // Ir para uma conversa de fora sai da pasta.
     if (jid && !chatsRef.current.get(jid)?.locked) closeFolder();
     setFocus(null);
@@ -3849,6 +3858,7 @@ function App() {
     setSelected(jid);
   }, [closeFolder]);
   const openAt = useCallback((jid: string, id: string, query?: string) => {
+    revealVideo.current();
     if (!chatsRef.current.get(jid)?.locked) closeFolder();
     setSelected(jid);
     setFocus((f) => ({ id, seq: (f?.seq ?? 0) + 1, query }));
@@ -4076,19 +4086,25 @@ function App() {
   const current = selected ? (shown.get(selected) ?? null) : null;
   const connection: Connection = state?.connection ?? { status: "iniciando", qr: null, me: null, error: null };
   const connected = online && connection.status === "conectado";
-  const calls = useCalls(prefs?.pushToTalk);
+  const videoCalls = !!prefs?.videoCalls;
+  const calls = useCalls(prefs?.pushToTalk, videoCalls, prefs?.camera);
+  const video = useVideoPanel(calls.supported ? calls.call : null, videoCalls);
+  revealVideo.current = video.reveal;
+  const videoCovers = video.covering;
   const pairing = usePairing(connection);
   // Os QRs acabam e a conexão reabre a cada poucos minutos: isso não pode tirar o formulário do número da tela.
   const typingPhone = pairing.step === "phone" && (connection.status === "reconectando" || connection.status === "iniciando");
   const showConnect = (connection.status === "qr" || typingPhone) && !skipConnect;
+  // A tela de conexão não tem o painel: ali a chamada fica na faixa.
+  const inVideoPanel = video.open && !showConnect;
   const inCall = calls.call !== null;
   // Erro ao ligar sem chamada na tela (409/503/500): a faixa não existe, então vai para o aviso do app.
   useEffect(() => {
     if (calls.error && !calls.call) push("error", calls.error);
   }, [calls.error, calls.call, push]);
   const callAccess = useMemo(
-    () => ({ supported: calls.supported, connected, busy: inCall, start: calls.start }),
-    [calls.supported, connected, inCall, calls.start],
+    () => ({ supported: calls.supported, connected, busy: inCall, video: videoCalls, start: calls.start }),
+    [calls.supported, connected, inCall, videoCalls, calls.start],
   );
 
   // Arquivo arrastado do computador: navegar pela lista sem soltar (parar sobre conversa, aba ou
@@ -4111,6 +4127,7 @@ function App() {
     // Os arquivos só valem durante o evento: copiar a lista agora.
     const files = Array.from(e.dataTransfer.files);
     if (jid !== selected) openChat(jid);
+    else revealVideo.current();
     setIncoming((i) => ({ jid, files, seq: (i?.seq ?? 0) + 1 }));
     desktop()?.focusWindow?.();
   };
@@ -4218,6 +4235,8 @@ function App() {
         setFolderOpen(true);
         // As fotos delas falharam enquanto a pasta estava fechada.
         refreshAvatars();
+        // A chamada em curso de uma delas ganha de volta o nome e o vídeo.
+        window.dispatchEvent(new Event("inbox:agent-sync"));
       },
       (e: Error) => {
         push("error", `Não foi possível abrir a pasta. ${e.message}`);
@@ -4235,14 +4254,16 @@ function App() {
         e.preventDefault();
         closeFolder();
         setSelected(null);
-        // O painel de Ligações cobre a busca: digitaria num campo escondido.
+        // O painel de Ligações e o vídeo em janela estreita cobrem a busca: digitaria num campo escondido.
         setCallsOpen(false);
+        revealVideo.current();
         requestAnimationFrame(() => document.getElementById("chat-search")?.focus());
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "e") {
         e.preventDefault();
-        const chat = selected ? chats.get(selected) : undefined;
+        // Com o vídeo por cima, a conversa não está à vista: os atalhos dela não agem.
+        const chat = selected && !videoCovers ? chats.get(selected) : undefined;
         if (chat && !e.repeat) patchChat(chat.jid, { archived: !chat.archived });
         return;
       }
@@ -4259,7 +4280,7 @@ function App() {
       if (e.key === "?") {
         e.preventDefault();
         setShortcutsOpen(true);
-      } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && selected) {
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && selected && !videoCovers) {
         e.preventDefault();
         api
           .update(selected, { status: "resolvida" })
@@ -4272,7 +4293,7 @@ function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, chats, openChat, upsert, push, patchChat, closeFolder, folderOpen, lockedList]);
+  }, [selected, chats, openChat, upsert, push, patchChat, videoCovers, closeFolder, folderOpen, lockedList]);
 
   // Link "abrir conversa" (whatsapp://send?phone=...&text=...): abre a conversa do número com o
   // texto como rascunho. Nunca envia: quem confere e manda é a pessoa.
@@ -4342,8 +4363,8 @@ function App() {
 
   return (
     <CallAccessProvider value={callAccess}>
-    <div className={`app${calls.supported && calls.call ? " app--call" : ""}`} data-view={current ? "chat" : "list"} onDragOver={onAppDragOver} onDrop={onAppDrop}>
-      <CallBar ctl={calls} onOpenChat={openChat} />
+    <div className={`app${calls.supported && calls.call && !inVideoPanel ? " app--call" : ""}${video.layout}`} data-view={current ? "chat" : "list"} onDragOver={onAppDragOver} onDrop={onAppDrop}>
+      {!inVideoPanel && <CallBar ctl={calls} onOpenChat={openChat} video={videoCalls} onShowVideo={video.show} />}
       {showConnect ? (
         <ConnectScreen connection={connection} pairing={pairing} onSkip={() => setSkipConnect(true)} />
       ) : (
@@ -4435,6 +4456,7 @@ function App() {
             <ChatView
               key={current.jid}
               chat={current}
+              covered={videoCovers}
               focus={focus}
               labels={labels}
               connected={online && connection.status === "conectado"}
@@ -4472,6 +4494,7 @@ function App() {
               </div>
             </section>
           )}
+          {video.shownId && <VideoPanel key={video.shownId} ctl={calls} panel={video} onOpenChat={openChat} />}
         </>
       )}
       {state && settingsUsed.current && (
@@ -4528,8 +4551,15 @@ function App() {
   );
 }
 
+// `?janela=video` é a janela flutuante do app desktop: só o vídeo, sem montar o app nem tocar nas conversas.
+const floating = new URLSearchParams(location.search).get("janela") === "video";
+
 createRoot(document.getElementById("root")!).render(
-  <LockGate>
-    <App />
-  </LockGate>,
+  floating ? (
+    <FloatingVideo />
+  ) : (
+    <LockGate>
+      <App />
+    </LockGate>
+  ),
 );

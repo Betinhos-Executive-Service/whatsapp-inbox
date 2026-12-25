@@ -179,7 +179,8 @@ impl AppState {
     }
 
     /// Chamada como a tela pode ver. De conversa trancada com `hidden`: a que está tocando não aparece; a que já
-    /// está em curso segue sem nome nem número, para poder ser encerrada.
+    /// está em curso segue sem nome, número nem vídeo, para poder ser encerrada. A própria câmera
+    /// continua dita: quem está com ela ligada precisa saber e poder desligar.
     pub fn call_view(&self, call: &Call, hidden: bool) -> Option<Value> {
         let mut view = json!(call);
         if hidden && self.about_locked(&view) {
@@ -189,8 +190,18 @@ impl AppState {
             view["name"] = Value::Null;
             view["peer"] = json!("");
             view["chatJid"] = json!("");
+            if let Some(fields) = view.as_object_mut() {
+                fields.remove("video");
+                fields.remove("peerCameraOff");
+                fields.remove("videoRequest");
+            }
         }
         Some(view)
+    }
+
+    /// A imagem da chamada em curso mostra quem é: de conversa trancada, só sai com a pasta aberta.
+    pub fn call_video_hidden(&self) -> bool {
+        !self.folder_open() && self.wa.current_call().is_some_and(|call| self.about_locked(&json!(call)))
     }
 }
 

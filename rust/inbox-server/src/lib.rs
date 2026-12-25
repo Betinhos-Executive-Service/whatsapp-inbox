@@ -14,6 +14,7 @@ pub mod actions;
 pub mod ai;
 pub mod app;
 mod calls;
+pub mod camera;
 pub mod chat_lock;
 mod dlog;
 mod events;
@@ -32,6 +33,7 @@ pub mod prefs;
 pub mod routes;
 mod schemas;
 mod valid;
+mod video;
 mod voucher;
 mod zip;
 
@@ -51,6 +53,8 @@ pub struct Config {
     pub mcp_file: PathBuf,
     /// Áudio do aparelho para as chamadas de voz; `None` desliga as chamadas (`supported: false`).
     pub audio: Option<Arc<dyn inbox_core::call_audio::CallAudio>>,
+    /// Câmera do aparelho para a prévia, uma só para todas as contas do desktop; `None` = sem o recurso.
+    pub camera: Option<Arc<camera::Preview>>,
     /// Bloqueio por senha, um só para todas as contas do desktop; `None` cria um na pasta de dados.
     pub lock: Option<Arc<lock::AppLock>>,
     /// Código das conversas trancadas, como o `lock`.
@@ -71,6 +75,7 @@ impl Config {
             dist_dir: std::env::var("DIST_DIR").map(PathBuf::from).unwrap_or_else(|_| root.join("dist")),
             wa_disabled: std::env::var("WA_DISABLED").as_deref() == Ok("1"),
             audio: None,
+            camera: None,
             lock: None,
             chat_lock: None,
         })
@@ -137,7 +142,7 @@ async fn start_with(config: Config, wa: Option<Arc<dyn inbox_core::wa::WaClient>
     let port = listener.local_addr()?.port();
     let token = random_token();
     let (events, _) = broadcast::channel(1024);
-    let wa = wa.unwrap_or_else(|| app::make_wa(config.wa_disabled, &store, &config.data_dir, config.audio.clone()));
+    let wa = wa.unwrap_or_else(|| app::make_wa(config.wa_disabled, &store, &config.data_dir, config.audio.clone(), config.camera.as_ref().map(|c| c.shared())));
     let mcp = Arc::new(ai::McpSetup { entry: config.mcp_entry.clone(), file: config.mcp_file.clone() });
     let lock = config.lock.clone().unwrap_or_else(|| lock::AppLock::open(config.data_dir.join(lock::FILE), lock::default_clock()));
     let chat_lock = config.chat_lock.clone().unwrap_or_else(|| chat_lock::ChatLock::open(config.data_dir.join(chat_lock::FILE), lock::default_clock()));
@@ -158,6 +163,7 @@ async fn start_with(config: Config, wa: Option<Arc<dyn inbox_core::wa::WaClient>
         data_dir: config.data_dir,
         events,
         lock,
+        camera: config.camera,
         chat_lock,
         folder: Default::default(),
     });
@@ -239,7 +245,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_with_open_sse() {
         let dir = std::env::temp_dir().join(format!("inbox-shutdown-{}", std::process::id()));
-        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None, chat_lock: None };
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: None, chat_lock: None };
         let running = start(cfg).await.unwrap();
         let mut sse = tokio::net::TcpStream::connect(("127.0.0.1", running.port)).await.unwrap();
         sse.write_all(format!("GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", running.port).as_bytes()).await.unwrap();
@@ -258,7 +264,7 @@ mod tests {
         use inbox_core::inputs::{IncomingMessage, PendingDraftIn, PendingDraftMedia};
         let dir = std::env::temp_dir().join(format!("inbox-anexo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None, chat_lock: None };
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: None, chat_lock: None };
         let running = start(cfg).await.unwrap();
         let (jid, url_jid) = ("5511900000000@s.whatsapp.net", "5511900000000%40s.whatsapp.net");
         let cache = app::data_media_dir(&dir);
@@ -341,7 +347,7 @@ mod tests {
         let contract: serde_json::Value = serde_json::from_str(include_str!("../../../tests/api-contract.json")).unwrap();
         let dir = std::env::temp_dir().join(format!("inbox-contrato-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None, chat_lock: None };
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: None, chat_lock: None };
         let running = start(cfg).await.unwrap();
         let port = running.port;
         let (status, body) = call(port, "GET", "/api/state").await;
@@ -388,7 +394,7 @@ mod tests {
             store.add_message(&msg, true).unwrap();
         }
         drop(store);
-        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None, chat_lock: None };
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: None, chat_lock: None };
         let running = start(cfg).await.unwrap();
         let ids = async |path: &str| {
             let (status, body) = call(running.port, "GET", path).await;

@@ -38,7 +38,7 @@ Uma linha por cenário. O ID nunca muda nem é reaproveitado; cenário que sai v
 | V2 | Chamada de vídeo recebida → faixa com Atender → abre a tela de vídeo no desenho escolhido | pendente | — |
 | V3 | Durante o vídeo: mudo, ligar e desligar a câmera, trocar câmera, microfone e saída, encerrar; voltar às conversas deixa a chamada na faixa | pendente | — |
 | V4 | Sem câmera ou câmera em uso por outro programa → a chamada segue só recebendo vídeo, com aviso | pendente | — |
-| V5 | O Inbox perde o foco durante o vídeo → janela flutuante sempre no topo com o vídeo do outro, Voltar e Encerrar | pendente | — |
+| V5 | O Inbox perde o foco durante o vídeo → janela flutuante sempre no topo com o vídeo do outro, Voltar e Encerrar | em andamento | página: `prints/video-flutuante-claro.png`; janela real não provada |
 | V6 | Rede ruim → a imagem fica no último quadro bom e volta sozinha, sem blocos borrados | pendente | — |
 | V7 | Fim da chamada → registro no chat "Chamada de vídeo · mm:ss" (perdida e recusada como na voz) | pendente | — |
 | V8 | Configurações → Chamadas → escolher a câmera e Testar câmera mostra a prévia sem gravar | pendente | — |

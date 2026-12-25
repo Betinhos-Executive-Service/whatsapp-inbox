@@ -46,6 +46,9 @@
     renameAccount: (name) => call("account:rename", name),
     addAccount: () => call("account:add"),
     focusWindow: () => send("app:focus"),
+    // Só a janela flutuante do vídeo usa estes dois.
+    videoBack: () => send("video:back"),
+    videoClose: () => send("video:close"),
     onAccount: on("app:account"),
     onOpenSettings: on("app:open-settings"),
     onUpdate: on("update:state"),
