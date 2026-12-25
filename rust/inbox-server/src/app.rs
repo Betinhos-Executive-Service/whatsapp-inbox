@@ -45,19 +45,30 @@ pub struct AppState {
     pub photos: Arc<Photos>,
     /// Eventos já serializados no formato SSE (`event: x\ndata: {...}\n\n`).
     pub events: broadcast::Sender<Arc<str>>,
+    /// Câmera do aparelho (prévia e chamada); `None` num servidor sem câmera.
+    pub camera: Option<Arc<crate::camera::Preview>>,
+    /// Bloqueio por senha, o mesmo em todas as contas do app.
+    pub lock: Arc<crate::lock::AppLock>,
+    /// Código das conversas trancadas, o mesmo em todas as contas do app.
+    pub chat_lock: Arc<crate::chat_lock::ChatLock>,
+    /// Pasta "Trancadas" desta conta: o período desbloqueado do app em que foi aberta (`folder_open`). Só na memória.
+    pub folder: std::sync::Mutex<Option<u64>>,
 }
 
 pub type Shared = Arc<AppState>;
 
+/// Comentário do SSE: a página e o desktop o ignoram.
+pub const LOCKED_MARK: &str = ": trancada\n";
+
 /// Cliente do WhatsApp: o `inbox-wa` (sessão em `data_dir/wa-rust`); com WA_DISABLED=1, `DisabledWa`
 /// (as ações falham com o aviso de "iniciando").
-pub fn make_wa(wa_disabled: bool, store: &Arc<Store>, data_dir: &std::path::Path, audio: Option<Arc<dyn inbox_core::call_audio::CallAudio>>) -> Arc<dyn WaClient> {
+pub fn make_wa(wa_disabled: bool, store: &Arc<Store>, data_dir: &std::path::Path, audio: Option<Arc<dyn inbox_core::call_audio::CallAudio>>, camera: Option<Arc<inbox_core::call_camera::SharedCamera>>) -> Arc<dyn WaClient> {
     if wa_disabled {
         return Arc::new(DisabledWa::new());
     }
     // Sem áudio do aparelho (servidor sozinho) não há chamadas: `calls_supported` fica falso.
     match audio {
-        Some(audio) => Arc::new(inbox_wa::WhatsApp::with_audio(store.clone(), data_dir, audio)),
+        Some(audio) => Arc::new(inbox_wa::WhatsApp::with_audio(store.clone(), data_dir, audio, camera)),
         None => Arc::new(inbox_wa::WhatsApp::new(store.clone(), data_dir)),
     }
 }
@@ -67,10 +78,18 @@ pub fn data_media_dir(data_dir: &std::path::Path) -> PathBuf {
 }
 
 impl AppState {
+    /// Ponto único de saída dos eventos: o de conversa trancada não sai com a pasta fechada e, com ela aberta, vai
+    /// marcado para `http::events` não o entregar ao MCP.
     pub fn broadcast(&self, event: &str, data: &impl Serialize) {
-        if let Ok(body) = serde_json::to_string(data) {
-            let _ = self.events.send(Arc::from(format!("event: {event}\ndata: {body}\n\n")));
-        }
+        let (Ok(value), Ok(body)) = (serde_json::to_value(data), serde_json::to_string(data)) else { return };
+        let mark = match self.about_locked(&value) {
+            _ if event == "locked-folder" => LOCKED_MARK,
+            false => "",
+            // O aviso de que ela saiu da vista é o único que passa com a pasta fechada.
+            true if event == "chat-hidden" || self.folder_open() => LOCKED_MARK,
+            true => return,
+        };
+        let _ = self.events.send(Arc::from(format!("{mark}event: {event}\ndata: {body}\n\n")));
     }
 
     /// Estado como a tela recebe (`wa?.state ?? bootingState`; desligado com WA_DISABLED=1).

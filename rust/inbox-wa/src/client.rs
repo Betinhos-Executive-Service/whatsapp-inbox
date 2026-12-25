@@ -14,17 +14,20 @@ use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
 use base64::Engine as _;
 use inbox_core::Store;
+use inbox_core::call_camera::SharedCamera;
 use inbox_core::inputs::{ChatInit, ChatPatch, MessageAndChat, MessageKeyRef, NamesIn, ReadKey, ReceiptIn, WaLabelIn};
 use inbox_core::js::js_trim;
 use inbox_core::types::{Chat, Message, QuickReply};
 use inbox_core::wa::{
-    ConnectionState, ConnectionStatus, ContactCard, DeliveryEntry, GroupInfo, GroupProfile, LabelsFound, MediaRef, OutgoingFile,
+    ConnectionState, ConnectionStatus, ContactCard, DeliveryEntry, GroupInfo, GroupPermissions, GroupProfile, GroupSetting, GroupWho, LabelsFound, MediaRef, OutgoingFile,
     Participant, ParticipantAction, ParticipantResult, Place, PresenceEvent, PresenceState, Profile, RemoveEvent, ReuploadedMedia,
-    SendOptions, TypingState, WA_NOT_CONNECTED_ERROR, WAKE_REASON, WaClient, WaEvent, event_channel,
+    SendOptions, TypingState, PairCode, PairFailure, WA_NOT_CONNECTED_ERROR, WAKE_REASON, WaClient, WaEvent, event_channel,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, broadcast, oneshot};
 use whatsapp_rust::bot::Bot;
+use whatsapp_rust::pair_code::{PairCodeError, PairCodeOptions, PairCodeRejection, PairError};
+use whatsapp_rust::wacore::pair_code::PairCodeUtils;
 use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::wacore::iq::contacts::SetProfilePictureSpec;
 use whatsapp_rust::wacore::iq::groups::GroupParticipantOptions;
@@ -34,8 +37,8 @@ use whatsapp_rust::wacore::types::events::{BatchOrigin, Event, EventHandler};
 use whatsapp_rust::wacore::types::message::AddressingMode;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::{
-    AppStateError, AppStateResyncMode, Client, EditOptions, GroupCreateOptions, GroupDescription, GroupMetadata, GroupSubject, Jid,
-    JoinGroupResult, MediaReuploadError, MediaReuploadRequest, MediaRetryResult, MessageId, MessageRef, PresencePolicy, PreviousDescription,
+    AppStateError, AppStateResyncMode, Client, EditOptions, GroupCreateOptions, GroupDescription, GroupError, GroupMetadata, GroupSubject, IqError, Jid,
+    JoinGroupResult, MediaReuploadError, MediaReuploadRequest, MediaRetryResult, MemberAddMode, MembershipApprovalMode, MessageId, MessageRef, PresencePolicy, PreviousDescription,
     ProfilePictureLookup, ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType, RevokeType, SendRequest, UploadOptions,
     WAPatchName, message_range,
 };
@@ -135,6 +138,14 @@ pub struct QuickReplySync {
 
 fn err<E: std::fmt::Display>(e: E) -> anyhow::Error {
     anyhow!("{e}")
+}
+
+/// A recusa por permissão vem como texto técnico da biblioteca; o resto passa como veio.
+fn group_err(e: GroupError) -> anyhow::Error {
+    match e {
+        GroupError::Iq(IqError::ServerError { code: 401 | 403, .. }) => anyhow!("O WhatsApp recusou: só admins do grupo podem fazer isso."),
+        e => err(e),
+    }
 }
 
 /// Intervalo mínimo entre dois diagnósticos de recusa do mesmo grupo.
@@ -239,6 +250,12 @@ struct Inner {
     abandoned: Mutex<HashMap<String, Abandoned>>,
     /// Grupos já diagnosticados depois de uma recusa do servidor: no máximo um diagnóstico a cada 10 min por grupo.
     probed: Mutex<HashMap<String, Instant>>,
+    /// Um pedido de código por vez.
+    pairing: tokio::sync::Mutex<()>,
+    /// Até quando (ms) o último código pode ser digitado; 0 sem código.
+    pair_until: AtomicI64,
+    /// Os QRs acabaram e a biblioteca manteve a conexão por causa do código: reconectar é por nossa conta.
+    qr_exhausted: AtomicBool,
     wake: Notify,
 }
 
@@ -266,18 +283,19 @@ impl EventHandler for Forward {
 impl WhatsApp {
     /// `data_dir`: pasta de dados do app; a sessão fica em `data_dir/wa-rust/`.
     pub fn new(store: Arc<Store>, data_dir: impl Into<PathBuf>) -> Self {
-        Self::build(store, data_dir, Arc::new(inbox_core::call_audio::NullAudio), false)
+        Self::build(store, data_dir, Arc::new(inbox_core::call_audio::NullAudio), None, false)
     }
 
-    /// Como `new`, com o áudio do aparelho para as chamadas de voz (os testes passam `NullAudio`).
-    pub fn with_audio(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>) -> Self {
-        Self::build(store, data_dir, audio, true)
+    /// Como `new`, com o áudio do aparelho para as chamadas (os testes passam `NullAudio`) e a câmera; sem ela, a
+    /// chamada de vídeo só recebe.
+    pub fn with_audio(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>, camera: Option<Arc<SharedCamera>>) -> Self {
+        Self::build(store, data_dir, audio, camera, true)
     }
 
-    fn build(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>, voice: bool) -> Self {
+    fn build(store: Arc<Store>, data_dir: impl Into<PathBuf>, audio: Arc<dyn inbox_core::call_audio::CallAudio>, camera: Option<Arc<SharedCamera>>, voice: bool) -> Self {
         let inner = Inner {
             core: Core::new(store, event_channel()),
-            calls: crate::calls::Calls::new(audio),
+            calls: crate::calls::Calls::new(audio, camera),
             voice,
             dir: data_dir.into().join("wa-rust"),
             state: RwLock::new(ConnectionState::booting()),
@@ -305,6 +323,9 @@ impl WhatsApp {
             acks: Mutex::default(),
             abandoned: Mutex::default(),
             probed: Mutex::default(),
+            pairing: tokio::sync::Mutex::new(()),
+            pair_until: AtomicI64::new(0),
+            qr_exhausted: AtomicBool::new(false),
             wake: Notify::new(),
         };
         WhatsApp(Arc::new(inner))
@@ -367,6 +388,7 @@ impl Inner {
             self.set_state(|s| {
                 s.status = if retries > 0 { ConnectionStatus::Reconectando } else { ConnectionStatus::Iniciando };
                 s.qr = None;
+                s.pair_error = None;
                 if !banned {
                     s.error = None;
                 }
@@ -441,6 +463,29 @@ impl Inner {
         Ok(())
     }
 
+    /// Espera o código vencer (com folga de 1 min para a confirmação a caminho) e reconecta para ter QR novo.
+    async fn renew_qr_after_code(self: Arc<Self>, conn: u64) {
+        loop {
+            let wait = self.pair_until.load(Ordering::SeqCst) + 60_000 - now_ms();
+            if wait <= 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(wait as u64)).await;
+        }
+        self.renew_qr(conn).await;
+    }
+
+    async fn renew_qr(&self, conn: u64) {
+        let waiting = self.same_conn(conn) && self.state().status == ConnectionStatus::Qr;
+        if waiting
+            && self.qr_exhausted.swap(false, Ordering::SeqCst)
+            && let Some(c) = self.client()
+        {
+            // Sem a janela fora do ar do `reconnect`: a pessoa está esperando o QR.
+            c.reconnect_immediately().await;
+        }
+    }
+
     /// Próxima tentativa em 1 s, 2 s, 4 s... (até 30 s); "Reconectar agora" corta a espera.
     async fn retry_later(&self, error: Option<String>) {
         let retries = self.retries.fetch_add(1, Ordering::SeqCst) + 1;
@@ -499,6 +544,7 @@ impl Inner {
         self.set_state(|s| {
             s.status = ConnectionStatus::Conectado;
             s.qr = None;
+            s.pair_error = None;
             s.error = None;
             s.me = me;
             s.syncing = Some(true);
@@ -705,6 +751,14 @@ impl Inner {
     }
 }
 
+/// Recusa do WhatsApp ao pedido de código, no texto que a tela mostra.
+fn refusal(r: PairCodeRejection) -> PairFailure {
+    match r {
+        PairCodeRejection::FeatureNotAvailable => PairFailure::NotAllowed,
+        _ => PairFailure::Refused,
+    }
+}
+
 // ---- eventos
 impl Inner {
     fn on_event(self: &Arc<Self>, ev: &Event, conn: u64) {
@@ -718,13 +772,28 @@ impl Inner {
             Event::Connected(_) => self.on_connected(conn),
             Event::Disconnected(d) => self.on_disconnected(&d.reason),
             Event::PairingQrCode(q) => {
+                self.qr_exhausted.store(false, Ordering::SeqCst);
                 let qr = qr_data_url(&q.code)?;
                 self.set_state(|s| {
                     s.status = ConnectionStatus::Qr;
                     s.qr = Some(qr);
                 });
             }
-            Event::PairSuccess(_) => self.core.diag("QR lido; abrindo a sessão"),
+            Event::PairSuccess(_) => self.core.diag("aparelho pareado; abrindo a sessão"),
+            // Sem o código nem o número no log.
+            Event::PairingCodeError(e) => {
+                self.core.diag(format!("pareamento por número falhou: {:?}", e.rejection));
+                let text = e.rejection.map_or(PairFailure::NoAnswer, refusal).to_string();
+                self.set_state(|s| s.pair_error = Some(text));
+            }
+            Event::PairingCodeRefresh(_) => self.set_state(|s| s.pair_error = Some("O WhatsApp pediu um código novo.".into())),
+            Event::PairingQrCodesExhausted(x) if !x.disconnected => {
+                self.core.diag("os QRs expiraram; a conexão fica aberta por causa do código por número");
+                self.qr_exhausted.store(true, Ordering::SeqCst);
+                self.set_state(|s| s.qr = None);
+                let me = self.clone();
+                self.spawn(async move { me.renew_qr_after_code(conn).await });
+            }
             Event::PairingQrCodesExhausted(_) => {
                 self.core.diag("os QRs expiraram sem leitura; gerando novos");
                 if let Some(c) = self.client() {
@@ -816,9 +885,7 @@ impl Inner {
                 self.core.apply_contact(&s(&c.jid), a.lid_jid.as_deref(), a.pn_jid.as_deref(), name, None, false)?;
             }
             Event::ContactNumberChanged(c) => {
-                if let Some(lid) = &c.new_lid {
-                    self.core.learn_lid(&normalized(&s(lid)), &normalized(&s(&c.new_jid)))?;
-                }
+                self.core.number_changed(&normalized(&s(&c.old_jid)), &normalized(&s(&c.new_jid)), c.new_lid.as_ref().map(|lid| normalized(&s(lid))).as_deref())?;
             }
             Event::GroupUpdate(g) => self.on_group_update(g)?,
             Event::IncomingCall(c) => {
@@ -1622,6 +1689,9 @@ impl WaClient for WhatsApp {
     fn current_call(&self) -> Option<inbox_core::calls::Call> {
         self.0.calls.current()
     }
+    fn call_video(&self) -> Option<inbox_core::call_video::Frames> {
+        self.0.calls.video()
+    }
     fn call_devices(&self) -> (Vec<inbox_core::call_audio::AudioDevice>, Option<String>) {
         let audio = self.0.calls.audio();
         (audio.devices(), audio.device())
@@ -1631,11 +1701,23 @@ impl WaClient for WhatsApp {
         audio.set_device(id)?;
         Ok(audio.device())
     }
-    async fn start_call(&self, jid: &str) -> Result<inbox_core::calls::Call> {
-        self.0.voice_dial(jid).await
+    fn own_video(&self) -> Option<inbox_core::call_video::Frames> {
+        self.0.calls.own_video()
     }
-    async fn accept_call(&self, id: &str) -> Result<inbox_core::calls::Call> {
-        self.0.voice_accept(id).await
+    fn release_camera(&self) {
+        self.0.camera_release();
+    }
+    async fn call_camera(&self, id: &str, on: bool, device: Option<&str>) -> Result<inbox_core::calls::Call> {
+        self.0.voice_camera(id, on, device).await
+    }
+    async fn call_video_request(&self, id: &str, accept: bool) -> Result<inbox_core::calls::Call> {
+        self.0.voice_video(id, accept).await
+    }
+    async fn start_call(&self, jid: &str, video: bool) -> Result<inbox_core::calls::Call> {
+        self.0.voice_dial(jid, video).await
+    }
+    async fn accept_call(&self, id: &str, camera: bool) -> Result<inbox_core::calls::Call> {
+        self.0.voice_accept(id, camera).await
     }
     async fn reject_call(&self, id: &str) -> Result<inbox_core::calls::Call> {
         self.0.voice_reject(id).await
@@ -1665,10 +1747,46 @@ impl WaClient for WhatsApp {
         self.0.stopped.store(true, Ordering::SeqCst);
         self.0.stops.fetch_add(1, Ordering::SeqCst);
         self.0.wake.notify_one();
+        self.0.camera_release();
         if let Some(c) = self.0.client() {
             let _ = c.shutdown().await;
         }
         Ok(())
+    }
+
+    async fn pair_with_phone(&self, phone: &str) -> Result<PairCode> {
+        let inner = &self.0;
+        let _one = inner.pairing.try_lock().map_err(|_| PairFailure::Busy)?;
+        match inner.state().status {
+            ConnectionStatus::Conectado => return Err(PairFailure::AlreadyConnected.into()),
+            ConnectionStatus::Qr => {}
+            _ => return Err(PairFailure::NotReady.into()),
+        }
+        let client = inner.client().ok_or(PairFailure::NotReady)?;
+        // A biblioteca só aceita um código vivo por vez: "Gerar outro" retira o anterior.
+        client.cancel_pair_code().await;
+        inner.set_state(|s| s.pair_error = None);
+        let validity = PairCodeUtils::code_validity();
+        let started = Instant::now();
+        inner.pair_until.store(now_ms() + validity.as_millis() as i64, Ordering::SeqCst);
+        let options = PairCodeOptions { phone_number: phone.to_owned(), ..Default::default() };
+        let code = client.pair_with_code(options).await.map_err(|e| {
+            inner.pair_until.store(0, Ordering::SeqCst);
+            match &e {
+                PairError::PairCode(PairCodeError::Cancelled) => PairFailure::Cancelled,
+                _ => e.rejection().map_or(PairFailure::NoAnswer, refusal),
+            }
+        })?;
+        Ok(PairCode { code, expires_in: validity.saturating_sub(started.elapsed()).as_secs() })
+    }
+
+    async fn cancel_pairing(&self) {
+        let inner = &self.0;
+        let Some(client) = inner.client() else { return };
+        client.cancel_pair_code().await;
+        inner.pair_until.store(0, Ordering::SeqCst);
+        inner.set_state(|s| s.pair_error = None);
+        inner.renew_qr(inner.conn.load(Ordering::SeqCst)).await;
     }
 
     async fn logout(&self) -> Result<()> {
@@ -1707,7 +1825,13 @@ impl WaClient for WhatsApp {
         }
         inner.core.diag(reason.unwrap_or(WAKE_REASON));
         match inner.client() {
-            Some(c) => inner.spawn(async move { c.reconnect_immediately().await }),
+            Some(c) => {
+                // Reconectar descarta o código sem aviso da biblioteca: a tela precisa tirá-lo.
+                if inner.pair_until.swap(0, Ordering::SeqCst) > now_ms() && inner.state().status == ConnectionStatus::Qr {
+                    inner.set_state(|s| s.pair_error = Some("A conexão foi reaberta e o código deixou de valer.".into()));
+                }
+                inner.spawn(async move { c.reconnect_immediately().await });
+            }
             None => inner.wake.notify_one(),
         }
     }
@@ -2046,6 +2170,13 @@ impl WaClient for WhatsApp {
                 participants,
                 me_admin,
                 restrict: meta.is_locked,
+                permissions: GroupPermissions {
+                    edit_info: GroupWho::admins_if(meta.is_locked),
+                    send_messages: GroupWho::admins_if(meta.is_announcement),
+                    // Sem o campo o WhatsApp trata como "só admins".
+                    add_members: GroupWho::admins_if(meta.member_add_mode != Some(MemberAddMode::AllMemberAdd)),
+                    approval: meta.membership_approval,
+                },
             };
             return Ok(Profile { about: None, about_at: None, blocked: false, group: Some(group) });
         }
@@ -2155,6 +2286,32 @@ impl WaClient for WhatsApp {
             inner.store().set_names(&group, &NamesIn { saved: Some(n), push: None })?;
         }
         Ok(group)
+    }
+
+    async fn invite_link(&self, jid: &str, reset: bool) -> Result<String> {
+        let client = self.0.ready()?;
+        client.groups().get_invite_link(jid_of(jid)?, reset).await.map_err(group_err)
+    }
+
+    async fn set_group_setting(&self, jid: &str, setting: GroupSetting) -> Result<()> {
+        let client = self.0.ready()?;
+        let target = jid_of(jid)?;
+        let g = client.groups();
+        match setting {
+            GroupSetting::EditInfo(who) => g.set_locked(target, who == GroupWho::Admins).await,
+            GroupSetting::SendMessages(who) => g.set_announce(target, who == GroupWho::Admins).await,
+            GroupSetting::AddMembers(who) => {
+                let mode = if who == GroupWho::Admins { MemberAddMode::AdminAdd } else { MemberAddMode::AllMemberAdd };
+                g.set_member_add_mode(target, mode).await
+            }
+            GroupSetting::Approval(on) => {
+                let mode = if on { MembershipApprovalMode::On } else { MembershipApprovalMode::Off };
+                g.set_membership_approval(target, mode).await
+            }
+        }
+        .map_err(group_err)?;
+        self.0.core.forget_group(jid);
+        Ok(())
     }
 
     async fn business_labels(&self) -> Result<LabelsFound> {

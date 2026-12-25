@@ -198,3 +198,55 @@ async fn traducao_sob_demanda_automatica_e_envio() {
     assert_eq!(ai.state_fragment()["translate"]["lang"], "pt");
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[tokio::test]
+async fn trancada_nao_chama_ia_nenhuma() {
+    let (mut ai, host, dir) = ai_com_conversa("trancada", LIGADO);
+    let agora = inbox_ai::js::now_ms();
+    let audio = IncomingMessage { chat_jid: JID.into(), id: "A1".into(), at: agora, kind: "audio".into(), raw_jid: JID.into(), media: Some(json!({ "type": "audio", "mimetype": "audio/ogg", "ptt": true }).to_string()), ..Default::default() };
+    let texto = IncomingMessage { id: "EN1".into(), kind: "text".into(), text: "Hello, I need a car tomorrow at the airport please".into(), media: None, ..audio.clone() };
+    // Duas em inglês: o idioma da conversa vira inglês e o envio teria o que traduzir.
+    ai.store.add_message(&IncomingMessage { id: "EN2".into(), text: "Thanks for the booking, see you tomorrow at the hotel".into(), ..texto.clone() }, false).unwrap();
+    ai.store.add_message(&audio, false).unwrap();
+    ai.store.add_message(&texto, false).unwrap();
+    ai.store.set_setting("deepseek_api_key", Some("ds-key")).unwrap();
+    ai.store.set_setting("groq_api_key", Some("gq-key")).unwrap();
+    ai.store.set_setting("auto_transcribe", Some("1")).unwrap();
+    ai.store.set_locked(JID, true).unwrap();
+    let fake = fake(vec![]).await;
+    let livre = Arc::get_mut(&mut ai).unwrap();
+    livre.deepseek.endpoint = format!("{}/chat/completions", fake.base);
+    livre.jev.base_url = Some(fake.base.clone());
+    let erros = [
+        ai.classify(JID).await.unwrap_err(),
+        ai.summarize(JID).await.unwrap_err(),
+        ai.draft(JID, "").await.unwrap_err(),
+        ai.persona(JID, true).await.unwrap_err(),
+        ai.transcribe(JID, "A1").await.unwrap_err(),
+        ai.summarize_audio(JID, "A1", false).await.unwrap_err(),
+        ai.translate_message(JID, "EN1").await.unwrap_err(),
+        ai.translate_outgoing(JID, "Bom dia, tudo certo").await.unwrap_err(),
+    ];
+    for e in erros {
+        assert_eq!(e.to_string(), "Conversa trancada não usa IA.");
+    }
+    // As automáticas nem disparam, e não deixam erro na conversa.
+    let chat = ai.store.get_chat(JID).unwrap().unwrap();
+    let tarefas = Arc::strong_count(&ai);
+    ai.schedule_classify(JID);
+    assert_eq!(Arc::strong_count(&ai), tarefas, "agendou a classificação da trancada");
+    assert!(!ai.should_auto_transcribe(&chat));
+    ai.auto_transcribe(&chat, &ai.store.get_message(JID, "A1").unwrap().unwrap()).await;
+    ai.auto_translate(&chat, &ai.store.get_message(JID, "EN1").unwrap().unwrap(), true).await;
+    let chat = ai.store.get_chat(JID).unwrap().unwrap();
+    assert!(chat.ai_error.is_none() && chat.ai.is_none());
+    assert_eq!(fake.requests().len(), 0);
+    assert!(!host.eventos.lock().unwrap().iter().any(|(_, v)| v["chatJid"] == JID && v["text"].is_string()));
+    // Destrancada, as mesmas automáticas voltam: o que as segurou foi a tranca.
+    ai.store.set_locked(JID, false).unwrap();
+    ai.schedule_classify(JID);
+    assert_eq!(Arc::strong_count(&ai), tarefas + 1);
+    assert!(ai.should_auto_transcribe(&chat));
+    ai.shutdown().await;
+    std::fs::remove_dir_all(dir).ok();
+}

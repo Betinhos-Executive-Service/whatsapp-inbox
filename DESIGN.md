@@ -31,5 +31,61 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Aviso de erro HTTP: texto curto na própria faixa, sem modal. Esc nunca recusa a chamada; só fecha o menu de mensagens.
 - Entrada: ficha `fast` (mola), opacidade + 10 px descendo. Saída: ficha `exit` (170 ms, sem quique, mais curta que a entrada) nos últimos 170 ms dos 2 s do motivo de término (acaba junto com a remoção). Mudança de estado dentro da faixa troca só o conteúdo (sobe 6 px, `fast`). Pressionar botão: `scale(.97)`; Atender e Encerrar escurecem 12% no hover (só mouse). Botão ocupado só esmaece se a resposta passar de 150 ms (sem piscar). Erro entra com a ficha `fade` (170 ms). A faixa não anima a altura: o app desce de uma vez para não refazer o layout da conversa a cada quadro.
 - `prefers-reduced-motion`: sem animação de entrada, saída, anel, ponto, balanço do telefone, erro e menu; sobram só trocas de cor.
-- Ligar: telefone no cabeçalho (32 px, `--bt-color-action-soft`, desabilitado se já há chamada). Só no cabeçalho da conversa aberta: a lista não tem atalho de ligar (decisão do Renan em 14/12/2026, para evitar ligação acidental). Grupo, WhatsApp desconectado e servidor sem o recurso: sem botão.
+- Ligar: telefone no cabeçalho (32 px, `--bt-color-action-soft`, desabilitado se já há chamada). No cabeçalho da conversa aberta e na vista Ligações: a lista de conversas não tem atalho de ligar (decisão do Renan em 14/12/2026, para evitar ligação acidental). Grupo, WhatsApp desconectado e servidor sem o recurso: sem botão.
 - Celular (≤ 820 px): a faixa quebra em duas linhas, botões embaixo.
+- Apertar para falar: selo de 24 px depois do timer, contorno translúcido "Segure <tecla> para falar" e cheio em `--bt-color-success` "Falando". Com tecla que digita e o cursor num campo de texto, o contorno diz "Clique fora do campo para falar". Sem transição nem anúncio para leitor de tela (é resposta a tecla, muitas vezes por chamada). "Mudo ligado" esconde o selo.
+
+## Vídeo recebido (painel ao lado da conversa, `ui/call-video.tsx`, experimental)
+- Só com a opção ligada (Configurações → Chamadas). Tocando: a mesma faixa, com "chamada de vídeo". Atendida: painel de 380 px à direita (≥ 1100 px); abaixo disso cobre a área da conversa, e abrir uma conversa o recolhe. Com o painel aberto a faixa não aparece; **Recolher** volta para ela, que ganha "Ver vídeo". Por cima da conversa (ampliado ou em janela estreita), ela não marca mensagem como lida nem recebe os atalhos; pedir uma conversa ou a busca (lista, resultado, Ctrl+K) tira o painel da frente.
+- Cabeçalho: nome (abre a conversa), "Vídeo · mm:ss", Ampliar/Reduzir (ampliado ocupa a área da conversa, a lista continua) e Recolher. Corpo `--bt-color-navy-900` com a imagem inteira, sem cortar. Rodapé: estado do apertar para falar e botões redondos de 44 px (mudo e encerrar). Sem controle desabilitado de enfeite.
+- Sem imagem: avatar e uma linha ("Conectando vídeo…", "Câmera desligada", "Vídeo indisponível").
+- Entrada `panel` de 32 px do lado dele, saída `exit`; ampliar e reduzir são instantâneos. Esc no painel só reduz, nunca encerra.
+
+## Janela flutuante do vídeo (só no app desktop, `ui/call-float.tsx`, `rust/inbox-desktop/src/float.rs`)
+- Aparece quando o Inbox perde o foco (ou é minimizado) numa chamada de vídeo atendida com a imagem do contato; fecha quando ele volta. Uma só, 320×220, sem moldura, fora da barra de tarefas, no canto inferior direito da tela do Inbox (ou onde foi deixada nesta execução), arrastável por onde não há botão. Nunca ganha o foco sozinha; sem animação própria.
+- Só o vídeo do contato e uma barra de 44 px: nome, **Voltar** (também Esc) e **Encerrar**. Sem a própria imagem, sem mensagens.
+- Câmera do contato desligada: avatar e "Câmera desligada"; depois de 30 s a janela fecha. Fim da chamada, app bloqueado, conversa trancada com a pasta fechada ou vídeo indisponível: fecha.
+- Wayland não garante "sempre por cima": a janela abre e pode ficar atrás.
+- Comportamento conhecido, a conferir no Windows: um diálogo do próprio Inbox (Anexar, Salvar como) tira o foco da janela e faz a flutuante aparecer; o Alt+Tab mostra a miniatura dela com o vídeo; e Encerrar por ela pode trazer o Inbox para a frente.
+
+## Própria câmera e pedido de vídeo (só com a opção ligada)
+- Cabeçalho da conversa: "Ligar com vídeo" ao lado do telefone; em cabeçalho com menos de 400 px, "Notas" fica só com o ícone. O painel abre já chamando, com "Vídeo · chamando".
+- Miniatura da própria imagem no canto de baixo, à direita, espelhada (só no desenho); "Abrindo câmera…" até o primeiro quadro. Some com a câmera desligada, sem lugar reservado.
+- Rodapé do painel: botão redondo de câmera (cheio quando desligada, como o Mudo) e, só com 2 ou mais, a lista de câmeras. A troca vale só para a chamada.
+- Na faixa: "Pedir vídeo" na chamada de voz. O que pede decisão vai numa 2ª linha da faixa: "Pedido de vídeo" (Ignorar, Aceitar), "Aguardando resposta do vídeo" (Cancelar pedido) e o motivo inteiro da câmera indisponível (Tentar de novo).
+- No painel, com mais de uma câmera, o seletor fica também com a escolhida indisponível. Controle que some com o foco (aviso respondido) passa o foco ao botão de câmera ou ao Mudo.
+- Conversa trancada com a pasta fechada: nenhuma imagem; a faixa mantém "Desligar câmera".
+
+## Teste da câmera (Configurações → Chamadas → Vídeo, `ui/camera-settings.tsx`)
+- Aparece só com a chamada de vídeo marcada e num app com câmera: seletor **Câmera**, botão **Testar câmera** (vira **Parar**) e, rodando, a prévia 16:9 de até 420 px sobre `--bt-color-navy-900`, com a imagem inteira e espelhada (só no desenho) e o selo "Câmera ligada". Antes da primeira imagem, "Abrindo a câmera".
+- Sem câmera: "Nenhuma câmera encontrada" e o botão desabilitado. Aviso de erro ou do prazo de 2 minutos em `hint--warning`, abaixo do botão. Trocar de câmera, minimizar ou esconder a janela param a prévia.
+
+## Perfil do grupo: link e permissões (`ui/group-admin.tsx`)
+- Ordem no painel: Descrição, Link de convite, Permissões, Participantes; mesmas seções e eyebrows do perfil.
+- Link em texto quebrável, selecionável com um clique, e abaixo Copiar (secundário, com texto; confirma "Copiado" por 1,5 s) e Redefinir (ghost, só admin, sempre com o diálogo de ação irreversível). Para admin a seção já nasce no lugar, com os botões desabilitados, para os interruptores não descerem sob o cursor.
+- Permissões são interruptores (efeito imediato, sem Salvar): mudam na hora e voltam sozinhos, com aviso, se o WhatsApp recusar. Durante o envio não esmaecem.
+- Quem não é admin vê os interruptores desabilitados e "Só admins podem mudar."; o link só aparece se o WhatsApp o entregar.
+
+## Conexão (QR ou número, `ui/pair.tsx`)
+- Mesmo cartão da tela do QR. "Conectar com número de telefone" é botão secundário abaixo do QR; só aparece se o servidor anuncia o recurso. No caminho por número, "Voltar ao QR" (ghost) fica sempre à vista.
+- Código em dois blocos (`ABCD-1234`), `--bt-font-size-34`, `--bt-font-family-mono`, caixa `--bt-color-surface-soft` de 72 px (a mesma altura enquanto gera, para nada pular). Embaixo, "Vale até HH:MM" (hora fixa, sem contagem regressiva). Código que deixou de valer sai da tela junto com o passo a passo: fica o aviso e "Gerar outro código" vira o botão principal.
+- O caminho por número entra só com opacidade, na ficha `fade` (`--bt-motion-fade`, `--bt-ease-out`); a volta ao QR é instantânea. Com animações reduzidas a entrada também é instantânea (regra global dos tokens).
+
+## Ligações (`ui/call-history.tsx`)
+- Entra pelo telefone no cabeçalho da lista e desliza sobre ela, como o painel "Nova conversa"; fica aberta enquanto a conversa é lida ao lado. Esc fecha só com o foco no painel.
+- Filtro Todas/Perdidas em controle segmentado. Linha: avatar, nome, ícone de direção com o tipo e a duração, quando à direita e botão de ligar (mesmas regras do cabeçalho). Perdida em `--bt-color-danger`.
+
+## Bloqueio do app (`ui/lock.tsx`, `ui/lock-settings.tsx`)
+- Tela de bloqueio: um cartão `.surface` de até 400 px no centro do fundo `--bt-color-canvas`, com o ícone azul da tela de conexão. Nada do app aparece em volta: nem lista, nem contas, nem versão borrada (o app não é montado).
+- Sem animação para bloquear nem desbloquear: é ação de teclado, repetida o dia todo.
+- Senha errada: erro no próprio campo e a espera no botão ("Tente de novo em 4 s"), desabilitado. Sem tremer e sem toast.
+- Durante uma chamada feita ou atendida o app não bloqueia: aviso "Encerre a chamada antes de bloquear o app.", para o Encerrar nunca sumir com o microfone aberto. Chamada recebida com o app bloqueado: só o aviso do sistema, sem nome.
+- A tela de bloqueio tem só o campo, o erro ou a espera e o botão Desbloquear: não há recuperação de senha. Como tirar a senha (remover o `app-lock.json`) fica em um aviso sempre visível em Configurações → Bloqueio do app.
+- Configurações: formulário de senha com até 360 px, dentro da própria seção; cada ação vale na hora, sem o "Salvar alterações".
+
+## Conversas trancadas (`ui/locked.tsx`)
+- Entrada "Trancadas" no topo da lista, no estilo de "Arquivadas", sem contagem: aparece assim que há um código definido, mesmo sem conversa trancada, para não revelar se existe alguma. Some durante a busca.
+- A pasta desliza por cima da lista com a moldura do painel de contatos e usa as mesmas linhas e o mesmo menu da lista. Ela só aparece com a lista pronta e sai da tela na hora; se o servidor não confirmar, um aviso de erro fica à vista enquanto a tela tenta de novo e termina com "Tentar de novo". Seta e Esc fecham (com uma conversa aberta e o foco fora da pasta, o Esc é da conversa), e o foco volta para "Trancadas"; abrir conversa de fora, Ctrl+K, recarregar ou bloquear o app também. Fechar tira da tela a conversa trancada aberta.
+- Código: `FormModal`, sem confirmação de descarte. Errado: erro no campo e a espera no botão, como na tela de bloqueio.
+- Conversa trancada não mostra nenhum botão de IA (classificar, sugerir, traduzir, transcrever, resumo, perfil).
+- Avisos de trancar e destrancar não dizem o nome da conversa.

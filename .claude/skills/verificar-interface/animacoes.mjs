@@ -17,6 +17,7 @@
 // em print comum; serve para o PR). Não confere nada: use junto com --so-medir.
 // LENTO=<n>: cada página roda com a CPU <n> vezes mais lenta (CDP), para ver o roteiro numa máquina fraca. As
 // conferências que só medem tempo real passam a ser relatadas, sem reprovar (as de comportamento continuam valendo).
+// Cena com quadro acima de 100 ms (navegador parado): essas conferências de tempo real também são só relatadas.
 // Regra para conferência nova: não ler depois de uma espera fixa. Arme a leitura antes da ação (`__quando`) e leia
 // movimento pela curva da animação (`__curva`), que não depende de quantos quadros a máquina dá.
 // Gera <saída>/animacoes.webm, <saída>/reduzido.webm, <saída>/reduzido-app.webm, <saída>/animacoes.json
@@ -24,7 +25,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
-import { MOTION, STAGGER } from "../../../ui/motion.ts";
+import { MOTION, STAGGER, VIEWER_READY_WAIT } from "../../../ui/motion.ts";
 
 const require = createRequire(`${process.env.PLAYWRIGHT_CORE}/node_modules/`);
 const { chromium } = require("playwright-core");
@@ -38,6 +39,8 @@ mkdirSync(out, { recursive: true });
 const FRAME_MAX = 50;
 const FRAME_P95 = 20;
 const framesStrict = process.env.QUADROS !== "relatar";
+// Cena com quadro acima disto: o navegador ficou parado, e prazo de tempo real medido nela não diz nada do app.
+const TRAVADO = 2 * FRAME_MAX;
 // Folga sobre a ficha: ida e volta do Playwright mais alguns quadros.
 const FOLGA = 130;
 const LENTO = Number(process.env.LENTO) || 0;
@@ -322,10 +325,10 @@ const ate = async (fn, ms = 5000) => {
 };
 /** Espera o elemento sair do DOM (teto folgado); quem confere que saiu é o `check` seguinte. */
 const sumiu = (p, sel) => p.waitForSelector(sel, { state: "detached", timeout: 10_000 }).catch(() => undefined);
-/** Conferência que só mede tempo real: com LENTO ela é relatada e não reprova. */
+/** Conferência que só mede tempo real: com LENTO, ou em cena com quadro acima de TRAVADO, é relatada e não reprova. */
 const noPrazo = (check, ok, text, extra) => {
   if (LENTO && !ok) console.log(`         fora do prazo (só relatado com LENTO): ${text} (${JSON.stringify(extra)?.slice(0, 200)})`);
-  check(!!LENTO || ok, text, extra);
+  check(!!LENTO || ok, text, extra, true);
 };
 /** Junta, a cada quadro e a cada mutação, o que anima em `sel` (entradas CSS; com `todas`, qualquer animação). Leia com `viu`. */
 const vigiaNada = (p, sel, todas = false) => p.evaluate(({ sel, todas }) => {
@@ -501,7 +504,7 @@ async function recompoe(p) {
 async function scene(p, name, fn, { info = false, principal = false } = {}) {
   if (!full && !principal) return;
   const checks = [];
-  const check = (ok, text, extra) => { checks.push({ ok: !!ok, text, ...(extra === undefined ? {} : { extra }) }); if (!ok) failed++; };
+  const check = (ok, text, extra, prazo = false) => { checks.push({ ok: !!ok, text, ...(extra === undefined ? {} : { extra }), ...(prazo ? { prazo } : {}) }); if (!ok) failed++; };
   // `check.aoSair(fn)`: o que a cena muda (rota, tamanho da janela, estilo) volta no fim, mesmo se ela quebrar.
   const desfazer = [];
   check.aoSair = (f) => desfazer.push(f);
@@ -520,6 +523,13 @@ async function scene(p, name, fn, { info = false, principal = false } = {}) {
   const sample = await p.evaluate(() => window.__framesStop());
   const frames = sample.list.sort((a, b) => a - b);
   const stat = { n: frames.length, max: Math.round(frames.at(-1) ?? 0), p95: Math.round(frames[Math.floor(frames.length * 0.95)] ?? 0), ...(sample.lentos.length ? { lentos: sample.lentos } : {}) };
+  if (stat.max > TRAVADO) {
+    for (const c of checks.filter((c) => c.prazo && !c.ok)) {
+      Object.assign(c, { ok: true, relatado: true });
+      failed--;
+      console.log(`         fora do prazo (só relatado: quadro de ${stat.max} ms na cena): ${c.text} (${JSON.stringify(c.extra)?.slice(0, 200)})`);
+    }
+  }
   if (!p.reduced && !info && framesStrict) {
     check(stat.max <= FRAME_MAX, `nenhum quadro acima de ${FRAME_MAX} ms`, stat.max);
     check(stat.p95 <= FRAME_P95, `95% dos quadros em até ${FRAME_P95} ms`, stat.p95);
@@ -539,10 +549,10 @@ async function scene(p, name, fn, { info = false, principal = false } = {}) {
 // `transicao`: a saída é uma transição do próprio `sel` (os avisos), não um keyframe. `esc` e `clique`: repete o
 // Esc (ou clica) durante a saída. `voo`: onde a imagem pousa (visualizador). `texto`: o que um filho mostrava.
 // `caixa`: onde o elemento estava quando começou a sair.
-const watchExit = (p, sel, { transicao = false, esc = false, clique = null, voo = null, texto = null, caixa = false } = {}) => p.evaluate(({ sel, transicao, esc, clique, voo, texto, caixa }) => {
+const watchExit = (p, sel, { transicao = false, esc = false, clique = null, voo = null, texto = null, caixa = false, campo = null } = {}) => p.evaluate(({ sel, transicao, esc, clique, voo, texto, caixa, campo }) => {
   window.__exit = new Promise((done) => {
     const t0 = performance.now();
-    const seen = { closing: false, anims: 0, foraDaFicha: [], hit: null, focus: null, curva: [], fim: null, texto: null, caixa: null, lista: [] };
+    const seen = { closing: false, anims: 0, foraDaFicha: [], hit: null, focus: null, curva: [], fim: null, texto: null, caixa: null, campo: null, lista: [] };
     const props = new Set();
     let inputAt, closingAt, acabou = false;
     for (const type of ["keydown", "pointerdown", "click"]) addEventListener(type, () => { inputAt ??= performance.now(); }, { capture: true, once: true });
@@ -595,6 +605,12 @@ const watchExit = (p, sel, { transicao = false, esc = false, clique = null, voo 
             const top = document.elementFromPoint(Math.min(innerWidth - 2, r.x + r.width / 2), Math.min(innerHeight - 2, r.y + r.height / 2));
             seen.hit = { dentro: !!top && agora.contains(top), tag: top?.tagName?.toLowerCase() };
           }
+          // O campo que volta no lugar de quem sai: já na tela e alcançável pelo clique.
+          if (campo) {
+            const t = document.querySelector(campo);
+            const r = t?.getBoundingClientRect();
+            seen.campo = !!r && r.width > 0 && !t.disabled && !t.closest("[inert]") && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === t;
+          }
           if (esc) (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
           if (clique) document.querySelector(clique)?.click();
         }, 0);
@@ -614,19 +630,19 @@ const watchExit = (p, sel, { transicao = false, esc = false, clique = null, voo 
     };
     requestAnimationFrame(step);
   });
-}, { sel, transicao, esc, clique, voo, texto, caixa });
+}, { sel, transicao, esc, clique, voo, texto, caixa, campo });
 const exitResult = (p) => p.evaluate(() => window.__exit);
 // Saiu no tempo da ficha `exit`: nem antes (sumiu de uma vez) nem muito depois.
 const saiuNaFicha = (ms) => ms !== null && ms >= MOTION.exit.duration - FRAME_MAX && ms <= MOTION.exit.duration + FOLGA;
 
 // Fecha `sel` com `how` (função que dispara o fechamento) e confere o que o cenário 8 pede.
 // `below` confere que um segundo Esc não fechou o que está por baixo; `focus` que o foco voltou ao botão.
-async function exitChecks(p, check, nome, sel, how, { below, focus, transicao, texto, caixa } = {}) {
+async function exitChecks(p, check, nome, sel, how, { below, focus, transicao, texto, caixa, campo } = {}) {
   // A entrada tem de ter assentado: o Playwright só clica em botão parado e essa espera contaria como saída.
   await esperaAnims(p, sel);
   await p.evaluate((n) => window.__mark(`sair: ${n}`), nome);
   // Durante a saída: mais um Esc (disparado dentro da página, para não chegar depois de o painel já ter saído).
-  await watchExit(p, sel, { transicao, texto, caixa, esc: true });
+  await watchExit(p, sel, { transicao, texto, caixa, campo, esc: true });
   await how();
   const r = await exitResult(p);
   check(r.closing, `${nome}: continua no DOM com data-closing durante a saída`, r);
@@ -1130,8 +1146,19 @@ await scene(p, "7 abrir e fechar imagem", async (check) => {
   await p.evaluate(() => window.__mark("abrir a imagem"));
   const seen = [];
   const watch = async () => { for (let i = 0; i < 6; i++) { seen.push(...(await anims(p, ".viewer-shell"))); await p.waitForTimeout(40); } };
-  // Paisagem: cresce da miniatura.
-  const o = await openViewer(p, "IMG-PAISAGEM");
+  // Paisagem: cresce da miniatura. Imagem que passa de VIEWER_READY_WAIT entra sem voo (plano B do app): com a
+  // máquina parada no clique não há voo para medir, e a cena abre de novo (até 3 vezes). Sem voo com a imagem a
+  // tempo continua reprovando.
+  let o;
+  for (let vez = 1; ; vez++) {
+    o = await openViewer(p, "IMG-PAISAGEM");
+    const semVoo = o.frames[0]?.t > VIEWER_READY_WAIT && !(o.curva[0] && near(o.curva[0], o.thumb, 4));
+    if (!semVoo || vez === 3) break;
+    console.log(`         a imagem levou ${Math.round(o.frames[0].t)} ms para aparecer (o voo vale até ${VIEWER_READY_WAIT} ms): abre de novo`);
+    await esperaAnims(p, ".viewer-shell .zoomable");
+    await closeViewer(p);
+    await esperaFicha(p, "exit");
+  }
   seen.push(...o.anims);
   const first = o.curva[0];
   check(first?.anim && first.props.includes("transform"), "logo após o clique a imagem grande anima transform", first);
@@ -2493,11 +2520,6 @@ const nasce = async (p, sel, n = 1) => {
 const soMovimento = (a) => a?.props.every((k) => k === "transform" || k === "opacity");
 const caixaDe = (p, sel) => p.locator(sel).evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
 const noMesmoLugar = (a, b, folga = 1.5) => !!a && !!b && near(a, b, folga);
-const campoLivre = (p) => p.evaluate(() => {
-  const t = document.querySelector("#composer-text");
-  const r = t?.getBoundingClientRect();
-  return !!r && r.width > 0 && !t.disabled && !t.closest("[inert]") && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === t;
-});
 // Pelo evento, não pelo ponteiro: a barra de ações que aparece no hover fica por cima de balão estreito.
 const menuDaUltima = (p) => p.locator(".message-row .bubble").last().evaluate((el) => {
   const r = el.getBoundingClientRect();
@@ -2521,11 +2543,12 @@ const semSobras = (p) => p.evaluate(() => document.querySelectorAll(".chat-pane 
 async function confereBarra(p, check, nome, sel, como, folga, texto) {
   await esperaAnims(p, sel);
   const antes = await caixaDe(p, sel);
-  let livre = null;
-  const r = await exitChecks(p, check, nome, sel, async () => { await como(); livre = await campoLivre(p); }, { texto, caixa: true });
+  // O campo é medido pelo observador, quando a barra começa a sair: enviar a gravação espera o gravador parar,
+  // e medir logo depois do clique chegava antes disso em passada lenta.
+  const r = await exitChecks(p, check, nome, sel, como, { texto, caixa: true, campo: "#composer-text" });
   const durante = r.caixa;
   check(noMesmoLugar(antes, durante, folga), `${nome}: sai do mesmo lugar onde estava`, { antes, durante });
-  check(livre === true, `${nome}: o campo já está de volta e recebe clique durante a saída`, livre);
+  check(r.campo === true, `${nome}: o campo já está de volta e recebe clique durante a saída`, r.campo);
   return r;
 }
 

@@ -16,7 +16,8 @@ pub struct Toast {
     /// Windows: campo "Responder…" (o D-Bus não tem resposta no toast).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub reply: bool,
-    /// Windows: conta e conversa (vão para Group e Tag). O toast novo da conversa substitui o anterior
+    /// Windows: conta e conversa (vão para Group e Tag). Todo toast com dado de conversa leva a conta: é por
+    /// ela que o bloqueio o retira. O toast novo da conversa substitui o anterior
     /// e `remove` tira os dela da Central de Ações.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub chat: Option<(String, String)>,
@@ -26,6 +27,14 @@ pub struct Toast {
     /// Chamada recebida: botões "Atender" e "Recusar" no lugar de "Marcar como lida", sem som do
     /// sistema (o app já toca o toque) e sem sumir sozinho onde a plataforma permite.
     pub call: bool,
+}
+
+impl Toast {
+    /// Versão para o app bloqueado: só o título genérico, sem nome, texto, foto nem botão. A conversa (`chat`)
+    /// continua, porque só serve para substituir e retirar o toast e não aparece na tela.
+    pub fn anonymous(self, title: &str, app_icon: PathBuf) -> Self {
+        Self { title: title.into(), body: String::new(), icon: Some(app_icon), urgent: false, mark_read: false, reply: false, call: false, ..self }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -167,27 +176,32 @@ pub fn remove(account: &str, jid: Option<&str>) {
     use windows::UI::Notifications::ToastNotificationManager;
     use windows::core::HSTRING;
     let app = HSTRING::from(APP_ID);
+    let Ok(history) = ToastNotificationManager::History() else { return };
     // Sem toast com essa tag a chamada não faz nada; erro aqui não tem a quem avisar.
-    let _ = ToastNotificationManager::History().and_then(|h| match jid {
+    let _ = match jid {
         Some(jid) => {
             let (tag, group) = tag_group(account, jid);
-            h.RemoveGroupedTagWithId(&HSTRING::from(tag), &HSTRING::from(group), &app)
+            history.RemoveGroupedTagWithId(&HSTRING::from(tag), &HSTRING::from(group), &app)
         }
-        None => h.RemoveGroupWithId(&HSTRING::from(fit64(account)), &app),
-    });
+        None => {
+            // Avisos de versão anterior, que gravava a conta sem hash.
+            let _ = history.RemoveGroupWithId(&HSTRING::from(account), &app);
+            history.RemoveGroupWithId(&HSTRING::from(short_hash(account)), &app)
+        }
+    };
 }
 
 /// Tag e Group do toast no Windows (até 64 caracteres cada): Tag = conversa (ou id da chamada), Group = conta.
 #[cfg(any(windows, test))]
 fn tag_group(account: &str, jid: &str) -> (String, String) {
-    (fit64(jid), fit64(account))
+    (short_hash(jid), short_hash(account))
 }
 
-/// Texto que passa de 64 caracteres vira um hash curto e estável.
+/// Hash curto e estável: o Windows guarda Tag e Group fora do app, e o número do contato não vai para lá.
 #[cfg(any(windows, test))]
-fn fit64(s: &str) -> String {
+fn short_hash(s: &str) -> String {
     use sha2::{Digest, Sha256};
-    if s.chars().count() <= 64 { s.to_string() } else { Sha256::digest(s.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect() }
+    Sha256::digest(s.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(any(windows, test))]
@@ -279,17 +293,14 @@ mod tests {
     }
 
     #[test]
-    fn tag_is_chat_and_group_is_account() {
-        let (tag, group) = tag_group("principal", "5511999999999@s.whatsapp.net");
-        assert_eq!(tag, "5511999999999@s.whatsapp.net");
-        assert_eq!(group, "principal");
-        // Mesma conversa, mesmo par (o toast novo substitui o anterior); outra conta, outro grupo.
-        assert_eq!(tag_group("a1b2c3d4", "x@g.us"), ("x@g.us".to_string(), "a1b2c3d4".to_string()));
-        let long = format!("{}@lid", "9".repeat(70));
-        let (tag, _) = tag_group("principal", &long);
-        assert_eq!(tag.len(), 32);
-        assert_eq!(tag, tag_group("principal", &long).0);
-        assert_ne!(tag, tag_group("principal", &format!("{}@lid", "8".repeat(70))).0);
+    fn tag_identifica_a_conversa_sem_mostrar_o_numero() {
+        let jid = "5511999999999@s.whatsapp.net";
+        let (tag, group) = tag_group("principal", jid);
+        assert!(tag.len() == 32 && group.len() == 32 && !tag.contains("5511999999999"));
+        // Mesma conversa, mesmo par (o toast novo substitui o anterior); outra conversa ou conta, outro par.
+        assert_eq!(tag_group("principal", jid), (tag.clone(), group.clone()));
+        assert_ne!(tag_group("principal", "x@g.us").0, tag);
+        assert_ne!(tag_group("a1b2c3d4", jid).1, group);
     }
 
     #[test]
@@ -304,6 +315,19 @@ mod tests {
         assert!(x.ends_with("<audio silent=\"true\"/></toast>"));
         let plain = xml(&Toast { reply: false, mark_read: false, silent: false, icon: None, ..toast() });
         assert!(!plain.contains("<actions>") && !plain.contains("<audio") && !plain.contains("<image"), "{plain}");
+    }
+
+    #[test]
+    fn bloqueado_so_mostra_nova_mensagem() {
+        for t in [toast(), Toast { call: true, urgent: true, ..toast() }] {
+            let t = t.anonymous("Nova mensagem", PathBuf::from("/app/icone.png"));
+            assert_eq!(
+                xml(&t),
+                "<toast><visual><binding template=\"ToastGeneric\"><text>Nova mensagem</text><text></text><image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"file:///app/icone.png\"/></binding></visual><audio silent=\"true\"/></toast>"
+            );
+            // Os campos que o D-Bus usa no Linux.
+            assert!(t.body.is_empty() && !t.urgent && !t.mark_read && !t.call);
+        }
     }
 
     #[test]

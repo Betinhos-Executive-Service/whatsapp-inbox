@@ -34,6 +34,11 @@ function loadChat(jid: string) {
     .catch(() => loadedChats.delete(jid));
 }
 
+export function forgetTranslations(jid: string) {
+  loadedChats.delete(jid);
+  for (const key of translations.keys()) if (key.startsWith(`${jid}|`)) translations.delete(key);
+}
+
 type TranslateConfig = NonNullable<AppState["translate"]>;
 let config: TranslateConfig | null = null;
 const listeners = new Set<(c: TranslateConfig | null) => void>();

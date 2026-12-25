@@ -1,17 +1,21 @@
 import { animate, MOTION, SWAP_IN, useLinger } from "./motion.ts";
 import { TabIndicator } from "./tab-indicator.tsx";
 import { exitAttrs } from "./exit.tsx";
-import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
+import { Bell, Briefcase, ChartColumn, Copy, Download, Lock, Monitor, Moon, Palette, Phone, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type QuickReply, type Theme, type UiStyle, type Accent, type TextSize, type Density, type Corners } from "./api.ts";
+import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type PushToTalk, type QuickReply, type Theme, type UiStyle, type Accent, type TextSize, type Density, type Corners } from "./api.ts";
 import { desktop, useAccount, type ReleaseInfo, type UpdateState } from "./desktop.ts";
 import { publishAi, useAiStatus } from "./ai-state.ts";
 import { ClaudeOptionsPanel, DeepSeekOptionsPanel, JevContextField } from "./ai-options.tsx";
 import { applyAppearance, applyTheme } from "./theme.ts";
 import { Button, buttonClassName, Checkbox, Field, Input, Radio, SegmentedControl, Select, Textarea } from "./ds/index.ts";
 import { AiUsagePanel } from "./ai-usage.tsx";
+import { CameraSettings } from "./camera-settings.tsx";
+import { useLock } from "./lock.tsx";
+import { LockPanel } from "./lock-settings.tsx";
 import { languageLabel } from "./organize.tsx";
 import { releaseChanges } from "./update.tsx";
+import { canBeTalkKey, keyLabel } from "./ptt.ts";
 
 type Props = {
   open: boolean;
@@ -23,11 +27,13 @@ type Props = {
   notify: (kind: "error" | "success", text: string) => void;
 };
 
-export type Tab = "geral" | "aparencia" | "notificacoes" | "ia" | "gastos" | "etiquetas" | "respostas" | "conta";
+export type Tab = "geral" | "aparencia" | "notificacoes" | "chamadas" | "bloqueio" | "ia" | "gastos" | "etiquetas" | "respostas" | "conta";
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "geral", label: "Geral", icon: <Settings2 size={16} aria-hidden /> },
   { id: "aparencia", label: "Aparência", icon: <Palette size={16} aria-hidden /> },
   { id: "notificacoes", label: "Notificações", icon: <Bell size={16} aria-hidden /> },
+  { id: "chamadas", label: "Chamadas", icon: <Phone size={16} aria-hidden /> },
+  { id: "bloqueio", label: "Bloqueio do app", icon: <Lock size={16} aria-hidden /> },
   { id: "ia", label: "IA", icon: <KeyRound size={16} aria-hidden /> },
   { id: "gastos", label: "Gastos com IA", icon: <ChartColumn size={16} aria-hidden /> },
   { id: "etiquetas", label: "Etiquetas", icon: <Tags size={16} aria-hidden /> },
@@ -70,13 +76,52 @@ const sameLabels = (a: Label[], b: Label[]) =>
   a.length === b.length && a.every((l, i) => l.name === b[i].name && l.description === b[i].description);
 const sameQuick = (a: QuickReply[], b: QuickReply[]) =>
   a.length === b.length && a.every((q, i) => q.shortcut === b[i].shortcut && q.text === b[i].text);
-const samePrefs = (a: Prefs, b: Prefs) => (Object.keys(a) as (keyof Prefs)[]).every((k) => a[k] === b[k]);
+const samePrefs = (a: Prefs, b: Prefs) => (Object.keys(a) as (keyof Prefs)[]).every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href]';
 
 function Toggle({ checked, onChange, label, hint, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string; disabled?: boolean }) {
   return (
     <Checkbox checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} label={label} description={hint || undefined} />
+  );
+}
+
+/** Apertar para falar: liga/desliga e a tecla, escolhida apertando a própria tecla. */
+function CallsPanel({ value, onChange }: { value: PushToTalk; onChange: (v: PushToTalk) => void }) {
+  const [capturing, setCapturing] = useState(false);
+  useEffect(() => {
+    if (!capturing) return;
+    // Na fase de captura da janela: o Esc daqui não chega ao "fechar Configurações".
+    const take = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Tab") return setCapturing(false);
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      if (canBeTalkKey(e.code)) onChange({ ...value, key: e.code });
+      else if (e.code !== "Escape") return;
+      setCapturing(false);
+    };
+    window.addEventListener("keydown", take, true);
+    return () => window.removeEventListener("keydown", take, true);
+  }, [capturing, value, onChange]);
+  return (
+    <section className="surface stack">
+      <h3 className="eyebrow">Microfone</h3>
+      <Toggle
+        checked={value.enabled}
+        onChange={(enabled) => onChange({ ...value, enabled })}
+        label="Apertar para falar"
+        hint="O microfone só abre com a tecla pressionada."
+      />
+      <div className="cluster">
+        <span>
+          Tecla: <kbd>{keyLabel(value.key)}</kbd>
+        </span>
+        <Button variant="secondary" size="compact" disabled={!value.enabled} onClick={() => setCapturing(true)} onBlur={() => setCapturing(false)}>
+          {capturing ? "Aperte a tecla… (Esc cancela)" : "Trocar tecla"}
+        </Button>
+      </div>
+    </section>
   );
 }
 
@@ -619,6 +664,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   const panel = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<Element | null>(null);
   const isDesktop = !!desktop();
+  const hasLock = !!useLock();
   const liveAi = useAiStatus();
 
   // Abre sempre a partir do estado salvo.
@@ -765,7 +811,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
     setLoggingOut(true);
     try {
       const next = kind === "logout" ? await api.logout() : await api.reset(true);
-      onSaved(next, kind === "logout" ? "WhatsApp desconectado. Leia o QR com o número que quer usar." : "Conversas apagadas. Leia o QR para trazer o histórico de novo.");
+      onSaved(next, kind === "logout" ? "WhatsApp desconectado. Conecte o número que quer usar." : "Conversas apagadas. Conecte de novo para trazer o histórico.");
       onClose();
     } catch (e) {
       notify("error", (e as Error).message);
@@ -792,7 +838,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
 
         <div className="settings-layout">
         <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Seções das configurações">
-          {TABS.map((t) => (
+          {TABS.filter((t) => (t.id !== "chamadas" || prefs.pushToTalk || prefs.videoCalls !== undefined) && (t.id !== "bloqueio" || hasLock)).map((t) => (
             <button
               key={t.id}
               role="tab"
@@ -1006,6 +1052,20 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
               )}
             </section>
           )}
+
+          {tab === "chamadas" && prefs.videoCalls !== undefined && (
+            <section className="surface stack">
+              <h3 className="eyebrow">Vídeo</h3>
+              <Toggle
+                checked={prefs.videoCalls}
+                onChange={(v) => setPref("videoCalls", v)}
+                label="Chamada de vídeo (experimental)"
+                hint="Atende chamadas de vídeo e mostra o contato. Sua câmera ainda não é enviada."
+              />
+              {prefs.videoCalls && <CameraSettings value={prefs.camera ?? null} onChange={(id) => setPref("camera", id)} />}
+            </section>
+          )}
+          {tab === "chamadas" && prefs.pushToTalk && <CallsPanel value={prefs.pushToTalk} onChange={(v) => setPref("pushToTalk", v)} />}
 
           {tab === "ia" && (
             <section className="surface stack">
@@ -1264,6 +1324,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
             </section>
           )}
 
+          {tab === "bloqueio" && <LockPanel notify={notify} />}
           {tab === "conta" && isDesktop && <AccountsPanel />}
           {tab === "conta" && (
             <section className="surface stack">
@@ -1279,8 +1340,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                 <div className="alert alert--danger stack" role="alert">
                   <p>
                     {confirm === "logout"
-                      ? "Desconectar este número? Depois leia o QR com o número que quer usar. Se for outro número, as conversas atuais são apagadas deste computador."
-                      : "Apagar todas as conversas deste computador e ler o QR de novo? O histórico do número conectado volta pelo WhatsApp. Etiquetas e configurações ficam."}
+                      ? "Desconectar este número? Depois conecte o número que quer usar. Se for outro número, as conversas atuais são apagadas deste computador."
+                      : "Apagar todas as conversas deste computador e conectar de novo? O histórico do número conectado volta pelo WhatsApp. Etiquetas e configurações ficam."}
                   </p>
                   <div className="cluster">
                     <Button variant="secondary" onClick={() => setConfirm(null)} disabled={loggingOut}>
@@ -1302,6 +1363,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                   <a className={buttonClassName({ variant: "ghost" })} href="/api/backup" download>
                     <Download size={16} aria-hidden /> <span className="bt-button__label">Baixar backup</span>
                   </a>
+                  {hasLock && <p className="hint">Conversas trancadas só entram no backup com a pasta Trancadas aberta.</p>}
                 </div>
               )}
             </section>

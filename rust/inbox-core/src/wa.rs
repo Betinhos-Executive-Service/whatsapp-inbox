@@ -43,16 +43,19 @@ pub struct ConnectionState {
     pub syncing: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub received: Option<u64>,
+    /// O pareamento por número falhou depois do código entregue (ou o WhatsApp pediu outro).
+    #[serde(rename = "pairError", default, skip_serializing_if = "Option::is_none")]
+    pub pair_error: Option<String>,
 }
 
 impl ConnectionState {
     /// Antes do primeiro `start` (o `bootingState` do app.ts).
     pub fn booting() -> Self {
-        Self { status: ConnectionStatus::Iniciando, qr: None, me: None, error: None, syncing: None, received: None }
+        Self { status: ConnectionStatus::Iniciando, qr: None, me: None, error: None, syncing: None, received: None, pair_error: None }
     }
     /// Estado fixo com WA_DISABLED=1.
     pub fn disabled() -> Self {
-        Self { status: ConnectionStatus::Desconectado, qr: None, me: None, error: Some(WA_DISABLED_ERROR.into()), syncing: None, received: None }
+        Self { status: ConnectionStatus::Desconectado, qr: None, me: None, error: Some(WA_DISABLED_ERROR.into()), syncing: None, received: None, pair_error: None }
     }
     pub fn is_connected(&self) -> bool {
         self.status == ConnectionStatus::Conectado
@@ -192,6 +195,41 @@ pub struct GroupProfile {
     pub me_admin: bool,
     /// Só admins mudam nome e descrição.
     pub restrict: bool,
+    pub permissions: GroupPermissions,
+}
+
+/// Quem pode fazer algo no grupo.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum GroupWho {
+    All,
+    Admins,
+}
+
+impl GroupWho {
+    pub fn admins_if(admins: bool) -> Self {
+        if admins { Self::Admins } else { Self::All }
+    }
+}
+
+/// Permissões atuais do grupo.
+#[derive(Serialize, Clone, Copy, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupPermissions {
+    pub edit_info: GroupWho,
+    pub send_messages: GroupWho,
+    pub add_members: GroupWho,
+    /// Quem entra precisa da aprovação de um admin.
+    pub approval: bool,
+}
+
+/// Uma permissão a mudar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupSetting {
+    EditInfo(GroupWho),
+    SendMessages(GroupWho),
+    AddMembers(GroupWho),
+    Approval(bool),
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -315,6 +353,50 @@ pub fn event_channel() -> broadcast::Sender<WaEvent> {
 
 // ---- cliente
 
+/// Código de pareamento por número: 8 caracteres e quantos segundos ainda vale.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PairCode {
+    pub code: String,
+    #[serde(rename = "expiresIn")]
+    pub expires_in: u64,
+}
+
+/// Falhas esperadas do pareamento por número; o servidor as traduz em 409, 502 e 503.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PairFailure {
+    /// Este cliente não faz pareamento por número.
+    Unsupported,
+    /// Ainda não há conexão esperando leitura (abrindo ou reconectando).
+    NotReady,
+    AlreadyConnected,
+    /// Outro pedido de código ainda está em andamento.
+    Busy,
+    /// O pedido foi retirado por "Voltar ao QR".
+    Cancelled,
+    /// O WhatsApp recusou: número errado ou pedidos demais (ele responde igual nos dois casos).
+    Refused,
+    /// A conta não tem conexão por número liberada: repetir não muda nada.
+    NotAllowed,
+    NoAnswer,
+}
+
+impl std::fmt::Display for PairFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unsupported => "Este app não conecta por número.",
+            Self::NotReady => WA_STARTING_ERROR,
+            Self::AlreadyConnected => "Este WhatsApp já está conectado.",
+            Self::Busy => "Já estou gerando um código. Aguarde.",
+            Self::Cancelled => "Pedido de código cancelado.",
+            Self::Refused => "O WhatsApp não aceitou o pedido. Confira o número; se estiver certo, espere alguns minutos e tente de novo.",
+            Self::NotAllowed => "O WhatsApp não liberou a conexão por número para esta conta. Use o QR.",
+            Self::NoAnswer => "O WhatsApp não respondeu. Confira a internet e tente de novo.",
+        })
+    }
+}
+
+impl std::error::Error for PairFailure {}
+
 /// Métodos públicos da classe WhatsApp usados por app.ts, mesmas semânticas.
 /// Erros em português, prontos para a tela (sem conexão: `WA_NOT_CONNECTED_ERROR`).
 #[async_trait]
@@ -334,6 +416,12 @@ pub trait WaClient: Send + Sync {
     async fn stop(&self) -> Result<()>;
     /// Desconecta este aparelho, apaga a sessão e volta a mostrar o QR.
     async fn logout(&self) -> Result<()>;
+    /// Pede o código de 8 caracteres para conectar digitando-o no celular; `phone` só dígitos, com DDI.
+    async fn pair_with_phone(&self, _phone: &str) -> Result<PairCode> {
+        Err(PairFailure::Unsupported.into())
+    }
+    /// Desiste do código pedido e volta a valer só o QR.
+    async fn cancel_pairing(&self) {}
     /// Força reconexão já (volta da suspensão ou "Reconectar agora"); `None` usa `WAKE_REASON`.
     fn wake(&self, reason: Option<&str>);
 
@@ -418,6 +506,10 @@ pub trait WaClient: Send + Sync {
     async fn leave_group(&self, jid: &str) -> Result<()>;
     /// Aceita o convite recebido na mensagem `id`; devolve o JID do grupo.
     async fn accept_invite(&self, jid: &str, id: &str) -> Result<String>;
+    /// Link de convite do grupo; `reset` cria outro e o anterior deixa de valer.
+    async fn invite_link(&self, jid: &str, reset: bool) -> Result<String>;
+    /// Muda uma permissão do grupo (só admins).
+    async fn set_group_setting(&self, jid: &str, setting: GroupSetting) -> Result<()>;
 
     /// Ressincroniza as etiquetas do WhatsApp Business.
     async fn business_labels(&self) -> Result<LabelsFound>;
@@ -434,6 +526,10 @@ pub trait WaClient: Send + Sync {
     fn current_call(&self) -> Option<crate::calls::Call> {
         None
     }
+    /// Imagens da chamada de vídeo atual (só depois de atendida).
+    fn call_video(&self) -> Option<crate::call_video::Frames> {
+        None
+    }
     /// Dispositivos de saída de áudio e o escolhido (`None` = padrão do sistema).
     fn call_devices(&self) -> (Vec<crate::call_audio::AudioDevice>, Option<String>) {
         (Vec::new(), None)
@@ -442,12 +538,27 @@ pub trait WaClient: Send + Sync {
     fn set_call_device(&self, _id: Option<&str>) -> Result<Option<String>> {
         Err(crate::calls::CallFailure::Unsupported.into())
     }
-    /// Liga para uma conversa individual (`Calling`). `CallFailure::Busy` se já há chamada.
-    async fn start_call(&self, _jid: &str) -> Result<crate::calls::Call> {
+    /// Imagens da própria câmera, enquanto ela está ligada na chamada.
+    fn own_video(&self) -> Option<crate::call_video::Frames> {
+        None
+    }
+    /// Desliga a câmera da chamada, se houver; a chamada segue com áudio e nada a religa sozinho.
+    fn release_camera(&self) {}
+    /// Liga ou desliga a câmera numa chamada de vídeo. `device`: câmera só desta chamada (`None` = a de
+    /// Configurações); outra com a câmera já ligada troca de uma para a outra.
+    async fn call_camera(&self, _id: &str, _on: bool, _device: Option<&str>) -> Result<crate::calls::Call> {
         Err(crate::calls::CallFailure::Unsupported.into())
     }
-    /// Atende a chamada recebida.
-    async fn accept_call(&self, _id: &str) -> Result<crate::calls::Call> {
+    /// Voz → vídeo: `accept` aceita o pedido do outro lado; senão pede. Os dois ligam a câmera.
+    async fn call_video_request(&self, _id: &str, _accept: bool) -> Result<crate::calls::Call> {
+        Err(crate::calls::CallFailure::Unsupported.into())
+    }
+    /// Liga para uma conversa individual (`Calling`), com vídeo ou só voz. `CallFailure::Busy` se já há chamada.
+    async fn start_call(&self, _jid: &str, _video: bool) -> Result<crate::calls::Call> {
+        Err(crate::calls::CallFailure::Unsupported.into())
+    }
+    /// Atende a chamada recebida; `camera` liga a câmera se for de vídeo.
+    async fn accept_call(&self, _id: &str, _camera: bool) -> Result<crate::calls::Call> {
         Err(crate::calls::CallFailure::Unsupported.into())
     }
     /// Recusa a chamada recebida (devolve-a já `Ended`).
@@ -629,6 +740,12 @@ impl WaClient for DisabledWa {
         starting()
     }
     async fn accept_invite(&self, _: &str, _: &str) -> Result<String> {
+        starting()
+    }
+    async fn invite_link(&self, _: &str, _: bool) -> Result<String> {
+        starting()
+    }
+    async fn set_group_setting(&self, _: &str, _: GroupSetting) -> Result<()> {
         starting()
     }
 

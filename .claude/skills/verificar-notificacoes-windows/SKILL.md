@@ -23,3 +23,6 @@ description: "Verifica o registro das notificações no Windows (AUMID br.com.be
 ## Casos de borda
 - `dist/icon.ico` ausente (dev sem build do ícone): o app apaga `IconUri` em vez de deixar o `.exe`.
 - PNG já igual no disco: não regrava (o shell pode estar com o arquivo aberto).
+
+## Com o app bloqueado por senha
+- Bloquear (Ctrl+Shift+L) e receber uma mensagem: o toast mostra só "Nova mensagem" e o ícone do app, sem nome, texto, foto nem botões, também com a janela em foco. Os toasts anteriores somem da Central de Ações. Clicar abre a tela de bloqueio e, depois da senha, a conversa do aviso. Chamada e lembrete mostram só "Chamada de voz recebida" e "Lembrete".

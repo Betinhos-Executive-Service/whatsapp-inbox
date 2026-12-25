@@ -1,6 +1,6 @@
 import { exitAttrs, useClosing, useMenuMotion } from "./exit.tsx";
 import { type Point } from "./motion.ts";
-import { Archive, ArchiveRestore, AudioLines, Bell, BellOff, Check, ChevronLeft, ChevronRight, Clock, Keyboard, Languages, Mail, MailOpen, MessageSquareText, Pin, PinOff, Tags, X } from "lucide-react";
+import { Archive, ArchiveRestore, AudioLines, Bell, BellOff, Check, ChevronLeft, ChevronRight, Clock, Keyboard, Languages, LockKeyhole, LockKeyholeOpen, Mail, MailOpen, MessageSquareText, Pin, PinOff, Tags, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { type Chat, type ChatPatch, type SearchHit } from "./api.ts";
 import { dayLabel, formatTime, listTime } from "./format.ts";
@@ -97,7 +97,7 @@ const TRANSLATE = [
 ] as const;
 
 /** Clique direito numa conversa da lista: fixar, arquivar, silenciar, adiar e transcrever, sem abrir a conversa. Fecha com Esc, clique fora ou rolagem. */
-export function ChatItemMenu({ chat, x, y, from, onChange, onClose }: { chat: Chat; x: number; y: number; from?: Point; onChange: (patch: ChatPatch) => void; onClose: () => void }) {
+export function ChatItemMenu({ chat, x, y, from, onChange, onLock, onClose }: { chat: Chat; x: number; y: number; from?: Point; onChange: (patch: ChatPatch) => void; /** Tranca ou destranca; sem ela (servidor sem o recurso), o item não aparece. */ onLock?: () => void; onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   const closing = useClosing();
   const [view, setView] = useState<View>("main");
@@ -196,6 +196,17 @@ export function ChatItemMenu({ chat, x, y, from, onChange, onClose }: { chat: Ch
           <MenuItem icon={chat.archived ? <ArchiveRestore size={16} aria-hidden /> : <Archive size={16} aria-hidden />} onClick={() => pick({ archived: !chat.archived })}>
             {chat.archived ? "Desarquivar" : "Arquivar"}
           </MenuItem>
+          {onLock && (
+            <MenuItem
+              icon={chat.locked ? <LockKeyholeOpen size={16} aria-hidden /> : <LockKeyhole size={16} aria-hidden />}
+              onClick={() => {
+                onClose();
+                onLock();
+              }}
+            >
+              {chat.locked ? "Destrancar conversa" : "Trancar conversa"}
+            </MenuItem>
+          )}
           {chat.unread > 0 || chat.markedUnread ? (
             <MenuItem icon={<MailOpen size={16} aria-hidden />} onClick={() => pick({ markedUnread: false })}>
               Marcar como lida
@@ -224,14 +235,15 @@ export function ChatItemMenu({ chat, x, y, from, onChange, onClose }: { chat: Ch
               Adiar
             </SubmenuItem>
           )}
-          <SubmenuItem
+          {/* Trancada não usa IA. */}
+          {!chat.locked && <SubmenuItem
             icon={<AudioLines size={16} aria-hidden />}
             hint={chat.autoTranscribe === "on" ? "sempre" : chat.autoTranscribe === "off" ? "nunca" : "padrão"}
             onOpen={() => setView("transcribe")}
           >
             Transcrever áudios
-          </SubmenuItem>
-          {translateCfg && (
+          </SubmenuItem>}
+          {translateCfg && !chat.locked && (
             <>
           <SubmenuItem
             icon={<Languages size={16} aria-hidden />}
@@ -378,6 +390,7 @@ const SHORTCUTS: [string, string][] = [
   ["Alt + ↓ / Alt + ↑", "Próxima / conversa anterior da lista"],
   ["Ctrl + Enter", "Marcar como resolvida (fora do campo de mensagem)"],
   ["Ctrl + E", "Arquivar ou desarquivar a conversa aberta"],
+  ["Ctrl + Shift + L", "Bloquear o app (com senha definida em Configurações)"],
   ["Esc", "Fechar painel, cancelar resposta ou edição"],
   ["Botão direito / Shift + F10", "Organizar a conversa da lista: fixar, arquivar, silenciar, adiar"],
   ["/", "Respostas rápidas (no começo do campo)"],
@@ -415,6 +428,8 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
 /** Rascunho por conversa, só neste computador: sobrevive a trocar de conversa e reiniciar. */
 const draftCache = new Map<string, string>();
 const draftListeners = new Map<string, Set<() => void>>();
+/** Conversas trancadas: o rascunho delas vale só enquanto o app estiver aberto. */
+const memoryOnly = new Set<string>();
 export const drafts = {
   key: (jid: string) => `inbox:draft:${jid}`,
   get(jid: string): string {
@@ -433,13 +448,23 @@ export const drafts = {
     const value = text.trim() ? text : "";
     if (draftCache.get(jid) === value) return;
     draftCache.set(jid, value);
+    this.save(jid, value);
+    draftListeners.get(jid)?.forEach((fn) => fn());
+  },
+  save(jid: string, value: string) {
     try {
-      if (value) localStorage.setItem(this.key(jid), value);
+      if (value && !memoryOnly.has(jid)) localStorage.setItem(this.key(jid), value);
       else localStorage.removeItem(this.key(jid));
     } catch {
       // armazenamento indisponível: o rascunho vale só enquanto o app estiver aberto
     }
-    draftListeners.get(jid)?.forEach((fn) => fn());
+  },
+  /** Trancou ou destrancou: o rascunho sai do disco ou volta para ele. */
+  setLocked(jid: string, locked: boolean) {
+    const text = this.get(jid);
+    if (locked) memoryOnly.add(jid);
+    else memoryOnly.delete(jid);
+    this.save(jid, text);
   },
   subscribe(jid: string, fn: () => void) {
     let set = draftListeners.get(jid);

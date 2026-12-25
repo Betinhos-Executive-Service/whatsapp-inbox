@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 
+use inbox_core::Store;
 use inbox_core::inputs::{ChatLabels, QuickReplyIn};
 use inbox_core::js::{js_trim, now_ms};
 use inbox_core::types::{Chat, QuickReply};
@@ -15,6 +16,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::app::{Shared, data_media_dir};
 use crate::export::ExportFile;
 use crate::http::HttpError;
+use crate::routes::Ctx;
 use crate::media::{Loaded, NO_MEDIA, cache_media};
 use crate::schemas::OpenChat;
 
@@ -150,39 +152,50 @@ pub fn phone_digits(phone: &str) -> R<String> {
     Ok(digits)
 }
 
-pub async fn open_chat(app: &Shared, target: OpenChat) -> R<Chat> {
+/// Também a resposta para o número de uma conversa trancada: outra entregaria que ela existe.
+pub fn no_whatsapp() -> HttpError {
+    plain("Este número não tem WhatsApp. Confira o DDD e os dígitos.")
+}
+
+/// Conversa que "abrir conversa" quer, sem criar nada ainda.
+pub async fn open_target(app: &Shared, target: OpenChat) -> R<String> {
     match target {
         OpenChat::Phone(phone) => {
             connected(app)?;
             let jid = app.wa.check_number(&phone_digits(&phone)?).await?;
-            let Some(jid) = jid else { return Err(plain("Este número não tem WhatsApp. Confira o DDD e os dígitos.")) };
-            show_chat(app, &jid)
+            jid.ok_or_else(no_whatsapp)
         }
         OpenChat::Jid(jid) => {
-            let jid = if app.wa.enabled() { app.wa.conversation_of(&jid) } else { jid };
-            show_chat(app, &jid)
+            Ok(if app.wa.enabled() { app.wa.conversation_of(&jid) } else { jid })
         }
     }
 }
 
-pub async fn check_contact(app: &Shared, phone: &str) -> R<Value> {
+/// O número achado no WhatsApp; o de conversa trancada que quem pede não vê conta como não achado.
+pub(crate) fn visible(ctx: &Ctx, found: Option<String>) -> R<Option<String>> {
+    Ok(match found {
+        Some(jid) if !ctx.hides(&jid)? => Some(jid),
+        _ => None,
+    })
+}
+
+pub async fn check_contact(ctx: &Ctx, phone: &str) -> R<Value> {
+    let app = &ctx.app;
     connected(app)?;
-    let jid = app.wa.check_number(&phone_digits(phone)?).await?;
-    let saved = match &jid {
-        Some(j) => app.store.saved_name(j)?,
-        None => None,
-    };
+    let Some(jid) = visible(ctx, app.wa.check_number(&phone_digits(phone)?).await?)? else { return Ok(json!({ "jid": null, "savedName": null })) };
+    let saved = app.store.saved_name(&jid)?;
     Ok(json!({ "jid": jid, "savedName": saved }))
 }
 
 /// WhatsApp primeiro: se a conta recusar, nada muda aqui.
-pub async fn save_contact(app: &Shared, phone: &str, first_name: &str, last_name: Option<&str>) -> R<Value> {
+pub async fn save_contact(ctx: &Ctx, phone: &str, first_name: &str, last_name: Option<&str>) -> R<Value> {
+    let app = &ctx.app;
     let digits = phone_digits(phone)?;
     let first = js_trim(first_name).to_string();
     let last = last_name.map(|l| js_trim(l).to_string()).unwrap_or_default();
     let full = [first.clone(), last].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
     connected(app)?;
-    let Some(jid) = app.wa.check_number(&digits).await? else { return Err(plain("Este número não tem WhatsApp.")) };
+    let Some(jid) = visible(ctx, app.wa.check_number(&digits).await?)? else { return Err(no_whatsapp()) };
     app.wa.sync_contact(&jid, &full, &first).await?;
     app.store.set_names(&jid, &inbox_core::inputs::NamesIn { saved: Some(full.clone()), push: None })?;
     if let Some(chat) = chat_of(app, &jid)? {
@@ -429,6 +442,10 @@ pub fn merge_quick_replies(current: &[QuickReply], incoming: &[QuickReply]) -> (
 pub async fn save_settings(app: &Shared, s: crate::schemas::SettingsIn) -> R<()> {
     if let Some(prefs) = s.prefs {
         crate::prefs::save(&app.store, prefs)?;
+        // Sem a opção as rotas da câmera deixam de responder: ela não pode ficar ligada sem ter como desligar.
+        if !app.store.video_calls() {
+            app.wa.release_camera();
+        }
     }
     let st = &app.store;
     if let Some(k) = &s.jev {
@@ -492,14 +509,19 @@ pub(crate) async fn export_chat(app: &Shared, jid: &str, with_media: bool) -> R<
     Ok(out)
 }
 
-/// Cópia consistente do banco (`vacuum into`), lida e apagada em seguida.
-pub async fn backup(app: &Shared) -> R<Vec<u8>> {
+/// Cópia consistente do banco (`vacuum into`), lida e apagada em seguida. Com `hide_locked`, sem as trancadas.
+pub async fn backup(app: &Shared, hide_locked: bool) -> R<Vec<u8>> {
     let store = app.store.clone();
     let file = std::env::temp_dir().join(format!("whatsapp-inbox-backup-{}-{}.db", std::process::id(), now_ms()));
     let target = file.clone();
     let made = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let any_locked = store.any_locked()?;
         let conn = store.read();
         conn.execute("vacuum into ?1", [target.to_string_lossy().as_ref()])?;
+        drop(conn);
+        if hide_locked && any_locked {
+            Store::drop_locked_from(&target)?;
+        }
         Ok(())
     })
     .await

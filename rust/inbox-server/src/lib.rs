@@ -14,20 +14,26 @@ pub mod actions;
 pub mod ai;
 pub mod app;
 mod calls;
+pub mod camera;
+pub mod chat_lock;
 mod dlog;
 mod events;
 mod export;
 pub mod http;
 mod link_preview;
+pub mod lock;
 pub mod mcp;
 pub mod mcp_server;
 mod media;
 pub use media::KNOWN_EXT;
+mod pair;
+mod password;
 mod photos;
 pub mod prefs;
 pub mod routes;
 mod schemas;
 mod valid;
+mod video;
 mod voucher;
 mod zip;
 
@@ -47,6 +53,12 @@ pub struct Config {
     pub mcp_file: PathBuf,
     /// Áudio do aparelho para as chamadas de voz; `None` desliga as chamadas (`supported: false`).
     pub audio: Option<Arc<dyn inbox_core::call_audio::CallAudio>>,
+    /// Câmera do aparelho para a prévia, uma só para todas as contas do desktop; `None` = sem o recurso.
+    pub camera: Option<Arc<camera::Preview>>,
+    /// Bloqueio por senha, um só para todas as contas do desktop; `None` cria um na pasta de dados.
+    pub lock: Option<Arc<lock::AppLock>>,
+    /// Código das conversas trancadas, como o `lock`.
+    pub chat_lock: Option<Arc<chat_lock::ChatLock>>,
 }
 
 impl Config {
@@ -63,6 +75,9 @@ impl Config {
             dist_dir: std::env::var("DIST_DIR").map(PathBuf::from).unwrap_or_else(|_| root.join("dist")),
             wa_disabled: std::env::var("WA_DISABLED").as_deref() == Ok("1"),
             audio: None,
+            camera: None,
+            lock: None,
+            chat_lock: None,
         })
     }
 }
@@ -110,6 +125,11 @@ fn random_token() -> String {
 
 /// Abre o banco, escuta em 127.0.0.1 e devolve o servidor rodando em segundo plano (tarefas tokio).
 pub async fn start(config: Config) -> anyhow::Result<Running> {
+    start_with(config, None).await
+}
+
+/// `wa` troca o cliente do WhatsApp por um falso nos testes das rotas.
+async fn start_with(config: Config, wa: Option<Arc<dyn inbox_core::wa::WaClient>>) -> anyhow::Result<Running> {
     std::fs::create_dir_all(&config.data_dir)?;
     let db = config.data_dir.join("inbox.db");
     let store = Arc::new(Store::open(db.to_str().context("caminho do banco")?)?);
@@ -122,9 +142,11 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
     let port = listener.local_addr()?.port();
     let token = random_token();
     let (events, _) = broadcast::channel(1024);
-    let wa = app::make_wa(config.wa_disabled, &store, &config.data_dir, config.audio.clone());
+    let wa = wa.unwrap_or_else(|| app::make_wa(config.wa_disabled, &store, &config.data_dir, config.audio.clone(), config.camera.as_ref().map(|c| c.shared())));
     let mcp = Arc::new(ai::McpSetup { entry: config.mcp_entry.clone(), file: config.mcp_file.clone() });
-    let (ai, host) = ai::create(&store, &config.data_dir, &events, &wa, config.wa_disabled);
+    let lock = config.lock.clone().unwrap_or_else(|| lock::AppLock::open(config.data_dir.join(lock::FILE), lock::default_clock()));
+    let chat_lock = config.chat_lock.clone().unwrap_or_else(|| chat_lock::ChatLock::open(config.data_dir.join(chat_lock::FILE), lock::default_clock()));
+    let (ai, host) = ai::create(&store, &config.data_dir, &wa, config.wa_disabled);
     let state = Arc::new(app::AppState {
         store: store.clone(),
         port,
@@ -140,7 +162,12 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
         wa,
         data_dir: config.data_dir,
         events,
+        lock,
+        camera: config.camera,
+        chat_lock,
+        folder: Default::default(),
     });
+    state.lock.account_up(&state);
     host.bind(&state);
     // Eventos do WhatsApp, lembretes (a cada 30 s e já ao abrir) e a batida de 25 s do SSE.
     let tasks = events::start(&state);
@@ -207,6 +234,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
+mod group_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -215,7 +245,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_with_open_sse() {
         let dir = std::env::temp_dir().join(format!("inbox-shutdown-{}", std::process::id()));
-        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None };
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: None, chat_lock: None };
         let running = start(cfg).await.unwrap();
         let mut sse = tokio::net::TcpStream::connect(("127.0.0.1", running.port)).await.unwrap();
         sse.write_all(format!("GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", running.port).as_bytes()).await.unwrap();
@@ -234,7 +264,7 @@ mod tests {
         use inbox_core::inputs::{IncomingMessage, PendingDraftIn, PendingDraftMedia};
         let dir = std::env::temp_dir().join(format!("inbox-anexo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None };
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: None, chat_lock: None };
         let running = start(cfg).await.unwrap();
         let (jid, url_jid) = ("5511900000000@s.whatsapp.net", "5511900000000%40s.whatsapp.net");
         let cache = app::data_media_dir(&dir);
@@ -317,7 +347,7 @@ mod tests {
         let contract: serde_json::Value = serde_json::from_str(include_str!("../../../tests/api-contract.json")).unwrap();
         let dir = std::env::temp_dir().join(format!("inbox-contrato-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None };
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: None, chat_lock: None };
         let running = start(cfg).await.unwrap();
         let port = running.port;
         let (status, body) = call(port, "GET", "/api/state").await;
@@ -347,5 +377,36 @@ mod tests {
         running.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
         assert!(missing.is_empty(), "rotas do contrato que o servidor Rust não atende: {missing:?}");
+    }
+
+    /// Histórico de ligações: lê o banco mesmo com o WhatsApp desligado.
+    #[tokio::test]
+    async fn historico_de_ligacoes_pela_rota() {
+        let dir = std::env::temp_dir().join(format!("inbox-historico-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = inbox_core::Store::open(dir.join("inbox.db").to_str().unwrap()).unwrap();
+        let jid = "5521900000001@s.whatsapp.net";
+        for (id, at, text) in [("feita", 1000, "Chamada de voz · 9 s"), ("perdida", 2000, "Chamada de voz perdida")] {
+            let msg = inbox_core::inputs::IncomingMessage {
+                chat_jid: jid.into(), id: id.into(), at, text: text.into(), kind: "call".into(), raw_jid: jid.into(), from_me: id == "feita", ..Default::default()
+            };
+            store.add_message(&msg, true).unwrap();
+        }
+        drop(store);
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: None, chat_lock: None };
+        let running = start(cfg).await.unwrap();
+        let ids = async |path: &str| {
+            let (status, body) = call(running.port, "GET", path).await;
+            assert_eq!(status, 200, "{body}");
+            let page: serde_json::Value = serde_json::from_str(&body).unwrap();
+            page["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids("/api/calls/history").await, ["perdida", "feita"]);
+        assert_eq!(ids("/api/calls/history?missed=1").await, ["perdida"]);
+        assert_eq!(ids("/api/calls/history?before=2000:2").await, ["feita"]);
+        assert_eq!(call(running.port, "GET", "/api/calls/history?before=ontem").await.0, 400);
+        running.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

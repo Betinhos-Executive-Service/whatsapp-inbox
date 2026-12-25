@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, LoaderCircle, Mic, Pause, Pencil, Play, RefreshCw, Reply, Sparkles, Sticker, Trash2, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { api, mediaUrl, type AudioSummary, type Message, type OutgoingMedia } from "./api.ts";
+import { activity } from "./lock-state.ts";
 import { mediaPreview } from "./media-preview.ts";
 import { desktop } from "./desktop.ts";
 import { canEditImage } from "./image-editor/model.ts";
@@ -9,7 +10,7 @@ import { computeWaveform } from "./waveform.ts";
 import { ChatGallery } from "./gallery.tsx";
 import { ImageReady, ZoomableImage, type ZoomableImageHandle } from "./zoomable-image.tsx";
 import { useCrispSrcSet } from "./crisp-image.ts";
-import { animate, MOTION, motionOff, useExit, useLingerList } from "./motion.ts";
+import { animate, MOTION, motionOff, useExit, useLingerList, VIEWER_READY_WAIT } from "./motion.ts";
 import { exitAttrs, useClosing, useHeld, useLeaveInPlace, useReturnFocus } from "./exit.tsx";
 import { messageBody } from "./conversation.tsx";
 import { Button, Select } from "./ds/index.ts";
@@ -306,8 +307,6 @@ const closeOnBackdrop = (onClose: () => void) => (e: React.MouseEvent<HTMLDivEle
   if (t === e.currentTarget || t.classList.contains("zoomable") || t.classList.contains("viewer-shell__center")) onClose();
 };
 
-/** Imagem que demora mais que isto para ter tamanho entra sem crescer da miniatura (não espera a rede). */
-const READY_WAIT = 150;
 const REST = "translate(0px, 0px) scale(1)";
 
 /** Parte de `el` que aparece na janela, recortada pelos pais que rolam ou escondem o excesso. */
@@ -423,7 +422,7 @@ function useViewerMotion(panel: React.RefObject<HTMLElement | null>, id: string 
         return;
       }
       s.shown = true;
-      const thumb = performance.now() - s.t0 <= READY_WAIT ? findThumb(p, idRef.current, opener.current ?? null) : null;
+      const thumb = performance.now() - s.t0 <= VIEWER_READY_WAIT ? findThumb(p, idRef.current, opener.current ?? null) : null;
       if (thumb) {
         const fly = animate(b, [thumbPose(b, img, thumb), restPose(b, img)], MOTION.move);
         s.anim = fly;
@@ -813,6 +812,9 @@ export function Lightbox({ m, onClose }: { m: Message; onClose: () => void }) {
 /** Transcrição sob demanda (Groq) e resumo pela IA. Ficam em cache no app; aqui só na sessão. */
 const transcripts = new Map<string, string>();
 const summaries = new Map<string, AudioSummary>();
+export function forgetAudio(jid: string) {
+  for (const cache of [transcripts, summaries]) for (const key of cache.keys()) if (key.startsWith(`${jid}|`)) cache.delete(key);
+}
 const PRIORITY_LABEL = { alta: "Prioridade alta", media: "Prioridade média", baixa: "Prioridade baixa" } as const;
 const PRIORITY_BADGE = { alta: "badge--danger", media: "badge--warning", baixa: "badge--neutral" } as const;
 
@@ -925,7 +927,7 @@ function Transcript({ m }: { m: Message }) {
   if (text === null) {
     return (
       <div className="transcript-bar">
-        <Button variant="ghost" size="compact" onClick={() => void run("transcrever")} loading={busy !== null}>
+        <Button variant="ghost" size="compact" data-ai onClick={() => void run("transcrever")} loading={busy !== null}>
           {busy ? "Transcrevendo…" : "Transcrever"}
         </Button>
         {errorLine}
@@ -954,14 +956,15 @@ function Transcript({ m }: { m: Message }) {
                 {view === "resumo" ? "Ver transcrição" : "Ver resumo"}
               </Button>
               {!m.fromMe && (
-                <Button variant="ghost" size="compact" icon={<Reply size={14} aria-hidden />} onClick={() => window.dispatchEvent(new CustomEvent("inbox:suggest", { detail: { chatJid: m.chatJid } }))} title="Gerar um rascunho de resposta com base no áudio">
+                <Button data-ai variant="ghost" size="compact" icon={<Reply size={14} aria-hidden />} onClick={() => window.dispatchEvent(new CustomEvent("inbox:suggest", { detail: { chatJid: m.chatJid } }))} title="Gerar um rascunho de resposta com base no áudio">
                   Responder
                 </Button>
               )}
-              <Button variant="ghost" size="compact" icon={<RefreshCw size={14} aria-hidden />} onClick={() => void run("resumir", true)} disabled={busy !== null} aria-label="Gerar o resumo de novo" title="Gerar o resumo de novo" />
+              <Button data-ai variant="ghost" size="compact" icon={<RefreshCw size={14} aria-hidden />} onClick={() => void run("resumir", true)} disabled={busy !== null} aria-label="Gerar o resumo de novo" title="Gerar o resumo de novo" />
             </>
           ) : (
             <Button
+              data-ai
               variant="ghost"
               size="compact"
               icon={<Sparkles size={14} aria-hidden />}
@@ -1480,6 +1483,8 @@ export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Re
     const levels: number[] = Array(LEVEL_BARS).fill(0);
     const tick = () => {
       const s = sample();
+      // Falando, a pessoa não toca no teclado: sem isto o bloqueio automático perderia a gravação.
+      if (!paused) activity.note();
       if (s.level !== null) {
         levels.shift();
         levels.push(s.level);
@@ -1492,7 +1497,7 @@ export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Re
     tick();
     const timer = window.setInterval(tick, 66);
     return () => window.clearInterval(timer);
-  }, [sample, closing]);
+  }, [sample, closing, paused]);
   const transcribe = async () => {
     setTranscribing(true);
     try {

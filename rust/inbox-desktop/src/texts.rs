@@ -47,12 +47,12 @@ pub fn body(text: &str, seconds: Option<f64>, preview: bool) -> String {
     if out.chars().count() > MAX { format!("{}…", out.chars().take(MAX - 1).collect::<String>()) } else { out }
 }
 
-/// Só mensagem recebida, de conversa que não está arquivada nem silenciada (como o `notify` do
+/// Só mensagem recebida, de conversa que não está trancada (nem com a pasta aberta), arquivada nem silenciada (como o `notify` do
 /// `server/app.ts`): silenciada é `mutedUntil` (ms) no futuro; silêncio vencido volta a avisar.
 /// Aviso do sistema (`kind` "system": "X mudou a foto do grupo", "aguardando mensagem") não vira toast:
 /// o Node só avisava mensagem de gente, e o evento SSE não diz se o aviso é ao vivo.
 pub fn should_notify(chat: &Value, message: &Value, now: u64) -> bool {
-    message["fromMe"] != true && message["kind"].as_str() != Some("system") && chat["archived"] != true && !is_muted(chat, now as i64)
+    message["fromMe"] != true && message["kind"].as_str() != Some("system") && chat["archived"] != true && chat["locked"] != true && !is_muted(chat, now as i64)
 }
 
 pub fn is_urgent(chat: &Value) -> bool {
@@ -137,6 +137,7 @@ mod tests {
         assert!(!should_notify(&json!({"mutedUntil": now + 60_000}), &msg, now));
         assert!(!should_notify(&json!({"mutedUntil": 8_640_000_000_000_000_i64}), &msg, now));
         assert!(!should_notify(&json!({"archived": true}), &msg, now));
+        assert!(!should_notify(&json!({"locked": true}), &msg, now));
         assert!(!should_notify(&json!({}), &json!({"fromMe": true}), now));
     }
 

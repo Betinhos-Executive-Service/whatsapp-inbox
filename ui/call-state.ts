@@ -16,7 +16,27 @@ export type Call = {
   /** Epoch em ms de quando ficou `active`. */
   startedAt: number | null;
   endReason: CallEndReason | null;
+  /** Chamada de vídeo: há imagem do outro lado (ausente na de voz). */
+  video?: boolean;
+  /** O outro lado está com a câmera desligada. */
+  peerCameraOff?: boolean;
+  /** A própria câmera; ausente = desligada. */
+  camera?: "starting" | "on" | "unavailable";
+  /** Texto pronto para a tela, só com `unavailable`. */
+  cameraReason?: string;
+  /** Pedido de vídeo esperando resposta: `in` do outro lado, `out` meu. */
+  videoRequest?: "in" | "out";
 };
+
+export type Camera = { id: string; name: string };
+
+/** A câmera está ligada ou abrindo. */
+export const cameraLive = (call: Pick<Call, "camera">) => call.camera === "starting" || call.camera === "on";
+
+/** A que o servidor usa: a escolhida nesta chamada, senão a das Configurações, senão a primeira. */
+export function currentCamera(cameras: Camera[], chosen: string | null, preferred: string | null): string {
+  return (cameras.find((c) => c.id === chosen) ?? cameras.find((c) => c.id === preferred) ?? cameras[0])?.id ?? "";
+}
 
 export type CallDevice = { id: string; name: string };
 

@@ -12,7 +12,7 @@ Inbox local e leve para gerir e classificar as conversas do seu WhatsApp. Roda n
 - **Organizar:** fixar no topo, arquivar, silenciar notificações e adiar (some das abertas e volta sozinha na hora marcada). Rascunho guardado por conversa.
 - **Busca** em nomes, números e no texto de todo o histórico, sem acento; o resultado abre a conversa na mensagem.
 - **Atalhos:** `Ctrl+K` busca, `Alt+↓/↑` próxima/anterior conversa, `Ctrl+Enter` resolve, `?` mostra todos.
-- Conversas individuais e grupos; status, canais e comunidades ficam de fora. Ligações são atendidas no celular (o app só avisa), e mídia de visualização única só abre no celular.
+- Conversas individuais e grupos; status, canais e comunidades ficam de fora. No app Tauri dá para fazer e atender ligação de voz 1:1, ver o histórico em **Ligações** e usar **apertar para falar**; vídeo e ligação em grupo ficam no celular (no app antigo, Electron, toda ligação), e mídia de visualização única só abre no celular.
 
 ## Instalar e usar
 
@@ -26,6 +26,31 @@ Na primeira vez, leia o código QR pelo celular (WhatsApp › Aparelhos conectad
 - **Atualização:** o app verifica a cada 2 minutos e, quando sai versão nova no GitHub, mostra uma vez um aviso no canto com o que mudou em linguagem simples (e o botão **Ver versões** para o histórico). **Atualizar agora** baixa, fecha por alguns segundos e reabre na versão nova. As conversas e a conexão continuam.
 
 O Windows pode mostrar "O Windows protegeu o computador" na primeira instalação, porque o instalador não tem assinatura digital paga. Clique em **Mais informações › Executar assim mesmo**.
+
+## Bloqueio do app
+
+Em **Configurações › Bloqueio do app** (só no app Tauri) dá para pedir uma senha ao abrir, depois de um tempo parado ou com `Ctrl+Shift+L`. É uma tranca de tela: o banco não é cifrado e o Claude Code conectado continua lendo e enviando.
+
+Não há recuperação de senha. Quem esquecer fecha o app (na bandeja, **Sair**), apaga o arquivo `app-lock.json` da pasta do app e abre de novo, sem perder conversas nem contas. A pasta é `%APPDATA%\WhatsApp Inbox` no Windows e `~/.config/WhatsApp Inbox` no Linux.
+
+## Conversas trancadas
+
+Clique com o botão direito em uma conversa › **Trancar conversa** (só no app Tauri). Na primeira vez o app pede para definir um código, com pelo menos 6 caracteres, que vale para todas as contas. A conversa trancada some da lista, da busca, das favoritas, dos contatos, das não lidas, dos avisos do Windows, da IA e do Claude Code conectado, e só aparece em **Trancadas**, no topo da lista, com o código. Sair da pasta, recarregar ou bloquear o app tranca de novo. Trancar também recolhe os avisos do Windows desta conta e apaga as cópias temporárias de arquivos abertos, copiados ou lidos pelo Claude Code. Para destrancar, abra a pasta e use o mesmo menu.
+
+Apagar a conversa ou zerar o app não a destranca: se a pessoa voltar a escrever, ela volta trancada. Enquanto está trancada, chamada recebida dela não toca no app e lembrete dela não avisa. O texto que ficou por enviar vale só enquanto o app estiver aberto. O backup só a inclui, com nome e número, se for baixado com a pasta aberta.
+
+Limites conhecidos:
+
+- É uma tranca de tela: o banco não é cifrado, com a pasta aberta outro programa deste computador consegue ler a conversa pela API local, e o servidor Node antigo ignora a tranca.
+- Num grupo que não está trancado, a pessoa continua aparecendo como participante, sem foto e sem perfil.
+- Mensagem que chega por um identificador (LID) cujo número o app ainda não conhece aparece destrancada até o par ser descoberto.
+- Enquanto uma chamada de conversa trancada está tocando, outra chamada recebe "ocupado".
+- Não dá para trocar o código pelo app.
+- O total de gasto com IA continua somando o que a conversa gastou antes de ser trancada, sem dizer de quem é.
+- Em disco, `envios.log` e `conexao.log` citam números, e o arquivo da foto leva o número no nome.
+- O Claude Code só consulta o perfil de quem tem conversa no app (trancada ou inexistente, a resposta é a mesma).
+
+Não há recuperação de código. Quem esquecer ou quiser trocar o código fecha o app (na bandeja, **Sair**) e apaga o arquivo `chat-lock.json`, na mesma pasta do `app-lock.json`. As conversas continuam trancadas, e o próximo acesso a **Trancadas** define um código novo.
 
 ## Classificação (Jev ou DeepSeek)
 

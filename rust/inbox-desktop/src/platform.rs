@@ -24,6 +24,20 @@ pub fn http(timeout: Duration) -> ureq::Agent {
     )
 }
 
+/// Relógio do bloqueio automático: conta o tempo dormindo (computador que volta da suspensão já passou do tempo
+/// parado) e ignora a hora do sistema. Onde não dá para medir o sono, conta só o tempo acordado.
+pub fn sleep_aware_clock() -> inbox_server::lock::Clock {
+    if sleep_clocks().is_none() {
+        return inbox_server::lock::default_clock();
+    }
+    // Uma leitura que falhe repete a última, para o relógio nunca andar para trás.
+    let last = std::sync::atomic::AtomicU64::new(0);
+    std::sync::Arc::new(move || {
+        let now = sleep_clocks().map_or(0, |c| c.0);
+        last.fetch_max(now, std::sync::atomic::Ordering::SeqCst).max(now)
+    })
+}
+
 /// Dois relógios para saber se o computador dormiu: (tempo desde o boot contando a suspensão, tempo
 /// acordado), em ms. A diferença entre os dois só cresce com a suspensão; ajuste de hora (NTP, mudança
 /// manual) não mexe em nenhum dos dois, ao contrário do relógio de parede. `None` onde não dá para medir.

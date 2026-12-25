@@ -1,4 +1,6 @@
+import type { CallHistoryPage } from "./call-history-state.ts";
 import type { Call, CallsInfo } from "./call-state.ts";
+import type { LockStatus } from "./lock-state.ts";
 
 export type Status = "aberta" | "aguardando" | "resolvida";
 export type Priority = "alta" | "media" | "baixa";
@@ -51,6 +53,8 @@ export type Chat = {
   extraLabels: string[];
   pinnedAt: number | null;
   archived: boolean;
+  /** Trancada com código: só vem com a pasta Trancadas aberta. */
+  locked?: boolean;
   mutedUntil: number | null;
   snoozedUntil: number | null;
   /** Transcrição automática: null segue a opção global. */
@@ -68,6 +72,9 @@ export type Chat = {
   /** Resposta proposta por uma IA (Claude Code via MCP) à espera de você enviar, editar ou descartar. */
   pendingDraft: { text: string; hasMedia: boolean; source: string; createdAt: number } | null;
 };
+
+/** Conversas trancadas. `inUse`: mostra a entrada da pasta na lista (já há código, ou trancadas sem ele). */
+export type LockedStatus = { defined: boolean; inUse: boolean; open: boolean; retryAfterMs: number | null };
 
 export type PendingDraft = {
   text: string;
@@ -221,8 +228,12 @@ export type Profile = {
     meAdmin: boolean;
     /** Só admins mudam nome e descrição. */
     restrict: boolean;
+    /** Ausente no servidor Node: a tela esconde a seção. */
+    permissions?: GroupPermissions;
   } | null;
 };
+export type GroupWho = "all" | "admins";
+export type GroupPermissions = { editInfo: GroupWho; sendMessages: GroupWho; addMembers: GroupWho; approval: boolean };
 export type ParticipantAction = "add" | "remove" | "promote" | "demote";
 export type ParticipantResult = { jid: string; ok: boolean; reason: string | null };
 
@@ -244,7 +255,11 @@ export type Connection = {
   syncing?: boolean;
   /** Mensagens da fila offline recebidas até agora (ausente em servidor antigo). */
   received?: number;
+  /** O código de pareamento por número deixou de valer por aviso do WhatsApp. */
+  pairError?: string;
 };
+/** `key` é o `KeyboardEvent.code` da tecla. */
+export type PushToTalk = { enabled: boolean; key: string };
 export type Prefs = {
   notifyEnabled: boolean;
   notifySound: boolean;
@@ -266,6 +281,12 @@ export type Prefs = {
   useAiClassify: boolean;
   usePriority: boolean;
   usePersona: boolean;
+  /** Ausente em servidor sem o recurso (Node/Electron): a tela esconde a opção. */
+  pushToTalk?: PushToTalk;
+  /** Chamada de vídeo (experimental). Ausente em servidor sem o recurso. */
+  videoCalls?: boolean;
+  /** Câmera escolhida (`null` = a primeira). Só tem uso onde `GET /api/calls/cameras` existe. */
+  camera?: string | null;
 };
 export type AppState = {
   prefs: Prefs;
@@ -281,6 +302,9 @@ export type AppState = {
   labels: Label[];
 };
 
+/** Erro da API: `status` é o HTTP; `retryAfterMs` vem com senha errada no bloqueio do app. */
+export type ApiError = Error & { status?: number; retryAfterMs?: number };
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -294,7 +318,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw new Error("Sem comunicação com o WhatsApp Inbox. Confira se o app está aberto e tente de novo.");
   }
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error ?? `Falha na comunicação com o app (${res.status}).`);
+  if (!res.ok) throw Object.assign(new Error(data?.error ?? `Falha na comunicação com o app (${res.status}).`), { status: res.status, retryAfterMs: data?.retryAfterMs });
   return data as T;
 }
 
@@ -306,12 +330,37 @@ export const api = {
   state: () => request<AppState>("GET", "/api/state"),
   /** Chamadas de voz (só o servidor Rust): 404 no Node/Electron. */
   calls: () => request<CallsInfo>("GET", "/api/calls"),
-  startCall: (jid: string) => request<Call>("POST", `${chatPath(jid)}/call`, {}),
+  startCall: (jid: string, video = false) => request<Call>("POST", `${chatPath(jid)}/call`, video ? { video } : {}),
+  /** Liga (ou troca, com `id`) e desliga a própria câmera. */
+  setCallCamera: (callId: string, on: boolean, id?: string) => request<Call>("POST", `${callPath(callId)}/camera`, { on, ...(id && { id }) }),
+  /** Pede vídeo numa chamada de voz; com `accept`, aceita o pedido do outro lado. */
+  callVideo: (callId: string, accept = false) => request<Call>("POST", `${callPath(callId)}/video`, accept ? { accept } : {}),
   acceptCall: (id: string) => request<Call>("POST", `${callPath(id)}/accept`, {}),
   rejectCall: (id: string, message?: string) => request<Call>("POST", `${callPath(id)}/reject`, message ? { message } : {}),
   hangupCall: (id: string) => request<Call>("POST", `${callPath(id)}/hangup`, {}),
   muteCall: (id: string, muted: boolean) => request<Call>("POST", `${callPath(id)}/mute`, { muted }),
+  /** Câmeras do aparelho (só o app Rust no PC: 404 sem o recurso). */
+  cameras: () => request<{ cameras: { id: string; name: string }[] }>("GET", "/api/calls/cameras"),
+  /** Ligações de todas as conversas, mais recentes primeiro (só o servidor Rust: 404 no Node). */
+  callHistory: (missed = false, before?: string) =>
+    request<CallHistoryPage>("GET", `/api/calls/history?${new URLSearchParams({ ...(missed && { missed: "1" }), ...(before && { before }) })}`),
   setCallDevice: (id: string | null) => request<{ device: string | null }>("POST", "/api/calls/device", { id }),
+  /** Bloqueio do app (só o servidor Rust): 404 no Node/Electron. */
+  lock: () => request<LockStatus>("GET", "/api/lock"),
+  lockNow: () => request<LockStatus>("POST", "/api/lock/lock", {}),
+  unlock: (password: string) => request<LockStatus>("POST", "/api/lock/unlock", { password }),
+  lockActivity: () => request<LockStatus>("POST", "/api/lock/activity", {}),
+  /** Define a senha; se já há uma, troca (exige a atual). */
+  setLockPassword: (password: string, current: string) => request<LockStatus>("POST", "/api/lock/password", { password, current }),
+  removeLockPassword: (current: string) => request<LockStatus>("POST", "/api/lock/remove", { current }),
+  setAutoLock: (minutes: number) => request<LockStatus>("POST", "/api/lock/auto", { minutes }),
+  /** Conversas trancadas (só o servidor Rust): 404 no Node/Electron. Fechar também devolve o estado. */
+  locked: () => request<LockedStatus>("GET", "/api/locked"),
+  lockedChats: () => request<Chat[]>("GET", "/api/locked/chats"),
+  defineLockedCode: (code: string) => request<LockedStatus>("POST", "/api/locked/code", { code }),
+  openLocked: (code: string) => request<LockedStatus>("POST", "/api/locked/open", { code }),
+  closeLocked: () => request<LockedStatus>("POST", "/api/locked/close", {}),
+  lockChat: (jid: string, locked: boolean) => request<{ locked: boolean }>("POST", `${chatPath(jid)}/lock`, { locked }),
   chats: () => request<Chat[]>("GET", "/api/chats"),
   messages: (jid: string, before?: number) =>
     request<Message[]>("GET", `${chatPath(jid)}/messages${before ? `?before=${before}` : ""}`),
@@ -350,6 +399,10 @@ export const api = {
   updateParticipants: (jid: string, action: ParticipantAction, participants: string[]) =>
     request<ParticipantResult[]>("POST", `${chatPath(jid)}/participants`, { action, participants }),
   updateGroupInfo: (jid: string, info: { subject?: string; description?: string }) => request<Chat>("POST", `${chatPath(jid)}/group-info`, info),
+  /** Link de convite e permissões (só o servidor Rust). */
+  inviteLink: (jid: string) => request<{ link: string }>("GET", `${chatPath(jid)}/invite-link`),
+  resetInviteLink: (jid: string) => request<{ link: string }>("POST", `${chatPath(jid)}/invite-link/reset`, {}),
+  setGroupSettings: (jid: string, settings: Partial<GroupPermissions>) => request<{ ok: true }>("POST", `${chatPath(jid)}/group-settings`, settings),
   /** Foto do grupo: JPEG em base64 (já redimensionado) ou remoção. */
   setGroupPhoto: (jid: string, data: string) => request<{ ok: true }>("POST", `${chatPath(jid)}/photo`, { data }),
   removeGroupPhoto: (jid: string) => request<{ ok: true }>("DELETE", `${chatPath(jid)}/photo`, {}),
@@ -437,5 +490,9 @@ export const api = {
     request<AppState>("PUT", "/api/settings", s),
   logout: () => request<AppState>("POST", "/api/logout", {}),
   reconnect: () => request<AppState>("POST", "/api/reconnect", {}),
+  /** Conectar por número (só o servidor Rust): 404 no Node/Electron. */
+  pairSupported: () => request<{ supported: boolean }>("GET", "/api/pair-code"),
+  pairCode: (phone: string) => request<{ code: string; expiresIn: number }>("POST", "/api/pair-code", { phone }),
+  cancelPairCode: () => request<null>("DELETE", "/api/pair-code", {}),
   reset: (reconnect: boolean) => request<AppState>("POST", "/api/reset", { reconnect }),
 };

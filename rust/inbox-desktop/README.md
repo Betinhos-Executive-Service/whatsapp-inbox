@@ -29,6 +29,14 @@ Dados: mesma pasta do Electron (`<config>/WhatsApp Inbox`, `accounts.json` no me
 - Servidor MCP do Claude Code: o próprio executável com o argumento `mcp` (`INBOX_MCP_FILE` aponta para o `mcp.json` da pasta de dados), sem janela nem servidor HTTP. Só verificado no Linux.
 - Menus de edição por clique direito ficam com o menu nativo do WebView.
 
+## Janela flutuante do vídeo
+`src/float.rs` (janelas `video-*`, `capabilities/video.json`). Linux: no X11 o "sempre por cima" é um pedido ao gerenciador; no Wayland não é suportado (a janela abre e pode ficar atrás), e a posição pedida também é ignorada.
+
+Conhecido, a conferir no Windows:
+- Diálogo nativo do próprio Inbox (Anexar, Salvar como) tira o foco da janela principal e faz a flutuante aparecer.
+- Encerrar pela flutuante a fecha com o foco nela: o Windows pode então trazer o Inbox para a frente.
+- O Alt+Tab mostra a miniatura da flutuante com o vídeo do contato.
+
 ## Não verificado (só havia Linux)
 
 Bandeja e selo no Windows, iniciar com o Windows, instalador NSIS, notificações WinRT, instalação da atualização, lista de arquivos na área de transferência (CF_HDROP pela API), escritas no registro, flags do instalador Tauri, e a ponte `window.desktop` a partir da origem remota (permissão de comandos em `http://127.0.0.1:*`) ao vivo.

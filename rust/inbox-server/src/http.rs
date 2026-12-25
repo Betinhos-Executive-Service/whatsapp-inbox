@@ -15,7 +15,7 @@ use serde::Serialize;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
-use crate::app::Shared;
+use crate::app::{LOCKED_MARK, Shared};
 use crate::routes::{self, Ctx};
 
 #[derive(Debug)]
@@ -89,7 +89,7 @@ async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Response 
         let origin = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok());
         if given.is_none() {
             if let Some(origin) = origin {
-                if !allowed.iter().any(|h| origin == format!("http://{h}")) {
+                if !own_origin(origin, port) {
                     return HttpError::new(403, "Origem não permitida.").into_response();
                 }
             }
@@ -100,6 +100,11 @@ async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Response 
         }
     }
     next.run(req).await
+}
+
+/// `Origin` de uma página servida por esta conta.
+pub(crate) fn own_origin(origin: &str, port: u16) -> bool {
+    [format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}")].iter().any(|own| own == origin)
 }
 
 fn token_matches(given: &[u8], token: &[u8]) -> bool {
@@ -118,12 +123,19 @@ impl AsRef<[u8]> for SseChunk {
     }
 }
 
-/// `/api/events`: primeiro o estado, depois cada evento (SSE).
-pub fn events(app: &Shared) -> Response {
-    let first = format!("event: state\ndata: {}\n\n", serde_json::to_string(&app.public_state()).unwrap_or_default());
+/// `/api/events`: primeiro o estado e o bloqueio, depois cada evento (SSE). Com `only_lock` (tela de bloqueio)
+/// saem só os eventos `lock`: a página bloqueada não recebe conversa nenhuma. Com `mcp`, os de conversa trancada
+/// não saem nem com a pasta aberta.
+pub fn events(app: &Shared, only_lock: bool, mcp: bool) -> Response {
+    // Assina antes de ler o estado: um bloqueio que caia entre os dois não se perde.
     let rx = BroadcastStream::new(app.events.subscribe());
+    let state = if only_lock { String::new() } else { format!("event: state\ndata: {}\n\n", serde_json::to_string(&app.public_state()).unwrap_or_default()) };
+    let lock = app.lock.clone();
+    let lock_event = move || format!("event: lock\ndata: {}\n\n", serde_json::to_string(&lock.status()).unwrap_or_default());
+    let first = state + &lock_event();
     let stream = tokio_stream::once(Ok::<Bytes, Infallible>(Bytes::from(first)))
-        .chain(rx.filter_map(|m| m.ok().map(|s| Ok::<Bytes, Infallible>(Bytes::from_owner(SseChunk(s))))));
+        // Página lenta que perdeu eventos: um deles pode ter sido o bloqueio, então o estado dele vai de novo.
+        .chain(rx.map(move |m| m.unwrap_or_else(|_| lock_event().into())).filter(move |s| (!only_lock || s.starts_with("event: lock\n")) && !(mcp && s.starts_with(LOCKED_MARK))).map(|s| Ok(Bytes::from_owner(SseChunk(s)))));
     let mut res = Response::new(Body::from_stream(stream));
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
@@ -195,6 +207,8 @@ pub async fn static_file(app: &Shared, method: &Method, headers: &HeaderMap, pat
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type(&file)));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(if hashed { "public, max-age=31536000, immutable" } else { "no-cache" }));
     h.insert(header::ETAG, HeaderValue::from_str(&entry.etag).unwrap());
+    // Outro site não embute o app para induzir cliques (no botão Bloquear, por exemplo).
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
     if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(entry.etag.as_str()) {
         *res.status_mut() = StatusCode::NOT_MODIFIED;
         return Ok(res);
@@ -232,5 +246,10 @@ async fn dispatch(State(app): State<Shared>, req: Request) -> Response {
 }
 
 pub fn router(app: Shared) -> Router {
-    Router::new().fallback(dispatch).layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app)
+    Router::new()
+        .route("/api/calls/video", axum::routing::get(crate::video::open).fallback(dispatch))
+        .route("/api/calls/own-video", axum::routing::get(crate::video::open_own).fallback(dispatch))
+        .route("/api/calls/camera", axum::routing::get(crate::camera::open).fallback(dispatch))
+        .fallback(dispatch)
+        .layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app)
 }

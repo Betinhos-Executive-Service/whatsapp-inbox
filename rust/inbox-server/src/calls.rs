@@ -1,4 +1,4 @@
-//! Chamadas de voz: as rotas de `docs/features/chamadas-voz-video/contrato.md` (só o servidor Rust tem).
+//! Chamadas de voz e vídeo: as rotas de `docs/features/chamadas-voz-video/contrato.md` (só o servidor Rust tem).
 //! Sem WhatsApp conectado as ações dão 503, como as de envio; 409 se já há chamada; 400 em grupo.
 
 use inbox_core::calls::{Call, CallFailure};
@@ -12,13 +12,17 @@ use crate::routes::Ctx;
 use crate::schemas as sc;
 
 /// `GET /api/calls`: o que a interface usa para decidir se mostra Ligar e a faixa.
-pub fn info(app: &Shared) -> Value {
+pub fn info(ctx: &Ctx) -> Value {
+    let app = &ctx.app;
     if !supported(app) {
         return json!({ "supported": false, "current": Value::Null, "devices": [], "device": Value::Null });
     }
     let (devices, device) = app.wa.call_devices();
-    json!({ "supported": true, "current": app.wa.current_call(), "devices": devices, "device": device })
+    json!({ "supported": true, "current": app.wa.current_call().and_then(|c| app.call_view(&c, ctx.locked_hidden())), "devices": devices, "device": device })
 }
+
+/// Página do `GET /api/calls/history`. Lê só o banco: vale mesmo sem WhatsApp conectado.
+pub const HISTORY_PAGE: i64 = 50;
 
 fn supported(app: &Shared) -> bool {
     app.wa.enabled() && app.wa.calls_supported()
@@ -27,7 +31,7 @@ fn supported(app: &Shared) -> bool {
 /// Status HTTP de uma falha esperada de chamada.
 pub fn status_of(f: CallFailure) -> u16 {
     match f {
-        CallFailure::Busy => 409,
+        CallFailure::Busy | CallFailure::NotAnswered | CallFailure::NoVideo | CallFailure::RequestGone => 409,
         CallFailure::Group | CallFailure::InvalidJid => 400,
         CallFailure::NotFound => 404,
         CallFailure::Unsupported => 501,
@@ -70,39 +74,90 @@ fn not_group(jid: &str) -> R<()> {
     Ok(())
 }
 
+/// O MCP não tem as rotas da câmera.
+fn not_mcp(ctx: &Ctx) -> R<()> {
+    if ctx.from_mcp() { Err(HttpError::new(404, "Rota não encontrada.")) } else { Ok(()) }
+}
+
+/// O que liga a câmera: só a página pede, com a opção ligada e o app desbloqueado.
+fn camera_allowed(ctx: &Ctx) -> R<()> {
+    let app = &ctx.app;
+    not_mcp(ctx)?;
+    // O `guard` deixa passar escrita sem `Origin` (processo local): ela não liga a câmera.
+    if !crate::video::from_page(app, &ctx.headers) {
+        return Err(HttpError::new(403, "Origem não permitida."));
+    }
+    available(app)?;
+    if !app.store.video_calls() {
+        return Err(http(CallFailure::Unsupported));
+    }
+    if app.lock.locked() {
+        return Err(HttpError::new(423, "O app está bloqueado."));
+    }
+    ready(app)
+}
+
 /// `POST /api/chats/:jid/call`.
-pub async fn start(app: &Shared, jid: &str) -> ApiResult {
+pub async fn start(ctx: &mut Ctx, jid: &str) -> ApiResult {
+    let app = &ctx.app.clone();
+    let video = sc::call_start(&ctx.body().await?)?;
     not_group(jid)?;
-    ready(app)?;
+    if video { camera_allowed(ctx)? } else { ready(app)? }
     if app.wa.current_call().is_some() {
         return Err(http(CallFailure::Busy));
     }
-    json(&app.wa.start_call(jid).await.map_err(fail)?)
+    json(&app.wa.start_call(jid, video).await.map_err(fail)?)
 }
 
-/// `POST /api/calls/:id/{accept,reject,hangup,mute}`; `None` = verbo desconhecido.
+/// `POST /api/calls/:id/{accept,reject,hangup,mute,camera,video}`; `None` = verbo desconhecido.
 pub async fn act(ctx: &mut Ctx, id: &str, verb: &str) -> Option<ApiResult> {
-    if !matches!(verb, "accept" | "reject" | "hangup" | "mute") {
-        return None;
+    match verb {
+        "accept" | "reject" | "hangup" | "mute" => Some(run(ctx, id, verb).await),
+        "camera" | "video" => Some(picture(ctx, id, verb).await),
+        _ => None,
     }
-    Some(run(ctx, id, verb).await)
+}
+
+/// Câmera da chamada e pedido de vídeo.
+async fn picture(ctx: &mut Ctx, id: &str, verb: &str) -> ApiResult {
+    let body = ctx.body().await?;
+    let app = ctx.app.clone();
+    let call = if verb == "camera" {
+        let (on, device) = sc::call_camera(&body)?;
+        if on {
+            camera_allowed(ctx)?;
+        } else {
+            // Desligar vale sempre, mesmo com a opção desligada ou o app bloqueado.
+            not_mcp(ctx)?;
+            available(&app)?;
+        }
+        app.wa.call_camera(id, on, device.as_deref()).await
+    } else {
+        let accept = sc::call_video(&body)?;
+        camera_allowed(ctx)?;
+        app.wa.call_video_request(id, accept).await
+    }
+    .map_err(fail)?;
+    json(&app.call_view(&call, ctx.locked_hidden()))
 }
 
 async fn run(ctx: &mut Ctx, id: &str, verb: &str) -> ApiResult {
     let app = ctx.app.clone();
     let id = id.to_owned();
     // O corpo é validado antes de olhar a conexão: pedido malformado é 400 de qualquer jeito.
-    let (message, muted) = match verb {
+    let (message, flag) = match verb {
         "reject" => (sc::call_reject(&ctx.body().await?)?, false),
         "mute" => (None, sc::call_mute(&ctx.body().await?)?),
+        // Atendida de fora da tela ou com o app bloqueado, a de vídeo só recebe.
+        "accept" => (None, sc::call_accept(&ctx.body().await?)? && camera_allowed(ctx).is_ok()),
         _ => (None, false),
     };
     if verb == "hangup" { available(&app)? } else { ready(&app)? }
     let call: Call = match verb {
-        "accept" => app.wa.accept_call(&id).await,
+        "accept" => app.wa.accept_call(&id, flag).await,
         "reject" => app.wa.reject_call(&id).await,
         "hangup" => app.wa.hangup_call(&id).await,
-        _ => app.wa.mute_call(&id, muted).await,
+        _ => app.wa.mute_call(&id, flag).await,
     }
     .map_err(fail)?;
     if let Some(text) = message {
@@ -111,7 +166,7 @@ async fn run(ctx: &mut Ctx, id: &str, verb: &str) -> ApiResult {
             eprintln!("[chamadas] recusa sem mensagem enviada: {e}");
         }
     }
-    json(&call)
+    json(&app.call_view(&call, ctx.locked_hidden()))
 }
 
 /// `POST /api/calls/device`.

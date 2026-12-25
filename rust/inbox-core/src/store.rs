@@ -15,7 +15,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 use serde_json::{Map, Value};
 
 use crate::js::{fts_match, js_string, locale_cmp, locale_cmp_base, now_ms};
-use crate::schema::{CHAT_BASE_SELECT, CHAT_SELECT, COLUMNS, MESSAGE_COLUMNS, SCHEMA, SEARCH_SCHEMA};
+use crate::schema::{CHAT_BASE_SELECT, CHAT_SELECT, COLUMNS, MESSAGE_COLUMNS, NOT_LOCKED, SCHEMA, SEARCH_SCHEMA};
 use crate::types::*;
 
 pub const DELETED_TEXT: &str = "Mensagem apagada";
@@ -345,7 +345,7 @@ impl Store {
                     let conn = self.read();
                     for jid in &touched.jids {
                         c.rows.retain(|r| &r.jid != jid);
-                        if let Some(chat) = get_chat_on(&conn, jid)?.filter(|c| c.last_at > 0) {
+                        if let Some(chat) = get_chat_on(&conn, jid)?.filter(|c| c.last_at > 0 && !c.locked) {
                             c.rows.push(chat_row(&conn, &chat)?);
                         }
                     }
@@ -356,7 +356,7 @@ impl Store {
             }
         }
         let conn = self.read();
-        let mut stmt = conn.prepare_cached(&format!("{CHAT_BASE_SELECT} where c.last_at > 0 order by c.last_at desc limit ?"))?;
+        let mut stmt = conn.prepare_cached(&format!("{CHAT_BASE_SELECT} where c.last_at > 0 and c.jid not in (select jid from locked_jids) order by c.last_at desc limit ?"))?;
         let mut chats: Vec<Chat> = stmt.query_map([limit], to_chat)?.collect::<Result<_, _>>()?;
         let ai = self.ai_totals(&conn)?;
         fill_chat_extras(&conn, &ai, &mut chats)?;
@@ -395,11 +395,51 @@ impl Store {
 
     pub fn list_chats(&self, limit: i64) -> Result<Vec<Chat>> {
         let conn = self.read();
-        let mut stmt = conn.prepare_cached(&format!("{CHAT_BASE_SELECT} where c.last_at > 0 order by c.last_at desc limit ?"))?;
+        let mut stmt = conn.prepare_cached(&format!("{CHAT_BASE_SELECT} where c.last_at > 0 and c.jid not in (select jid from locked_jids) order by c.last_at desc limit ?"))?;
         let mut chats: Vec<Chat> = stmt.query_map([limit], to_chat)?.collect::<Result<_, _>>()?;
         let ai = self.ai_totals(&conn)?;
         fill_chat_extras(&conn, &ai, &mut chats)?;
         Ok(chats)
+    }
+
+    // ---- trancadas: toda consulta que atravessa conversas as deixa de fora; quem lê por jid confere `is_locked` antes.
+
+    pub fn list_locked_chats(&self) -> Result<Vec<Chat>> {
+        let conn = self.read();
+        let mut stmt = conn.prepare_cached(&format!("{CHAT_SELECT} where c.jid in (select jid from locked_jids) order by c.last_at desc"))?;
+        Ok(stmt.query_map([], to_chat)?.collect::<Result<_, _>>()?)
+    }
+
+    /// JIDs trancados, com os LIDs dos mesmos contatos; ficam mesmo sem a conversa no banco.
+    pub fn locked_jids(&self) -> Result<Vec<String>> {
+        let conn = self.read();
+        let mut stmt = conn.prepare_cached("select jid from locked_jids")?;
+        Ok(stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    }
+
+    pub fn any_locked(&self) -> Result<bool> {
+        let conn = self.read();
+        Ok(conn.prepare_cached("select 1 from locked_chats")?.exists([])?)
+    }
+
+    /// Vale também para o LID do contato, que aponta para a mesma conversa.
+    pub fn is_locked(&self, jid: &str) -> Result<bool> {
+        let conn = self.read();
+        Ok(conn.prepare_cached("select 1 from locked_jids where jid = ?")?.exists([jid])?)
+    }
+
+    pub fn set_locked(&self, jid: &str, locked: bool) -> Result<()> {
+        let w = self.write();
+        w.touch(jid);
+        let sql = if locked { "insert or ignore into locked_chats (jid) values (?)" } else { "delete from locked_chats where jid = ?" };
+        w.prepare_cached(sql)?.execute([jid])?;
+        Ok(())
+    }
+
+    /// Não lidas da conta, como a interface soma para o selo: arquivadas não entram.
+    pub fn unread_total(&self) -> Result<u32> {
+        let conn = self.read();
+        Ok(conn.prepare_cached("select coalesce(sum(unread), 0) from chats where last_at > 0 and unread > 0 and archived = 0 and jid not in (select jid from locked_jids)")?.query_row([], |r| r.get(0))?)
     }
 
     fn ai_totals(&self, conn: &Connection) -> Result<Arc<HashMap<String, AiUsageTotals>>> {
@@ -500,16 +540,16 @@ impl Store {
     pub fn search(&self, query: &str, limit: i64) -> Result<Vec<SearchHit>> {
         let Some(m) = fts_match(query) else { return Ok(vec![]) };
         let conn = self.read();
-        let mut stmt = conn.prepare_cached(
+        let mut stmt = conn.prepare_cached(&format!(
             // Ordena e corta antes; o trecho (caro) sai só para os que ficam. Mesmo resultado, ~2x mais rápido.
             "select t.chat_jid, t.id, t.at, t.from_me, snippet(messages_fts, 0, char(2), char(3), '…', 12)
              from (select m.rowid r, m.chat_jid, m.id, m.at, m.from_me
                    from messages_fts f join messages m on m.rowid = f.rowid
-                   where messages_fts match ?1 and m.deleted_at is null
+                   where messages_fts match ?1 and m.deleted_at is null and m.{NOT_LOCKED}
                    order by m.at desc, m.rowid desc limit ?2) t
              join messages_fts on messages_fts.rowid = t.r and messages_fts match ?1
              order by t.at desc, t.r desc",
-        )?;
+        ))?;
         let rows = stmt.query_map(params![m, limit], |r| {
             Ok(SearchHit {
                 chat_jid: r.get(0)?,
@@ -526,7 +566,7 @@ impl Store {
         let conn = self.read();
         let rows = query_rows(
             &conn,
-            &format!("select {MESSAGE_COLUMNS} from messages where starred = 1 and deleted_at is null order by at desc, rowid desc limit ?"),
+            &format!("select {MESSAGE_COLUMNS} from messages where starred = 1 and deleted_at is null and {NOT_LOCKED} order by at desc, rowid desc limit ?"),
             params![limit],
         )?;
         // Cada mensagem é decorada com as reações e votos da própria conversa.
@@ -538,12 +578,62 @@ impl Store {
         Ok(out)
     }
 
+    // ---- ligações
+
+    /// Histórico de ligações de todas as conversas, mais recentes primeiro. `before` é o `next` da página anterior,
+    /// já lido por `call_cursor`.
+    pub fn list_calls(&self, missed: bool, before: Option<(i64, i64)>, limit: i64) -> Result<CallHistoryPage> {
+        let (at, rowid) = before.unwrap_or((i64::MAX, i64::MAX));
+        let conn = self.read();
+        // Ligação de conversa trancada fica só dentro da conversa, mesmo com a pasta aberta.
+        let mut stmt = conn.prepare_cached(&format!(
+            "select m.chat_jid, m.id, m.at, m.from_me, m.extra, c.saved_name, c.push_name, m.rowid,
+                    m.from_me = 0 and coalesce(json_extract(m.info, '$.outgoing'), 0) = 0
+                        and coalesce(json_extract(m.info, '$.outcome') = 'missed', m.text like '%perdida') as missed
+             from (select rowid, *, case when json_valid(extra) then extra end as info from messages where kind = 'call') m
+             join chats c on c.jid = m.chat_jid
+             where m.deleted_at is null and m.{NOT_LOCKED} and (m.at < ?1 or (m.at = ?1 and m.rowid < ?2))
+               and (?3 = 0 or missed)
+             order by m.at desc, m.rowid desc limit ?4"
+        ))?;
+        let mut rows: Vec<(CallHistoryItem, i64)> = stmt
+            .query_map(params![at, rowid, missed as i64, limit + 1], |r| {
+                let chat_jid: String = r.get(0)?;
+                let at: i64 = r.get(2)?;
+                let info: Value = opt_str(r, 4)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+                let out = is_one(r, 3)? || info["outgoing"] == true;
+                let is_group = chat_jid.ends_with("@g.us");
+                let item = CallHistoryItem {
+                    name: display_name(&chat_jid, opt_str(r, 5)?, opt_str(r, 6)?),
+                    id: r.get(1)?,
+                    at,
+                    is_group,
+                    direction: if out { "out" } else { "in" },
+                    missed: r.get(8)?,
+                    outcome: info["outcome"].as_str().map(str::to_string),
+                    video: info["video"] == true,
+                    seconds: info["seconds"].as_i64(),
+                    chat_jid,
+                };
+                Ok((item, r.get(7)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        let next = if rows.len() as i64 > limit {
+            rows.truncate(limit as usize);
+            rows.last().map(|(i, rowid)| format!("{}:{rowid}", i.at))
+        } else {
+            None
+        };
+        Ok(CallHistoryPage { items: rows.into_iter().map(|(i, _)| i).collect(), next })
+    }
+
     // ---- contatos, etiquetas, configurações
 
     pub fn list_contacts(&self) -> Result<Vec<Contact>> {
         let conn = self.read();
         let mut stmt = conn.prepare_cached(
-            "select jid, saved_name from contacts where saved_name is not null and saved_name <> '' and jid like '%@s.whatsapp.net'",
+            "select jid, saved_name from contacts where saved_name is not null and saved_name <> '' and jid like '%@s.whatsapp.net'
+             and jid not in (select jid from locked_jids)",
         )?;
         let mut list: Vec<Contact> = stmt
             .query_map([], |r| {
@@ -581,6 +671,21 @@ impl Store {
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
         let conn = self.read();
         Ok(conn.prepare_cached("select value from settings where key = ?")?.query_row([key], |r| r.get(0)).optional()?)
+    }
+
+    fn pref(&self, key: &str) -> serde_json::Value {
+        let prefs = self.get_setting("prefs").ok().flatten().and_then(|p| serde_json::from_str::<serde_json::Value>(&p).ok());
+        prefs.map(|p| p[key].clone()).unwrap_or_default()
+    }
+
+    /// Preferência "Chamada de vídeo (experimental)": desligada por padrão.
+    pub fn video_calls(&self) -> bool {
+        self.pref("videoCalls") == true
+    }
+
+    /// Câmera escolhida em Configurações; `None` é a primeira do aparelho.
+    pub fn call_camera(&self) -> Option<String> {
+        self.pref("camera").as_str().map(String::from)
     }
 
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
@@ -696,6 +801,21 @@ pub(crate) fn non_empty(s: Option<String>) -> Option<String> {
     s.filter(|s| !s.is_empty())
 }
 
+/// Cursor `at:rowid` do histórico: ligações no mesmo milissegundo não se perdem entre páginas.
+pub fn call_cursor(s: &str) -> Option<(i64, i64)> {
+    let (at, rowid) = s.split_once(':')?;
+    Some((at.parse().ok()?, rowid.parse().ok()?))
+}
+
+/// Nome mostrado na tela: o salvo, o do próprio contato ou o número.
+fn display_name(jid: &str, saved: Option<String>, push: Option<String>) -> String {
+    non_empty(saved).or_else(|| non_empty(push)).unwrap_or_else(|| match phone_of(jid) {
+        Some(p) => format!("+{p}"),
+        None if jid.ends_with("@g.us") => "Grupo sem nome".into(),
+        None => "Contato sem número".into(),
+    })
+}
+
 /// Lê pela posição (ordem de `CHAT_SELECT`): buscar a coluna pelo nome custava ~2 ms na lista.
 pub fn to_chat(r: &Row) -> rusqlite::Result<Chat> {
     let jid: String = r.get(0)?;
@@ -703,11 +823,7 @@ pub fn to_chat(r: &Row) -> rusqlite::Result<Chat> {
     let is_group = jid.ends_with("@g.us");
     let saved_name = opt_str(r, 1)?;
     let push_name = opt_str(r, 2)?;
-    let name = non_empty(saved_name.clone()).or_else(|| non_empty(push_name)).unwrap_or_else(|| match &phone {
-        Some(p) => format!("+{p}"),
-        None if is_group => "Grupo sem nome".into(),
-        None => "Contato sem número".into(),
-    });
+    let name = display_name(&jid, saved_name.clone(), push_name);
     let ai = match opt_str(r, 10)? {
         None => None,
         Some(label) => {
@@ -765,6 +881,7 @@ pub fn to_chat(r: &Row) -> rusqlite::Result<Chat> {
         ephemeral,
         pins: parse_pins(opt_str(r, 27)?.as_deref()),
         pending_draft: parse_pending_draft(opt_str(r, 32)?.as_deref()),
+        locked: is_one(r, 35)?,
     })
 }
 
@@ -1216,7 +1333,7 @@ mod cache_tests {
             let mut n = 0;
             for step in 0..400 {
                 let jid = &jids[rng.next(jids.len() as u64) as usize];
-                match rng.next(11) {
+                match rng.next(12) {
                     0..=2 => {
                         n += 1;
                         // Poucos valores de `at`: muitos empates.
@@ -1243,6 +1360,7 @@ mod cache_tests {
                     9 => {
                         s.save_labels(&[LabelInput { name: format!("Etiqueta {}", rng.next(3)), description: "x".into(), wa_id: None }]).unwrap();
                     }
+                    10 => s.set_locked(jid, rng.next(2) == 0).unwrap(),
                     _ => {
                         s.set_setting("k", Some("v")).unwrap();
                     }
@@ -1299,6 +1417,224 @@ mod cache_tests {
         s.write().execute("update messages set text = 'x' where chat_jid = ?", [b]).unwrap();
         read(b);
         assert_eq!(calls.get(), 4);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn historico_de_ligacoes_ordena_filtra_e_pagina() {
+        let dir = std::env::temp_dir().join(format!("inbox-ligacoes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Store::open(dir.join("t.db").to_str().unwrap()).unwrap();
+        assert_eq!(s.list_calls(false, None, 10).unwrap(), CallHistoryPage { items: vec![], next: None });
+
+        let (ana, grupo) = ("5521900000001@s.whatsapp.net", "120363000000000001@g.us");
+        let call = |jid: &str, id: &str, at: i64, from_me: bool, extra: Option<&str>, text: &str| {
+            let mut m = msg(jid, id, at);
+            m.kind = "call".into();
+            m.from_me = from_me;
+            m.text = text.into();
+            m.extra = extra.map(String::from);
+            s.add_message(&m, true).unwrap();
+        };
+        let extra = |outcome: &str, seconds: &str| format!(r#"{{"type":"call","video":false,"outcome":"{outcome}","seconds":{seconds},"group":false,"outgoing":false}}"#);
+        call(ana, "feita", 1000, true, Some(&extra("connected", "65")), "Chamada de voz · 1 min");
+        call(ana, "perdida", 3000, false, Some(&extra("missed", "null")), "Chamada de voz perdida");
+        call(grupo, "antiga", 2000, false, None, "Chamada de voz em grupo perdida");
+        call(ana, "recebida", 3000, false, Some(&extra("connected", "9")), "Chamada de voz · 9 s");
+        call(ana, "nao-atendida", 4000, true, Some(&extra("missed", "null")), "Chamada de voz não atendida");
+        s.add_message(&msg(ana, "texto", 5000), true).unwrap();
+
+        let ids = |p: &CallHistoryPage| p.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+        let all = s.list_calls(false, None, 10).unwrap();
+        assert_eq!(ids(&all), ["nao-atendida", "recebida", "perdida", "antiga", "feita"]);
+        assert_eq!(all.next, None);
+        assert_eq!((all.items[0].direction, all.items[0].missed), ("out", false), "feita sem resposta não é perdida");
+        assert_eq!((all.items[4].direction, all.items[4].seconds), ("out", Some(65)));
+        assert_eq!((all.items[3].is_group, all.items[3].seconds, all.items[3].outcome.clone()), (true, None, None));
+        assert_eq!(all.items[1].name, "+5521900000001");
+        assert_eq!(ids(&s.list_calls(true, None, 10).unwrap()), ["perdida", "antiga"]);
+
+        // Páginas de 2 atravessam o empate em 3000 sem repetir nem pular.
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        loop {
+            let p = s.list_calls(false, cursor.as_deref().and_then(call_cursor), 2).unwrap();
+            seen.extend(ids(&p));
+            cursor = p.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(seen, ids(&all));
+        let p = s.list_calls(true, None, 1).unwrap();
+        assert_eq!(ids(&s.list_calls(true, p.next.as_deref().and_then(call_cursor), 1).unwrap()), ["antiga"]);
+
+        s.set_locked(ana, true).unwrap();
+        assert_eq!(ids(&s.list_calls(false, None, 10).unwrap()), ["antiga"], "ligação de trancada fica fora");
+        s.set_locked(ana, false).unwrap();
+        assert_eq!(ids(&s.list_calls(false, None, 10).unwrap()), ids(&all));
+    }
+
+    /// Todas as consultas que atravessam conversas, com uma trancada e outra não.
+    #[test]
+    fn trancada_fica_fora_de_todas_as_consultas() {
+        let (s, dir) = open("trancada");
+        let (hidden, shown) = ("5511900000001@s.whatsapp.net", "5511900000002@s.whatsapp.net");
+        s.save_labels(&[LabelInput { name: "Reserva".into(), description: "x".into(), wa_id: None }]).unwrap();
+        for (i, jid) in [hidden, shown].into_iter().enumerate() {
+            s.add_message(&msg(jid, "m1", 1000), true).unwrap();
+            let sticker = IncomingMessage { kind: "sticker".into(), media: Some(serde_json::json!({ "size": 10 + i, "mimetype": "image/webp" }).to_string()), ..msg(jid, "fig", 1001) };
+            s.add_message(&sticker, true).unwrap();
+            s.set_starred(jid, "m1", true).unwrap();
+            s.set_names(jid, &NamesIn { saved: Some(format!("Nome {i}")), push: None }).unwrap();
+            s.record_label_example(jid, "Reserva", None).unwrap();
+            s.write().execute("insert into ai_usage (at, provider, kind, chat_jid, model) values (?, 'jev', 'classificar', ?, 'x')", params![now_ms(), jid]).unwrap();
+        }
+        let seen = || {
+            let list: Vec<String> = s.list_chats(100).unwrap().into_iter().map(|c| c.jid).collect();
+            let json: Vec<Value> = serde_json::from_slice(&s.list_chats_json(100).unwrap()).unwrap();
+            assert_eq!(json.iter().map(|c| c["jid"].as_str().unwrap()).collect::<Vec<_>>(), list);
+            [
+                list.len(),
+                s.unread_total().unwrap() as usize,
+                s.search("oi", 10).unwrap().len(),
+                s.list_starred(10).unwrap().len(),
+                s.list_stickers(10).unwrap().len(),
+                s.list_contacts().unwrap().len(),
+                s.label_examples("outra", 10).unwrap().len(),
+                s.ai_usage_summary(None, 5.0, None).unwrap().top_chats.len(),
+            ]
+        };
+        assert_eq!(seen(), [2, 4, 4, 2, 2, 2, 2, 2]);
+        s.set_locked(hidden, true).unwrap();
+        assert_eq!(seen(), [1, 2, 2, 1, 1, 1, 1, 1]);
+        assert!(!String::from_utf8_lossy(&s.list_chats_json(100).unwrap()).contains(hidden));
+        assert!(s.is_locked(hidden).unwrap() && !s.is_locked(shown).unwrap());
+        assert_eq!(s.list_locked_chats().unwrap().iter().map(|c| c.jid.as_str()).collect::<Vec<_>>(), [hidden]);
+        // Mensagem nova, fixar e arquivar não destrancam.
+        s.add_message(&msg(hidden, "m2", 2000), true).unwrap();
+        s.update_chat(hidden, &ChatPatch { pinned: Some(true), archived: Some(true), ..Default::default() }, None).unwrap();
+        assert_eq!(seen(), [1, 2, 2, 1, 1, 1, 1, 1]);
+        s.update_chat(hidden, &ChatPatch { archived: Some(false), ..Default::default() }, None).unwrap();
+        s.set_locked(hidden, false).unwrap();
+        assert_eq!(seen(), [2, 5, 5, 2, 2, 2, 2, 2]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn juntar_o_lid_com_o_numero_nao_destranca() {
+        let (lid, pn) = ("77@lid", "5511900000001@s.whatsapp.net");
+        for locked in [lid, pn] {
+            let (s, dir) = open("lidtrancado");
+            s.add_message(&msg(lid, "a", 1000), true).unwrap();
+            s.add_message(&msg(pn, "b", 1001), true).unwrap();
+            s.set_locked(locked, true).unwrap();
+            assert!(s.map_lid(lid, pn).unwrap().unwrap().locked);
+            assert!(s.is_locked(pn).unwrap() && s.is_locked(lid).unwrap());
+            s.set_locked(pn, false).unwrap();
+            assert!(!s.any_locked().unwrap(), "destrancar não pode deixar marca no LID");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn lid_que_passa_a_outro_numero_leva_a_tranca() {
+        let (lid, old, new) = ("77@lid", "5511900000001@s.whatsapp.net", "5511900000002@s.whatsapp.net");
+        for locked in [true, false] {
+            let (s, dir) = open("trocanumero");
+            s.map_lid(lid, old).unwrap();
+            s.add_message(&msg(old, "a", 1000), true).unwrap();
+            // O número novo já tinha conversa: ela some da lista, e quem chama precisa saber.
+            s.add_message(&msg(new, "b", 1001), true).unwrap();
+            s.set_locked(old, locked).unwrap();
+            assert_eq!(s.map_lid(lid, new).unwrap().is_some(), locked);
+            for jid in [lid, old, new] {
+                assert_eq!(s.is_locked(jid).unwrap(), locked, "{jid}");
+            }
+            assert_eq!(s.list_chats(100).unwrap().len(), if locked { 0 } else { 2 });
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn apagar_ou_zerar_nao_destranca() {
+        let (lid, pn) = ("77@lid", "5511900000001@s.whatsapp.net");
+        let (s, dir) = open("apagada");
+        s.save_labels(&[LabelInput { name: "Reserva".into(), description: "x".into(), wa_id: None }]).unwrap();
+        s.map_lid(lid, pn).unwrap();
+        s.add_message(&msg(pn, "a", 1000), true).unwrap();
+        s.record_label_example(pn, "Reserva", None).unwrap();
+        s.write().execute("insert into ai_usage (at, provider, kind, chat_jid, model, cost_usd) values (?, 'jev', 'classificar', ?, 'x', 9)", params![now_ms(), pn]).unwrap();
+        s.set_locked(pn, true).unwrap();
+        let hidden = || {
+            assert!(s.is_locked(pn).unwrap() && s.is_locked(lid).unwrap() && s.any_locked().unwrap());
+            assert!(s.list_chats(100).unwrap().is_empty() && s.search("oi", 10).unwrap().is_empty());
+        };
+        s.delete_chat(pn).unwrap();
+        hidden();
+        // O que sobra sem a conversa também fica fora; o gasto continua na soma.
+        assert!(s.label_examples("outra", 10).unwrap().is_empty());
+        let usage = s.ai_usage_summary(None, 5.0, None).unwrap();
+        assert!(usage.top_chats.is_empty() && usage.totals.cost_usd == 9.0);
+        s.add_message(&msg(pn, "b", 2000), true).unwrap();
+        hidden();
+        assert_eq!(s.list_locked_chats().unwrap().len(), 1);
+        s.clear_conversations().unwrap();
+        s.add_message(&msg(pn, "c", 3000), true).unwrap();
+        hidden();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn exemplo_e_gasto_do_lid_seguem_a_conversa_trancada() {
+        let (lid, pn) = ("77@lid", "5511900000001@s.whatsapp.net");
+        // Só no LID, nos dois, e com a conversa do LID já apagada.
+        for (both, deleted) in [(false, false), (true, false), (true, true)] {
+            let (s, dir) = open("lidexemplo");
+            s.save_labels(&[LabelInput { name: "Reserva".into(), description: "x".into(), wa_id: None }]).unwrap();
+            s.add_message(&msg(lid, "a", 1000), true).unwrap();
+            if both {
+                s.add_message(&msg(pn, "b", 1001), true).unwrap();
+            }
+            s.record_label_example(lid, "Reserva", None).unwrap();
+            s.write().execute("insert into ai_usage (at, provider, kind, chat_jid, model) values (?, 'jev', 'classificar', ?, 'x')", params![now_ms(), lid]).unwrap();
+            assert_eq!(s.label_examples("outra", 10).unwrap().len(), 1);
+            s.set_locked(lid, true).unwrap();
+            if deleted {
+                s.delete_chat(lid).unwrap();
+            }
+            assert!(s.map_lid(lid, pn).unwrap().unwrap().locked);
+            assert!(s.label_examples("outra", 10).unwrap().is_empty() && s.ai_usage_summary(None, 5.0, None).unwrap().top_chats.is_empty());
+            for t in ["label_examples", "ai_usage"] {
+                let at: String = s.read().query_row(&format!("select chat_jid from {t}"), [], |r| r.get(0)).unwrap();
+                assert_eq!(at, pn, "{t}");
+            }
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn copia_sem_trancadas_nao_leva_nome_nem_numero() {
+        let (lid, pn) = ("987654321@lid", "5511900000001@s.whatsapp.net");
+        let (s, dir) = open("copia");
+        s.map_lid(lid, pn).unwrap();
+        for jid in [pn, lid] {
+            s.set_names(jid, &NamesIn { saved: Some("Fulana Secreta".into()), push: Some("Fulana Secreta".into()) }).unwrap();
+            s.set_photo(jid, Some("5511900000001.jpg"), None).unwrap();
+            s.set_setting(&format!("poll_lid:{jid}"), Some("1")).unwrap();
+        }
+        s.add_message(&msg(pn, "a", 1000), true).unwrap();
+        s.add_message(&msg("5511900000002@s.whatsapp.net", "b", 1000), true).unwrap();
+        s.set_locked(pn, true).unwrap();
+        let copy = dir.join("copia.db");
+        s.read().execute("vacuum into ?1", [copy.to_str().unwrap()]).unwrap();
+        Store::drop_locked_from(&copy).unwrap();
+        let bytes = std::fs::read(&copy).unwrap();
+        for text in ["Fulana Secreta", "5511900000001", "987654321"] {
+            assert!(!bytes.windows(text.len()).any(|w| w == text.as_bytes()), "{text}");
+        }
+        assert!(bytes.windows(13).any(|w| w == b"5511900000002"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

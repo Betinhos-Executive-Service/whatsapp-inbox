@@ -26,6 +26,9 @@ static DEFAULTS: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::
         "useAiClassify": true,
         "usePriority": true,
         "usePersona": true,
+        "pushToTalk": { "enabled": false, "key": "Space" },
+        "videoCalls": false,
+        "camera": null,
     });
     v.as_object().cloned().unwrap()
 });
@@ -49,6 +52,11 @@ fn valid_hhmm(v: &Value) -> bool {
     }
 }
 
+/// `KeyboardEvent.code` da tecla de apertar para falar. Esc e Tab ficam livres para a tela.
+fn valid_key(k: &str) -> bool {
+    !k.is_empty() && k.len() <= 40 && k.bytes().all(|b| b.is_ascii_alphanumeric()) && !matches!(k, "Escape" | "Tab")
+}
+
 /// Valor aceito para a chave (mesmas regras do zod de `prefsSchema`).
 pub fn valid(key: &str, v: &Value) -> bool {
     match key {
@@ -59,6 +67,8 @@ pub fn valid(key: &str, v: &Value) -> bool {
         "textSize" => matches!(v.as_str(), Some("small" | "normal" | "large")),
         "density" => matches!(v.as_str(), Some("comfortable" | "compact")),
         "corners" => matches!(v.as_str(), Some("rounded" | "square")),
+        "pushToTalk" => v["enabled"].is_boolean() && v["key"].as_str().is_some_and(valid_key) && v.as_object().is_some_and(|o| o.len() == 2),
+        "camera" => v.is_null() || v.as_str().is_some_and(|id| !id.is_empty() && id.len() <= 500),
         k if DEFAULTS.contains_key(k) => v.is_boolean(),
         _ => false,
     }
@@ -181,5 +191,38 @@ mod tests {
         }
         assert!(valid("reduceMotion", &json!(true)));
         assert!(!valid("reduceMotion", &json!("sim")));
+    }
+
+    #[test]
+    fn chamada_de_video_vem_desligada() {
+        let s = open("video");
+        assert!(read(&s)["videoCalls"] == false && !s.video_calls());
+        let patch = crate::schemas::settings(&json!({ "prefs": { "videoCalls": true } })).unwrap().prefs.unwrap();
+        save(&s, patch).unwrap();
+        assert!(read(&s)["videoCalls"] == true && s.video_calls());
+        assert!(crate::schemas::settings(&json!({ "prefs": { "videoCalls": "sim" } })).is_err());
+    }
+
+    #[test]
+    fn camera_escolhida_e_um_id_ou_nada() {
+        let s = open("camera");
+        assert!(read(&s)["camera"].is_null());
+        let patch = |v: Value| crate::schemas::settings(&json!({ "prefs": { "camera": v } }));
+        for good in [json!("/dev/video0"), json!(null)] {
+            save(&s, patch(good.clone()).unwrap().prefs.unwrap()).unwrap();
+            assert_eq!(read(&s)["camera"], good);
+        }
+        for bad in [json!(""), json!(3), json!("x".repeat(501))] {
+            assert!(patch(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn apertar_para_falar_vem_desligado_no_espaco() {
+        assert_eq!(defaults()["pushToTalk"], json!({ "enabled": false, "key": "Space" }));
+        assert!(valid("pushToTalk", &json!({ "enabled": true, "key": "ControlRight" })));
+        for bad in [json!(true), json!({ "enabled": true }), json!({ "enabled": "sim", "key": "Space" }), json!({ "enabled": true, "key": "Escape" }), json!({ "enabled": true, "key": "a b" })] {
+            assert!(!valid("pushToTalk", &bad), "{bad}");
+        }
     }
 }

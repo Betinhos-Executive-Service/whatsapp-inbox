@@ -401,6 +401,26 @@ pub fn group_info(v: &Value) -> V<inbox_core::wa::GroupInfo> {
     })
 }
 
+/// Permissões do grupo: só as enviadas mudam.
+pub fn group_settings(v: &Value) -> V<Vec<inbox_core::wa::GroupSetting>> {
+    use inbox_core::wa::{GroupSetting, GroupWho};
+    let o = object(v)?;
+    let who = |k: &str| -> V<Option<GroupWho>> { Ok(o.opt_enum(k, &["all", "admins"])?.map(|w| GroupWho::admins_if(w == "admins"))) };
+    let list: Vec<GroupSetting> = [
+        who("editInfo")?.map(GroupSetting::EditInfo),
+        who("sendMessages")?.map(GroupSetting::SendMessages),
+        who("addMembers")?.map(GroupSetting::AddMembers),
+        o.opt_bool("approval")?.map(GroupSetting::Approval),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if list.is_empty() {
+        return Err(bad("Nada para mudar."));
+    }
+    Ok(list)
+}
+
 pub fn delete(v: &Value) -> V<(String, String)> {
     let o = object(v)?;
     Ok((o.str("id", s().min(1).max(200))?, o.enumv("mode", &["everyone", "me"])?))
@@ -574,9 +594,17 @@ fn prefs_partial(v: &Value) -> V<serde_json::Map<String, Value>> {
             out.insert(k.into(), Value::String(t));
         }
     }
-    for k in ["reduceMotion", "useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona"] {
+    for k in ["reduceMotion", "useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona", "videoCalls"] {
         if let Some(b) = o.opt_bool(k)? {
             out.insert(k.into(), Value::Bool(b));
+        }
+    }
+    for k in ["pushToTalk", "camera"] {
+        if let Some(x) = o.raw(k) {
+            if !crate::prefs::valid(k, x) {
+                return Err(bad(format!("Invalid input: {k}")));
+            }
+            out.insert(k.into(), x.clone());
         }
     }
     Ok(out)
@@ -620,6 +648,27 @@ pub fn translate(v: &Value) -> V<(String, String)> {
 pub fn call_reject(v: &Value) -> V<Option<String>> {
     let o = object(v)?;
     o.opt_str("message", s().trim().min(1).max(1000))
+}
+
+/// Corpo de `POST /api/chats/:jid/call`: `{ video? }`.
+pub fn call_start(v: &Value) -> V<bool> {
+    Ok(object(v)?.opt_bool("video")?.unwrap_or(false))
+}
+
+/// Corpo de `POST /api/calls/:id/accept`: `{ camera? }`; sem ele, atende com a câmera.
+pub fn call_accept(v: &Value) -> V<bool> {
+    Ok(object(v)?.opt_bool("camera")?.unwrap_or(true))
+}
+
+/// Corpo de `POST /api/calls/:id/camera`: `{ on, id? }`.
+pub fn call_camera(v: &Value) -> V<(bool, Option<String>)> {
+    let o = object(v)?;
+    Ok((o.bool("on")?, o.opt_str("id", s().min(1).max(500))?))
+}
+
+/// Corpo de `POST /api/calls/:id/video`: `{ accept? }`; sem ele, pede vídeo.
+pub fn call_video(v: &Value) -> V<bool> {
+    Ok(object(v)?.opt_bool("accept")?.unwrap_or(false))
 }
 
 /// Corpo de `POST /api/calls/:id/mute`.

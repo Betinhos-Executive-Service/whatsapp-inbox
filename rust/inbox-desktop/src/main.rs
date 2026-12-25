@@ -6,6 +6,8 @@
 mod accounts;
 mod clipboard;
 mod files;
+mod float;
+mod float_rule;
 mod platform;
 mod policy;
 mod splash;
@@ -21,6 +23,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use accounts::{Account, MAX_ACCOUNTS, Registry};
+use inbox_server::chat_lock::{self, ChatLock};
+use inbox_server::lock::{self, AppLock};
 use inbox_server::{Config, Running, app::Shared};
 use serde_json::{Value, json};
 use tauri::image::Image;
@@ -69,8 +73,14 @@ struct Ctx {
     hidden: bool,
     wa_disabled: bool,
     registry: Mutex<Registry>,
+    /// Bloqueio por senha: um só para a janela inteira, com o arquivo na pasta do app (fora das contas).
+    lock: Arc<AppLock>,
+    /// Código das conversas trancadas, ao lado do arquivo do bloqueio.
+    chat_lock: Arc<ChatLock>,
     /// Uma gravação do `mcp.json` por vez: as contas sobem em paralelo.
     mcp_write: Mutex<()>,
+    /// Uma prévia de câmera por vez no app inteiro, não uma por conta.
+    camera: Arc<inbox_server::camera::Preview>,
     insts: Mutex<HashMap<String, Inst>>,
     counter: Mutex<UnreadCounter>,
     /// Linux: id do toast vivo de cada conversa (chave conta:jid), para a mensagem seguinte substituí-lo.
@@ -89,6 +99,7 @@ struct Ctx {
     tray_hint: AtomicBool,
     badge_draw: AtomicU64,
     updates: OnceLock<Arc<updates::Updates>>,
+    float: float::FloatWindow,
 }
 
 fn ctx(app: &AppHandle) -> Arc<Ctx> {
@@ -122,6 +133,21 @@ fn multiple(c: &Ctx) -> bool {
 
 fn active_id(c: &Ctx) -> String {
     c.registry.lock().unwrap().active.clone()
+}
+
+/// Conta na tela: a ativa. Bloqueado e com a ativa em falha ao iniciar, a primeira sem falha: só a página dela
+/// mostra a tela de bloqueio, e sem o trilho não haveria como sair da página de erro.
+fn shown_id(c: &Ctx) -> String {
+    let reg = c.registry.lock().unwrap().clone();
+    if !c.lock.locked() {
+        return reg.active;
+    }
+    let insts = c.insts.lock().unwrap();
+    let failed = |id: &str| insts.get(id).is_some_and(|i| i.error.is_some());
+    if !failed(&reg.active) {
+        return reg.active;
+    }
+    reg.accounts.iter().find(|a| !failed(&a.id)).map_or(reg.active, |a| a.id.clone())
 }
 
 fn show_window(app: &AppHandle) {
@@ -171,6 +197,9 @@ fn layout(app: &AppHandle) {
     let c = ctx(app);
     let background = !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false);
     let was_background = IN_BACKGROUND.swap(background, Ordering::SeqCst);
+    if background != was_background {
+        float::sync_soon(app, float::SETTLE);
+    }
     let views: Vec<tauri::Webview> = {
         let ids: Vec<String> = c.insts.lock().unwrap().keys().cloned().collect();
         ids.iter().filter_map(|id| app.get_webview(&label(id))).chain(app.get_webview("rail")).collect()
@@ -191,7 +220,8 @@ fn layout(app: &AppHandle) {
     }
     let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) else { return };
     let (width, height) = (size.width as f64 / scale, size.height as f64 / scale);
-    let rail = if multiple(&c) { RAIL_WIDTH } else { 0.0 };
+    // Bloqueado: só a tela de bloqueio na janela, sem os nomes das contas ao lado.
+    let rail = if multiple(&c) && !c.lock.locked() { RAIL_WIDTH } else { 0.0 };
     if let Some(r) = app.get_webview("rail") {
         if rail > 0.0 {
             let _ = r.set_position(LogicalPosition::new(0.0, 0.0));
@@ -201,7 +231,7 @@ fn layout(app: &AppHandle) {
             let _ = r.hide();
         }
     }
-    let active = active_id(&c);
+    let active = shown_id(&c);
     let ids: Vec<String> = c.insts.lock().unwrap().keys().cloned().collect();
     for id in ids {
         let Some(v) = app.get_webview(&label(&id)) else { continue };
@@ -332,13 +362,16 @@ fn nav_allowed(url: &url::Url, port: Option<u16>) -> bool {
 /// O wry passa os próprios argumentos ao navegador, e a variável WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 /// é ignorada; por isso os padrões do wry são repetidos aqui. Todas as páginas da janela precisam dos mesmos.
 fn with_devtools_port<R: tauri::Runtime>(b: WebviewBuilder<R>) -> WebviewBuilder<R> {
-    match std::env::var("INBOX_DEVTOOLS_PORT").ok().and_then(|p| p.parse::<u16>().ok()) {
-        Some(port) => b.additional_browser_args(&format!(
-            // Microfone falso: o teste de permissão de mídia precisa de um aparelho para o pedido chegar ao app.
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --use-fake-device-for-media-stream --remote-debugging-port={port}"
-        )),
+    match devtools_args() {
+        Some(args) => b.additional_browser_args(&args),
         None => b,
     }
+}
+
+fn devtools_args() -> Option<String> {
+    let port = std::env::var("INBOX_DEVTOOLS_PORT").ok().and_then(|p| p.parse::<u16>().ok())?;
+    // Microfone falso: o teste de permissão de mídia precisa de um aparelho para o pedido chegar ao app.
+    Some(format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --use-fake-device-for-media-stream --remote-debugging-port={port}"))
 }
 
 fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
@@ -455,6 +488,7 @@ fn download_to(url: &str, path: &Path) -> anyhow::Result<()> {
 async fn start_instance(app: AppHandle, account: Account) {
     let c = ctx(&app);
     let id = account.id.clone();
+    let unread_id = id.clone();
     c.insts.lock().unwrap().insert(
         id.clone(),
         Inst { account: account.clone(), running: None, state: None, origin: None, status: None, me: None, syncing: false, error: None, unread: 0 },
@@ -477,6 +511,9 @@ async fn start_instance(app: AppHandle, account: Account) {
         mcp_file,
         // Microfone e alto-falante do aparelho para as chamadas de voz.
         audio: Some(std::sync::Arc::new(inbox_audio::DeviceAudio::new())),
+        camera: Some(c.camera.clone()),
+        lock: Some(c.lock.clone()),
+        chat_lock: Some(c.chat_lock.clone()),
     };
     let mut started = inbox_server::start(cfg.clone()).await;
     // Qualquer falha na porta escolhida (ocupada, ou reservada pelo Windows/Hyper-V) cai para outra.
@@ -525,8 +562,16 @@ async fn start_instance(app: AppHandle, account: Account) {
                 loop {
                     match rx.recv().await {
                         Ok(raw) => handle_event(&app2, &id2, &raw),
-                        Err(RecvError::Lagged(_)) => continue,
-                        Err(RecvError::Closed) => break,
+                        // Entre os eventos perdidos pode estar o bloqueio: confere o trilho e a bandeja.
+                        Err(RecvError::Lagged(_)) => {
+                            layout(&app2);
+                            push_rail(&app2);
+                            float::sync_soon(&app2, Duration::ZERO);
+                        }
+                        Err(RecvError::Closed) => {
+                            float::sync_soon(&app2, Duration::ZERO);
+                            break;
+                        }
                     }
                 }
             });
@@ -547,6 +592,22 @@ async fn start_instance(app: AppHandle, account: Account) {
         }
     }
     push_rail(&app);
+    count_unread_while_locked(&app, &unread_id);
+}
+
+/// Bloqueado, a página não monta o app e não manda o total de não lidas: ele sai do banco, para o selo e a
+/// bandeja continuarem certos.
+fn count_unread_while_locked(app: &AppHandle, id: &str) {
+    let c = ctx(app);
+    if !c.lock.locked() {
+        return;
+    }
+    let Some(state) = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone()) else { return };
+    let Ok(total) = state.store.unread_total() else { return };
+    let changed = c.insts.lock().unwrap().get_mut(id).is_some_and(|i| std::mem::replace(&mut i.unread, total) != total);
+    if changed {
+        update_unread(app);
+    }
 }
 
 // ---- eventos do servidor (o que o Electron recebia pelos callbacks de `startApp`)
@@ -563,10 +624,31 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
     }
     let Ok(v) = serde_json::from_str::<Value>(data) else { return };
     let c = ctx(app);
+    // O que muda se a flutuante do vídeo deve existir. O que tira a imagem de vista a fecha sem esperar.
+    match name {
+        "lock" | "locked-folder" | "chat-hidden" => float::sync_soon(app, Duration::ZERO),
+        "call" | "state" => float::sync_soon(app, float::SETTLE),
+        _ => {}
+    }
+    if matches!(name, "message" | "chat" | "reload" | "lock") {
+        count_unread_while_locked(app, id);
+    }
     match name {
         "message" => notify(app, id, &v["chat"], &v["message"]),
         "call" => on_call(app, id, &v),
-        "reminder" => remind(app, id, &v["chat"], &v["reminder"]),
+        "lock" => {
+            layout(app);
+            push_rail(app);
+            if v["locked"] == true {
+                // Avisos de antes do bloqueio saem da Central de Ações: mostram nome e texto.
+                let (a, id) = (app.clone(), id.to_string());
+                tauri::async_runtime::spawn_blocking(move || {
+                    toast::remove(&id, None);
+                    call_again_locked(&a, &id);
+                });
+            }
+        }
+        "reminder" if v["chat"]["locked"] != true => remind(app, id, &v["chat"], &v["reminder"]),
         "connection" => {
             let was = {
                 let mut insts = c.insts.lock().unwrap();
@@ -585,6 +667,15 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
                 emit(app, id, "app:link", &Value::Null);
             }
             push_rail(app);
+        }
+        "chat-hidden" => {
+            clear_chat(app, id, v["jid"].as_str().unwrap_or(""));
+            let id = id.to_string();
+            tauri::async_runtime::spawn_blocking(move || {
+                // Todos os da conta: os de lembrete e de falha não se acham pela conversa, e os de antes de reabrir o app ninguém contou.
+                toast::remove(&id, None);
+                let _ = std::fs::remove_dir_all(media_dir(&id));
+            });
         }
         // Conversa lida (por aqui ou em outro aparelho): some o toast e a contagem recomeça.
         "chat" if v["unread"] == 0 => clear_chat(app, id, v["jid"].as_str().unwrap_or("")),
@@ -627,8 +718,13 @@ fn warn_duplicate(app: &AppHandle, id: &str) {
         insts.values().find(|o| o.account.id != id && o.status.as_deref() == Some("conectado") && o.me.as_deref().map(phone).as_deref() == Some(me.as_str())).map(|o| (me.clone(), o.account.name.clone(), this))
     };
     if let Some((me, other, this)) = found {
+        let text = if c.lock.locked() {
+            "O mesmo número está em duas contas e fica caindo. Desbloqueie o app e remova uma delas em Configurações → Conta e dados.".into()
+        } else {
+            format!("O número +{me} já está na conta \"{other}\".\n\nRemova a conta \"{this}\" ou conecte outro número nela; o mesmo número em duas contas fica caindo.")
+        };
         app.dialog()
-            .message(format!("O número +{me} já está na conta \"{other}\".\n\nRemova a conta \"{this}\" ou conecte outro número nela; o mesmo número em duas contas fica caindo."))
+            .message(text)
             .title(PRODUCT)
             .kind(MessageDialogKind::Warning)
             .show(|_| {});
@@ -639,6 +735,9 @@ fn warn_duplicate(app: &AppHandle, id: &str) {
 
 async fn add_new_account(app: AppHandle) {
     let c = ctx(&app);
+    if c.lock.locked() {
+        return show_window(&app);
+    }
     if c.registry.lock().unwrap().accounts.len() >= MAX_ACCOUNTS {
         app.dialog().message(format!("O limite é de {MAX_ACCOUNTS} contas.")).title(PRODUCT).show(|_| {});
         return;
@@ -707,6 +806,9 @@ fn rename_current(app: &AppHandle, id: &str, name: &str) {
 
 async fn remove_existing(app: AppHandle, id: String) {
     let c = ctx(&app);
+    if c.lock.locked() {
+        return;
+    }
     let (account, reg_len) = {
         let insts = c.insts.lock().unwrap();
         let Some(i) = insts.get(&id) else { return };
@@ -731,7 +833,8 @@ async fn remove_existing(app: AppHandle, id: String) {
     })
     .await
     .unwrap_or(false);
-    if !ok {
+    // O app pode ter bloqueado com a pergunta aberta.
+    if !ok || c.lock.locked() {
         return;
     }
     let cur = c.registry.lock().unwrap().clone();
@@ -739,6 +842,8 @@ async fn remove_existing(app: AppHandle, id: String) {
         persist(&c, next);
     }
     let removed = c.insts.lock().unwrap().remove(&id);
+    // Sem a conta, a chamada dela não tem mais flutuante.
+    float::sync_soon(&app, Duration::ZERO);
     if let Some(wv) = app.get_webview(&label(&id)) {
         let _ = wv.close();
     }
@@ -788,6 +893,12 @@ fn icon_path(c: &Ctx) -> PathBuf {
     path
 }
 
+/// Todo toast com dado de conversa passa por aqui no último instante: a espera pela foto pode terminar já com o app bloqueado.
+fn show_toast(c: &Ctx, t: toast::Toast, locked_title: &str, on_action: impl Fn(Action) + Send + 'static) -> Option<u32> {
+    let t = if c.lock.locked() { t.anonymous(locked_title, icon_path(c)) } else { t };
+    toast::show(t, on_action)
+}
+
 /// Com mais de uma conta, o toast diz de qual conta veio.
 fn with_account(c: &Ctx, id: &str, title: String) -> String {
     let name = c.insts.lock().unwrap().get(id).map(|i| i.account.name.clone()).unwrap_or_default();
@@ -808,6 +919,11 @@ fn in_quiet_hours(prefs: &Value) -> bool {
 fn prefs_of(c: &Ctx, id: &str) -> Option<Value> {
     let state = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone())?;
     Some(Value::Object(inbox_server::prefs::read(&state.store)))
+}
+
+/// Arquivos copiados ou abertos fora do app; trancar uma conversa apaga a pasta da conta.
+fn media_dir(id: &str) -> PathBuf {
+    std::env::temp_dir().join(PRODUCT).join(id)
 }
 
 fn clear_chat(app: &AppHandle, id: &str, jid: &str) {
@@ -854,6 +970,8 @@ fn post_json_within(origin: &str, path: &str, body: &Value, timeout: Duration) -
 fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: String) {
     let c = ctx(app);
     let (app2, id2, jid) = (app.clone(), id.to_string(), chat["jid"].as_str().unwrap_or("").to_string());
+    // Um por falha: o texto que não foi enviado não some com a falha seguinte.
+    let tag = format!("falha:{jid}:{}", now_ms());
     let t = toast::Toast {
         title: with_account(&c, id, title),
         body: detail.chars().take(180).collect(),
@@ -862,12 +980,12 @@ fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: Strin
         urgent: false,
         mark_read: false,
         reply: false,
-        chat: None,
+        chat: Some((id.to_string(), tag)),
         replace: None,
         call: false,
     };
     tauri::async_runtime::spawn_blocking(move || {
-        toast::show(t, move |_| open_chat(&app2, &id2, &jid));
+        show_toast(&ctx(&app2), t, "Não foi possível concluir uma ação", move |_| open_chat(&app2, &id2, &jid));
     });
 }
 
@@ -932,7 +1050,7 @@ fn notify(app: &AppHandle, id: &str, chat: &Value, message: &Value) {
     let win = app.get_window("main");
     // Com a conta na frente a mensagem já aparece na tela.
     if let Some(w) = &win {
-        if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && active_id(&c) == id {
+        if !c.lock.locked() && w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) && active_id(&c) == id {
             return;
         }
     }
@@ -970,8 +1088,10 @@ fn notify(app: &AppHandle, id: &str, chat: &Value, message: &Value) {
             }
             let t = toast::Toast { replace: c.toasts.lock().unwrap().get(&key).copied(), ..t };
             let (a3, i3, c3) = (app2.clone(), id2.clone(), chat2.clone());
-            let shown = toast::show(t, move |action| {
+            let shown = show_toast(&c, t, "Nova mensagem", move |action| {
                 let jid = c3["jid"].as_str().unwrap_or("").to_string();
+                // Toast de antes do bloqueio: os botões não agem, só trazem a tela de bloqueio.
+                let action = if ctx(&a3).lock.locked() { Action::Open } else { action };
                 match action {
                     // Accept/Reject só existem no toast de chamada; aqui nunca chegam.
                     Action::Open | Action::Accept | Action::Reject => open_chat(&a3, &i3, &jid),
@@ -1003,6 +1123,19 @@ fn call_toast_wanted(state: &str, direction: &str, visible: bool, minimized: boo
     state == "ringing" && direction == "in" && !(visible && !minimized && focused && active_here)
 }
 
+/// Bloqueou com uma chamada tocando: a faixa saiu da tela e o toast (com o nome) também. Volta o aviso sem nome.
+fn call_again_locked(app: &AppHandle, id: &str) {
+    let c = ctx(app);
+    let Some(state) = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone()) else { return };
+    let Some(call) = state.wa.current_call().map(|call| json!(call)).filter(|v| v["state"] == "ringing") else { return };
+    let call_id = call["id"].as_str().unwrap_or("");
+    let shown = c.call_toasts.lock().unwrap().remove(&format!("{id}:{call_id}"));
+    if let Some(n) = shown {
+        toast::close_call(id, call_id, n);
+    }
+    on_call(app, id, &call);
+}
+
 /// Evento `call`: mostra o toast com Atender/Recusar ao tocar; retira-o quando a chamada sai de `ringing`.
 fn on_call(app: &AppHandle, id: &str, call: &Value) {
     let c = ctx(app);
@@ -1020,6 +1153,11 @@ fn on_call(app: &AppHandle, id: &str, call: &Value) {
         }
         return;
     }
+    // Conversa trancada não avisa, nem com a pasta aberta: a chamada aparece só na faixa do app.
+    let server = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone());
+    if server.is_none_or(|s| s.store.is_locked(call["chatJid"].as_str().unwrap_or("")).unwrap_or(true)) {
+        return;
+    }
     let Some(prefs) = prefs_of(&c, id) else { return };
     if prefs["notifyEnabled"] != true {
         return;
@@ -1029,7 +1167,7 @@ fn on_call(app: &AppHandle, id: &str, call: &Value) {
         .as_ref()
         .map(|w| (w.is_visible().unwrap_or(false), w.is_minimized().unwrap_or(false), w.is_focused().unwrap_or(false)))
         .unwrap_or((false, false, false));
-    if !call_toast_wanted(state, call["direction"].as_str().unwrap_or(""), visible, minimized, focused, active_id(&c) == id) {
+    if !call_toast_wanted(state, call["direction"].as_str().unwrap_or(""), visible, minimized, focused && !c.lock.locked(), active_id(&c) == id) {
         return;
     }
     {
@@ -1058,7 +1196,8 @@ fn on_call(app: &AppHandle, id: &str, call: &Value) {
     let (app2, id2, chat_jid) = (app.clone(), id.to_string(), call["chatJid"].as_str().unwrap_or("").to_string());
     tauri::async_runtime::spawn_blocking(move || {
         let (a3, i3, cid3, jid3) = (app2.clone(), id2.clone(), call_id.clone(), chat_jid.clone());
-        let shown = toast::show(t, move |action| {
+        let shown = show_toast(&ctx(&app2), t, "Chamada de voz recebida", move |action| {
+            let action = if ctx(&a3).lock.locked() { Action::Open } else { action };
             let origin = ctx(&a3).insts.lock().unwrap().get(&i3).and_then(|i| i.origin.clone());
             let verb = match action {
                 Action::Accept => "accept",
@@ -1115,7 +1254,7 @@ fn remind(app: &AppHandle, id: &str, chat: &Value, reminder: &Value) {
         urgent: false,
         mark_read: false,
         reply: false,
-        chat: None,
+        chat: Some((id.to_string(), format!("lembrete:{}:{}", chat["jid"].as_str().unwrap_or(""), reminder["id"]))),
         replace: None,
         call: false,
     };
@@ -1124,7 +1263,7 @@ fn remind(app: &AppHandle, id: &str, chat: &Value, reminder: &Value) {
     tauri::async_runtime::spawn(async move {
         let t = toast::Toast { icon: Some(chat_icon(&ctx(&app2), state, &jid).await), ..t };
         tauri::async_runtime::spawn_blocking(move || {
-            toast::show(t, move |_| open_chat(&app2, &id2, &jid));
+            show_toast(&ctx(&app2), t, "Lembrete", move |_| open_chat(&app2, &id2, &jid));
         });
     });
 }
@@ -1201,7 +1340,8 @@ fn build_tray_menu(app: &AppHandle) {
     let unread: HashMap<String, u32> = c.insts.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.unread)).collect();
     let result = (|| -> tauri::Result<Menu<tauri::Wry>> {
         let mut m = MenuBuilder::new(app).item(&MenuItemBuilder::with_id("open", format!("Abrir {PRODUCT}")).build(app)?).separator();
-        if reg.accounts.len() > 1 {
+        // Bloqueado, a bandeja não mostra o nome das contas.
+        if reg.accounts.len() > 1 && !c.lock.locked() {
             for a in &reg.accounts {
                 let n = unread.get(&a.id).copied().unwrap_or(0);
                 let text = if n > 0 { format!("{} ({n})", a.name) } else { a.name.clone() };
@@ -1294,6 +1434,8 @@ fn save_window_state_soon(app: &AppHandle) {
 
 async fn quit(app: AppHandle) {
     ctx(&app).quitting.store(true, Ordering::SeqCst);
+    // A flutuante do vídeo some já: desligar as contas pode levar até 10 s.
+    float::sync_soon(&app, Duration::ZERO);
     save_window_state(&app);
     // Sair nunca fica preso a uma conta que não termina de desligar.
     let _ = tokio::time::timeout(Duration::from_secs(10), close_all(&app)).await;
@@ -1310,6 +1452,7 @@ fn apply_update(app: &AppHandle, path: PathBuf, version: String) {
         }
     };
     c.quitting.store(true, Ordering::SeqCst);
+    float::sync_soon(app, Duration::ZERO);
     save_window_state(app);
     // Popup animado desde já: o encerramento das contas pode levar vários segundos.
     splash::show_updating(app);
@@ -1392,9 +1535,30 @@ fn arg_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) -> Result<Value, String> {
     let c = ctx(&app);
     let wl = webview.label().to_string();
+    // A flutuante do vídeo só pede para voltar ou fechar.
+    if wl.starts_with(float::LABEL) {
+        if !matches!(channel.as_str(), "video:back" | "video:close") {
+            return Err("Canal desconhecido.".into());
+        }
+        let back = channel == "video:back";
+        let a = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            // Traz o Inbox antes de fechar: destruída a janela em foco, o Windows recusaria a troca.
+            if let Some(account) = float::account(&a, &wl).filter(|_| back) {
+                activate(&a, &account);
+                show_window(&a);
+            }
+            float::dismiss(&a, &wl);
+        });
+        return Ok(Value::Null);
+    }
+    if c.lock.locked() && !policy::allowed_while_locked(&channel) {
+        return Ok(Value::Null);
+    }
     if wl == "rail" {
         match channel.as_str() {
-            "rail:ready" => push_rail(&app),
+            // O selo pedido antes de o trilho carregar se perdeu: pede de novo.
+            "rail:ready" => update_unread(&app),
             "rail:select" => {
                 if let Some(id) = args.as_str() {
                     activate(&app, id);
@@ -1420,7 +1584,7 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
     let (origin, temp) = {
         let insts = c.insts.lock().unwrap();
         let Some(i) = insts.get(&id) else { return Err("Origem não autorizada.".into()) };
-        (i.origin.clone(), std::env::temp_dir().join(PRODUCT).join(&id))
+        (i.origin.clone(), media_dir(&id))
     };
     let updates = c.updates.get().cloned();
     let blocking = |f: Box<dyn FnOnce() -> Result<Value, String> + Send>| async move { tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())? };
@@ -1621,6 +1785,9 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
                 let _ = w.hide();
             }
             layout(&app2);
+            let states: Vec<Shared> = c.insts.lock().unwrap().values().filter_map(|i| i.state.clone()).collect();
+            states.iter().for_each(|s| s.close_folder());
+            float::sync_soon(&app2, float::SETTLE);
             if !c.tray_hint.swap(true, Ordering::SeqCst) {
                 let t = toast::Toast {
                     title: PRODUCT.into(),
@@ -1659,7 +1826,9 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
             if let Some(w) = app2.get_window("main") {
                 let _ = w.request_user_attention(None);
             }
+            float::sync_soon(&app2, float::SETTLE);
         }
+        WindowEvent::Focused(false) => float::sync_soon(&app2, float::SETTLE),
         _ => {}
     });
     Ok(())
@@ -1704,13 +1873,17 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
     std::fs::create_dir_all(&user_data)?;
     let registry = accounts::load(&user_data).map_err(|e| anyhow::anyhow!("Não foi possível ler as contas. {e}"))?;
     let hidden = std::env::args().any(|a| a == "--hidden");
+    let lock = AppLock::open(user_data.join(lock::FILE), platform::sleep_aware_clock());
     let c = Arc::new(Ctx {
         user_data: user_data.clone(),
         dist: find_dist(app),
         hidden,
         wa_disabled: std::env::var("WA_DISABLED").as_deref() == Ok("1"),
         registry: Mutex::new(registry.clone()),
+        lock,
+        chat_lock: ChatLock::open(user_data.join(chat_lock::FILE), platform::sleep_aware_clock()),
         mcp_write: Mutex::new(()),
+        camera: inbox_server::camera::Preview::new(Arc::new(inbox_camera::DeviceCamera), inbox_server::camera::PREVIEW_LIMIT, inbox_server::camera::PREVIEW_IDLE),
         insts: Mutex::new(HashMap::new()),
         counter: Mutex::new(UnreadCounter::default()),
         toasts: Mutex::new(HashMap::new()),
@@ -1722,6 +1895,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         tray_hint: AtomicBool::new(false),
         badge_draw: AtomicU64::new(0),
         updates: OnceLock::new(),
+        float: Default::default(),
     });
     app.manage(c.clone());
     let app2 = app.clone();
