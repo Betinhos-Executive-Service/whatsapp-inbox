@@ -26,6 +26,7 @@ static DEFAULTS: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::
         "useAiClassify": true,
         "usePriority": true,
         "usePersona": true,
+        "pushToTalk": { "enabled": false, "key": "Space" },
     });
     v.as_object().cloned().unwrap()
 });
@@ -49,6 +50,11 @@ fn valid_hhmm(v: &Value) -> bool {
     }
 }
 
+/// `KeyboardEvent.code` da tecla de apertar para falar. Esc e Tab ficam livres para a tela.
+fn valid_key(k: &str) -> bool {
+    !k.is_empty() && k.len() <= 40 && k.bytes().all(|b| b.is_ascii_alphanumeric()) && !matches!(k, "Escape" | "Tab")
+}
+
 /// Valor aceito para a chave (mesmas regras do zod de `prefsSchema`).
 pub fn valid(key: &str, v: &Value) -> bool {
     match key {
@@ -59,6 +65,7 @@ pub fn valid(key: &str, v: &Value) -> bool {
         "textSize" => matches!(v.as_str(), Some("small" | "normal" | "large")),
         "density" => matches!(v.as_str(), Some("comfortable" | "compact")),
         "corners" => matches!(v.as_str(), Some("rounded" | "square")),
+        "pushToTalk" => v["enabled"].is_boolean() && v["key"].as_str().is_some_and(valid_key) && v.as_object().is_some_and(|o| o.len() == 2),
         k if DEFAULTS.contains_key(k) => v.is_boolean(),
         _ => false,
     }
@@ -181,5 +188,14 @@ mod tests {
         }
         assert!(valid("reduceMotion", &json!(true)));
         assert!(!valid("reduceMotion", &json!("sim")));
+    }
+
+    #[test]
+    fn apertar_para_falar_vem_desligado_no_espaco() {
+        assert_eq!(defaults()["pushToTalk"], json!({ "enabled": false, "key": "Space" }));
+        assert!(valid("pushToTalk", &json!({ "enabled": true, "key": "ControlRight" })));
+        for bad in [json!(true), json!({ "enabled": true }), json!({ "enabled": "sim", "key": "Space" }), json!({ "enabled": true, "key": "Escape" }), json!({ "enabled": true, "key": "a b" })] {
+            assert!(!valid("pushToTalk", &bad), "{bad}");
+        }
     }
 }

@@ -14,7 +14,7 @@ import { phoneDigits } from "./location.ts";
 export type ContactTarget = { phone?: string; name?: string; savedName?: string | null };
 
 // Mesmo valor de `--bt-drawer-duration-enter` (a saída do painel dura o mesmo que a entrada).
-const DRAWER_OUT = 220;
+export const DRAWER_OUT = 220;
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Número só com dígitos para abrir conversa: o waid do WhatsApp ou o telefone do cartão. */

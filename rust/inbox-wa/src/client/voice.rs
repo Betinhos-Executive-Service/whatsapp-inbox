@@ -266,6 +266,12 @@ impl Inner {
                     let _ = handle.terminate().await;
                     return Ok(Call { state: CallPhase::Ended, end_reason: Some(EndReason::Hangup), ..connecting });
                 }
+                // Mudo pedido enquanto o `start()` corria (ainda sem handle): vale antes de a mídia subir.
+                if self.calls.current().is_some_and(|k| k.id == id && k.muted)
+                    && let Err(e) = handle.set_muted(true).await
+                {
+                    self.core.diag(format!("não consegui fechar o microfone ao atender: {e}"));
+                }
                 self.voice_watch(id.to_owned(), handle);
                 Ok(self.calls.current().filter(|k| k.id == id).unwrap_or(connecting))
             }
@@ -307,8 +313,12 @@ impl Inner {
 
     pub(super) async fn voice_mute(self: &Arc<Self>, id: &str, muted: bool) -> Result<Call> {
         self.ready()?;
-        let handle = self.calls.handle(id).ok_or(CallFailure::NotFound)?;
-        handle.set_muted(muted).await.map_err(|e| anyhow!("Não consegui mudar o microfone: {e}"))?;
+        match self.calls.handle(id) {
+            Some(handle) => handle.set_muted(muted).await.map_err(|e| anyhow!("Não consegui mudar o microfone: {e}"))?,
+            // Atendendo, o handle ainda não existe: o pedido fica na chamada e `voice_accept` o aplica.
+            None if self.calls.phase_of(id) == Some(CallPhase::Connecting) => {}
+            None => return Err(CallFailure::NotFound.into()),
+        }
         let call = self.calls.set_muted(id, muted).ok_or(CallFailure::NotFound)?;
         self.emit_call(&call);
         Ok(call)

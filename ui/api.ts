@@ -1,3 +1,4 @@
+import type { CallHistoryPage } from "./call-history-state.ts";
 import type { Call, CallsInfo } from "./call-state.ts";
 
 export type Status = "aberta" | "aguardando" | "resolvida";
@@ -245,6 +246,8 @@ export type Connection = {
   /** Mensagens da fila offline recebidas até agora (ausente em servidor antigo). */
   received?: number;
 };
+/** `key` é o `KeyboardEvent.code` da tecla. */
+export type PushToTalk = { enabled: boolean; key: string };
 export type Prefs = {
   notifyEnabled: boolean;
   notifySound: boolean;
@@ -266,6 +269,8 @@ export type Prefs = {
   useAiClassify: boolean;
   usePriority: boolean;
   usePersona: boolean;
+  /** Ausente em servidor sem o recurso (Node/Electron): a tela esconde a opção. */
+  pushToTalk?: PushToTalk;
 };
 export type AppState = {
   prefs: Prefs;
@@ -311,6 +316,9 @@ export const api = {
   rejectCall: (id: string, message?: string) => request<Call>("POST", `${callPath(id)}/reject`, message ? { message } : {}),
   hangupCall: (id: string) => request<Call>("POST", `${callPath(id)}/hangup`, {}),
   muteCall: (id: string, muted: boolean) => request<Call>("POST", `${callPath(id)}/mute`, { muted }),
+  /** Ligações de todas as conversas, mais recentes primeiro (só o servidor Rust: 404 no Node). */
+  callHistory: (missed = false, before?: string) =>
+    request<CallHistoryPage>("GET", `/api/calls/history?${new URLSearchParams({ ...(missed && { missed: "1" }), ...(before && { before }) })}`),
   setCallDevice: (id: string | null) => request<{ device: string | null }>("POST", "/api/calls/device", { id }),
   chats: () => request<Chat[]>("GET", "/api/chats"),
   messages: (jid: string, before?: number) =>

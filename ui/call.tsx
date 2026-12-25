@@ -1,13 +1,14 @@
 // Chamadas de voz na interface: hook de estado, faixa no topo e botões de "Ligar".
 // Só aparece quando o servidor anuncia o recurso (`GET /api/calls`); Node/Electron não tem (cenário 9).
 import { ChevronDown, Mic, MicOff, Phone, PhoneOff } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "./api.ts";
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { api, type PushToTalk } from "./api.ts";
 import { Avatar } from "./avatar.tsx";
 import {
   applyCallEvent, callName, canStartCall, ENDED_SHOW_MS, endReasonText, formatElapsed, QUICK_REJECT_MESSAGES,
   type Call, type CallDevice, type CallsInfo,
 } from "./call-state.ts";
+import { createMuteQueue, isTextField, keyLabel, PTT_OFF, pttKeyDown, pttMuted, pttReducer, worksWhileTyping } from "./ptt.ts";
 
 /** Evento enviado por main.tsx a cada `call` do SSE. */
 export const CALL_EVENT = "inbox:call";
@@ -26,10 +27,23 @@ export type CallController = {
   reject: (message?: string) => void;
   hangup: () => void;
   toggleMute: () => void;
+  /** Apertar para falar valendo nesta chamada; `null` = microfone como sempre. */
+  /** `typing`: o cursor está num campo de texto e a tecla escolhida só digita ali. */
+  talk: { key: string; pressed: boolean; manual: boolean; stuckOpen: boolean; typing: boolean } | null;
   pickDevice: (id: string | null) => void;
 };
 
-export function useCalls(): CallController {
+const onFocusChange = (changed: () => void) => {
+  document.addEventListener("focusin", changed);
+  document.addEventListener("focusout", changed);
+  return () => {
+    document.removeEventListener("focusin", changed);
+    document.removeEventListener("focusout", changed);
+  };
+};
+const inTextField = () => isTextField(document.activeElement as HTMLInputElement | null);
+
+export function useCalls(pushToTalk?: PushToTalk): CallController {
   const [info, setInfo] = useState<Omit<CallsInfo, "current">>({ supported: false, devices: [], device: null });
   const [call, setCall] = useState<Call | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -106,6 +120,76 @@ export function useCalls(): CallController {
     }
   }, [apply]);
 
+  // ---- apertar para falar (ver ptt.ts)
+  const [ptt, dispatch] = useReducer(pttReducer, PTT_OFF);
+  const talkKey = pushToTalk?.key ?? "Space";
+  const enabled = !!pushToTalk?.enabled;
+  useEffect(() => dispatch({ type: "sync", call: callRef.current, enabled }), [call?.id, call?.state, enabled]);
+
+  const queueMute = useMemo(
+    () =>
+      createMuteQueue(
+        async (callId, muted) => {
+          const updated = await api.muteCall(callId, muted);
+          dispatch({ type: "sent", muted, ok: true });
+          if (callRef.current?.id === updated.id) apply(updated);
+        },
+        // Antes de conectar a mídia o pedido pode não valer ainda: ele repete ao conectar.
+        (muted) => {
+          if (callRef.current?.state !== "active") return;
+          dispatch({ type: "sent", muted, ok: false });
+          setError(muted ? "Não consegui fechar o microfone." : "Não consegui abrir o microfone.");
+        },
+      ),
+    [apply],
+  );
+  const muted = pttMuted(ptt);
+  useEffect(() => {
+    if (ptt.callId) queueMute(ptt.callId, muted);
+  }, [ptt.callId, ptt.active, muted, queueMute]);
+
+  useEffect(() => {
+    if (!ptt.active) return;
+    // Só a tecla que foi engolida na descida é engolida na subida (um Espaço digitado fica como está).
+    let held = false;
+    const swallow = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const down = (e: KeyboardEvent) => {
+      const what = pttKeyDown(e, talkKey, isTextField(e.target as HTMLInputElement | null));
+      if (!what) return;
+      swallow(e);
+      held = true;
+      if (what === "press") dispatch({ type: "press" });
+    };
+    const release = () => dispatch({ type: "release" });
+    const up = (e: KeyboardEvent) => {
+      if (e.code !== talkKey) return;
+      if (held) swallow(e);
+      held = false;
+      release();
+    };
+    const hidden = () => document.hidden && release();
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", release);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", release);
+      document.removeEventListener("visibilitychange", hidden);
+      // Trocar a tecla no meio da fala fecha o microfone.
+      release();
+    };
+  }, [ptt.active, talkKey]);
+  const typing = useSyncExternalStore(onFocusChange, inTextField) && !worksWhileTyping(talkKey);
+  const talk = useMemo(
+    () => (ptt.callId === call?.id ? { key: talkKey, pressed: ptt.pressed, manual: ptt.manual, stuckOpen: ptt.stuckOpen, typing } : null),
+    [ptt, call?.id, talkKey, typing],
+  );
+
   const id = call?.id ?? "";
   // Estável: a lista e o cabeçalho só renderizam de novo quando o recurso ou a chamada em si mudam.
   const start = useCallback((jid: string) => void act(() => api.startCall(jid)), [act]);
@@ -115,7 +199,8 @@ export function useCalls(): CallController {
     accept: () => void act(() => api.acceptCall(id)),
     reject: (message) => void act(() => api.rejectCall(id, message)),
     hangup: () => void act(() => api.hangupCall(id)),
-    toggleMute: () => void act(() => api.muteCall(id, !callRef.current?.muted)),
+    toggleMute: () => (talk ? dispatch({ type: "toggleMute" }) : void act(() => api.muteCall(id, !callRef.current?.muted))),
+    talk,
     pickDevice: (deviceId) => {
       setBusy(true);
       setError(null);
@@ -124,7 +209,7 @@ export function useCalls(): CallController {
         .catch((e) => setError(e instanceof Error ? e.message : "Não consegui trocar o áudio."))
         .finally(() => setBusy(false));
     },
-  }), [info, call, leaving, busy, error, act, id, start]);
+  }), [info, call, leaving, busy, error, act, id, start, talk]);
 }
 
 /** O que a lista e o cabeçalho precisam saber para mostrar "Ligar". */
@@ -204,7 +289,7 @@ function QuickRejectMenu({ onPick, onClose, disabled }: { onPick: (text: string)
 
 /** Faixa no topo da janela. Empurra o app para baixo (grid), sem cobrir nada. */
 export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: (jid: string) => void }) {
-  const { call, busy, error } = ctl;
+  const { call, busy, error, talk } = ctl;
   const [menu, setMenu] = useState(false);
   // Estável: o menu registra os listeners e foca o 1º item uma vez, não a cada render da faixa.
   const closeMenu = useCallback(() => setMenu(false), []);
@@ -216,6 +301,8 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
   const incoming = call.state === "ringing";
   const ended = call.state === "ended";
   const dialing = call.state === "calling" || call.state === "connecting";
+  // Com apertar para falar o microfone vive fechado: o botão mostra só a trava manual.
+  const micLocked = talk ? talk.manual : !!call.muted;
   const tone = incoming ? "incoming" : ended ? "ended" : "live";
   const name = (
     <button type="button" className="call-bar__name" onClick={() => onOpenChat(call.chatJid)} title="Abrir a conversa">{label}</button>
@@ -234,6 +321,12 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
         {ended && <>{label} <span className="call-bar__muted">· {endReasonText(call.endReason)}</span></>}
       </span>
       {call.state === "active" && <Elapsed startedAt={call.startedAt} />}
+      {call.state === "active" && talk && (talk.stuckOpen || !talk.manual) && (
+        // Sem aria-live: anunciar a cada aperto falaria por cima de quem está na chamada.
+        <span className={`call-bar__talk${talk.pressed || talk.stuckOpen ? " call-bar__talk--on" : ""}`} aria-live="off">
+          {talk.stuckOpen ? <><Mic size={13} aria-hidden /> Microfone aberto</> : talk.pressed ? <><Mic size={13} aria-hidden /> Falando</> : talk.typing ? "Clique fora do campo para falar" : `Segure ${keyLabel(talk.key)} para falar`}
+        </span>
+      )}
       {error && <span className="call-bar__error" role="alert">{error}</span>}
       <span className="call-bar__actions">
         {incoming && (
@@ -257,8 +350,8 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
         )}
         {call.state === "active" && (
           <>
-            <button type="button" className="call-pill call-pill--glass" aria-pressed={call.muted} disabled={busy} onClick={ctl.toggleMute}>
-              {call.muted ? <MicOff size={15} aria-hidden /> : <Mic size={15} aria-hidden />} {call.muted ? "Mudo ligado" : "Mudo"}
+            <button type="button" className="call-pill call-pill--glass" aria-pressed={micLocked} disabled={busy} onClick={ctl.toggleMute}>
+              {micLocked ? <MicOff size={15} aria-hidden /> : <Mic size={15} aria-hidden />} {micLocked ? "Mudo ligado" : "Mudo"}
             </button>
             {ctl.devices.length > 0 && (
               <label className="call-pill call-pill--glass call-pill--select">

@@ -1,8 +1,8 @@
 import { EASE_OUT, SWAP_IN, useLinger, usePulse } from "./motion.ts";
 import { exitAttrs } from "./exit.tsx";
-import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
+import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Phone, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type QuickReply, type Theme, type UiStyle, type Accent, type TextSize, type Density, type Corners } from "./api.ts";
+import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type PushToTalk, type QuickReply, type Theme, type UiStyle, type Accent, type TextSize, type Density, type Corners } from "./api.ts";
 import { desktop, useAccount, type ReleaseInfo, type UpdateState } from "./desktop.ts";
 import { publishAi, useAiStatus } from "./ai-state.ts";
 import { ClaudeOptionsPanel, DeepSeekOptionsPanel, JevContextField } from "./ai-options.tsx";
@@ -11,6 +11,7 @@ import { Button, buttonClassName, Checkbox, Field, Input, Radio, SegmentedContro
 import { AiUsagePanel } from "./ai-usage.tsx";
 import { languageLabel } from "./organize.tsx";
 import { releaseChanges } from "./update.tsx";
+import { canBeTalkKey, keyLabel } from "./ptt.ts";
 
 type Props = {
   open: boolean;
@@ -22,11 +23,12 @@ type Props = {
   notify: (kind: "error" | "success", text: string) => void;
 };
 
-export type Tab = "geral" | "aparencia" | "notificacoes" | "ia" | "gastos" | "etiquetas" | "respostas" | "conta";
+export type Tab = "geral" | "aparencia" | "notificacoes" | "chamadas" | "ia" | "gastos" | "etiquetas" | "respostas" | "conta";
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "geral", label: "Geral", icon: <Settings2 size={16} aria-hidden /> },
   { id: "aparencia", label: "Aparência", icon: <Palette size={16} aria-hidden /> },
   { id: "notificacoes", label: "Notificações", icon: <Bell size={16} aria-hidden /> },
+  { id: "chamadas", label: "Chamadas", icon: <Phone size={16} aria-hidden /> },
   { id: "ia", label: "IA", icon: <KeyRound size={16} aria-hidden /> },
   { id: "gastos", label: "Gastos com IA", icon: <ChartColumn size={16} aria-hidden /> },
   { id: "etiquetas", label: "Etiquetas", icon: <Tags size={16} aria-hidden /> },
@@ -69,13 +71,52 @@ const sameLabels = (a: Label[], b: Label[]) =>
   a.length === b.length && a.every((l, i) => l.name === b[i].name && l.description === b[i].description);
 const sameQuick = (a: QuickReply[], b: QuickReply[]) =>
   a.length === b.length && a.every((q, i) => q.shortcut === b[i].shortcut && q.text === b[i].text);
-const samePrefs = (a: Prefs, b: Prefs) => (Object.keys(a) as (keyof Prefs)[]).every((k) => a[k] === b[k]);
+const samePrefs = (a: Prefs, b: Prefs) => (Object.keys(a) as (keyof Prefs)[]).every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]));
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href]';
 
 function Toggle({ checked, onChange, label, hint, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string; disabled?: boolean }) {
   return (
     <Checkbox checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} label={label} description={hint || undefined} />
+  );
+}
+
+/** Apertar para falar: liga/desliga e a tecla, escolhida apertando a própria tecla. */
+function CallsPanel({ value, onChange }: { value: PushToTalk; onChange: (v: PushToTalk) => void }) {
+  const [capturing, setCapturing] = useState(false);
+  useEffect(() => {
+    if (!capturing) return;
+    // Na fase de captura da janela: o Esc daqui não chega ao "fechar Configurações".
+    const take = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Tab") return setCapturing(false);
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      if (canBeTalkKey(e.code)) onChange({ ...value, key: e.code });
+      else if (e.code !== "Escape") return;
+      setCapturing(false);
+    };
+    window.addEventListener("keydown", take, true);
+    return () => window.removeEventListener("keydown", take, true);
+  }, [capturing, value, onChange]);
+  return (
+    <section className="surface stack">
+      <h3 className="eyebrow">Microfone</h3>
+      <Toggle
+        checked={value.enabled}
+        onChange={(enabled) => onChange({ ...value, enabled })}
+        label="Apertar para falar"
+        hint="O microfone só abre com a tecla pressionada."
+      />
+      <div className="cluster">
+        <span>
+          Tecla: <kbd>{keyLabel(value.key)}</kbd>
+        </span>
+        <Button variant="secondary" size="compact" disabled={!value.enabled} onClick={() => setCapturing(true)} onBlur={() => setCapturing(false)}>
+          {capturing ? "Aperte a tecla… (Esc cancela)" : "Trocar tecla"}
+        </Button>
+      </div>
+    </section>
   );
 }
 
@@ -779,7 +820,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
 
         <div className="settings-layout">
         <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Seções das configurações">
-          {TABS.map((t) => (
+          {TABS.filter((t) => t.id !== "chamadas" || prefs.pushToTalk).map((t) => (
             <button
               key={t.id}
               role="tab"
@@ -992,6 +1033,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
               )}
             </section>
           )}
+
+          {tab === "chamadas" && prefs.pushToTalk && <CallsPanel value={prefs.pushToTalk} onChange={(v) => setPref("pushToTalk", v)} />}
 
           {tab === "ia" && (
             <section className="surface stack">

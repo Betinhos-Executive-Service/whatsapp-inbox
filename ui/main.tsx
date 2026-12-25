@@ -48,6 +48,7 @@ import {
   UserRoundPlus,
   PencilLine,
   RefreshCw,
+  Phone,
 } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -58,6 +59,7 @@ import { ChatItemMenu, drafts, isMuted, useDraft, isSnoozed, MessageHits, Shortc
 import { Avatar, refreshAvatars } from "./avatar.tsx";
 import { mergeChats } from "./chat-list.ts";
 import { CALL_EVENT, CallAccessProvider, CallBar, CallButton, useCalls } from "./call.tsx";
+import { CallHistoryPanel, useHasCallHistory } from "./call-history.tsx";
 import { createSyncDone, createSyncEnd, syncBadge } from "./sync-badge.ts";
 import { AiQuickPicker } from "./ai-quick.tsx";
 import { Button, Menu, SearchBox, Select } from "./ds/index.ts";
@@ -562,6 +564,8 @@ function ChatList(props: {
   /** Número digitado na busca sem conversa: abre (ou cria) a conversa sem salvar contato. */
   onOpenPhone: (phone: string) => Promise<boolean>;
   onStarred: () => void;
+  /** Ausente quando o servidor não tem o histórico de ligações. */
+  onCalls?: () => void;
   /** Reconecta o WhatsApp e relê a lista: traz o que ficou para trás numa queda de internet. */
   onRefresh: () => void;
   /** Painel de contatos ("Nova conversa"), por cima da lista. */
@@ -798,6 +802,7 @@ function ChatList(props: {
           </div>
           <div className="cluster list-pane__actions">
             <Button variant="ghost" aria-label="Nova conversa" title="Nova conversa" icon={<MessageSquarePlus size={18} aria-hidden />} disabled={props.connection.status !== "conectado"} onClick={props.onNewChat} />
+            {props.onCalls && <Button variant="ghost" aria-label="Ligações" title="Ligações" icon={<Phone size={18} aria-hidden />} onClick={props.onCalls} />}
             <Button variant="ghost" aria-label="Mensagens favoritas" title="Mensagens favoritas" icon={<Star size={18} aria-hidden />} onClick={props.onStarred} />
             {account && account.count < account.max && (
               <Button variant="ghost" aria-label="Adicionar conta do WhatsApp" title="Adicionar conta do WhatsApp" icon={<UserPlus size={18} aria-hidden />} onClick={() => void desktop()?.addAccount()} />
@@ -3493,6 +3498,8 @@ function App() {
   const [privateReply, setPrivateReply] = useState<PrivateReply | null>(null);
   const [dialog, setDialog] = useState<"new-group" | "starred" | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
+  const [callsOpen, setCallsOpen] = useState(false);
+  const hasCallHistory = useHasCallHistory();
   const [contactTarget, setContactTarget] = useState<ContactTarget | null>(null);
   const [incoming, setIncoming] = useState<IncomingFiles | null>(null);
   const clearIncoming = useCallback(() => setIncoming(null), []);
@@ -3691,7 +3698,7 @@ function App() {
   const connection: Connection = state?.connection ?? { status: "iniciando", qr: null, me: null, error: null };
   const showConnect = connection.status === "qr" && !skipConnect;
   const connected = online && connection.status === "conectado";
-  const calls = useCalls();
+  const calls = useCalls(prefs?.pushToTalk);
   const inCall = calls.call !== null;
   // Erro ao ligar sem chamada na tela (409/503/500): a faixa não existe, então vai para o aviso do app.
   useEffect(() => {
@@ -3804,6 +3811,8 @@ function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSelected(null);
+        // O painel de Ligações cobre a busca: digitaria num campo escondido.
+        setCallsOpen(false);
         requestAnimationFrame(() => document.getElementById("chat-search")?.focus());
         return;
       }
@@ -3935,6 +3944,7 @@ function App() {
             onNewChat={() => setContactsOpen(true)}
             onOpenPhone={openPhone}
             onStarred={() => setDialog("starred")}
+            onCalls={hasCallHistory ? () => setCallsOpen(true) : undefined}
             onRefresh={refresh}
             panel={
               contactsOpen ? (
@@ -3947,6 +3957,21 @@ function App() {
                   }}
                   onNewContact={setContactTarget}
                   onNewGroup={() => setDialog("new-group")}
+                />
+              ) : callsOpen ? (
+                <CallHistoryPanel
+                  onClose={() => setCallsOpen(false)}
+                  onOpenAt={(jid, id) => {
+                    // A conversa pode não estar na lista carregada (antiga): pede ao servidor antes de abrir.
+                    if (chats.has(jid)) return openAt(jid, id);
+                    api
+                      .openChat({ jid })
+                      .then((chat) => {
+                        upsert(chat);
+                        openAt(jid, id);
+                      })
+                      .catch((e: Error) => push("error", `Não foi possível abrir a conversa. ${e.message}`));
+                  }}
                 />
               ) : null
             }

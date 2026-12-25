@@ -37,6 +37,7 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - Link `whatsapp://send` (wa.me no navegador) com o app ainda subindo: a 2ª instância guarda o link em `early_link` até `links_ready` e ele abre na conta ativa com o `text` no rascunho. Testar no Windows: feche o app, clique o link e clique de novo logo em seguida.
 
 - Chamadas de voz (`inbox-core/src/calls.rs`, `inbox-wa/src/calls.rs`, `client/voice.rs`, `inbox-server/src/calls.rs`): testes cobrem estados, 2ª oferta recusada, rotas 409/503/400 e o registro no chat (`ingest::tests::chamada_feita_*`: chamada feita sai como mensagem minha; "não atendida" não soma não lida).
+- Histórico de ligações e `prefs.pushToTalk`: `cargo test -p inbox-core -p inbox-server` (`historico_de_ligacoes_*`, `apertar_para_falar_*`; cursor `before` inválido dá 400). Mudo pedido enquanto se atende (`voice_mute` sem handle em `Connecting`) só se prova com ligação real. A rota lê só o banco e não entra em `tests/api-contract.json` (o Node não a tem).
 - `inbox-audio`: testes do conversor (48k/2ch, 44.1k/1ch → 960 amostras a 16 kHz) e do AEC em eco sintético. Som real só com `cargo run -p inbox-audio --example eco_local` na máquina do Renan (fala → ouve de volta sem microfonia).
 
 ## Evidência obrigatória

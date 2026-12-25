@@ -12,7 +12,7 @@ Inbox local e leve para gerir e classificar as conversas do seu WhatsApp. Roda n
 - **Organizar:** fixar no topo, arquivar, silenciar notificações e adiar (some das abertas e volta sozinha na hora marcada). Rascunho guardado por conversa.
 - **Busca** em nomes, números e no texto de todo o histórico, sem acento; o resultado abre a conversa na mensagem.
 - **Atalhos:** `Ctrl+K` busca, `Alt+↓/↑` próxima/anterior conversa, `Ctrl+Enter` resolve, `?` mostra todos.
-- Conversas individuais e grupos; status, canais e comunidades ficam de fora. Ligações são atendidas no celular (o app só avisa), e mídia de visualização única só abre no celular.
+- Conversas individuais e grupos; status, canais e comunidades ficam de fora. No app Tauri dá para fazer e atender ligação de voz 1:1, ver o histórico em **Ligações** e usar **apertar para falar**; vídeo e ligação em grupo ficam no celular (no app antigo, Electron, toda ligação), e mídia de visualização única só abre no celular.
 
 ## Instalar e usar
 
