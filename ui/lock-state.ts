@@ -21,9 +21,9 @@ export function isLockShortcut(e: { ctrlKey: boolean; metaKey: boolean; shiftKey
 }
 
 /** Por que a senha nova não serve; null = serve. Conta caracteres como o servidor, não unidades UTF-16. */
-export function newPasswordError(password: string, repeat: string): { field: "password" | "repeat"; text: string } | null {
+export function newPasswordError(password: string, repeat: string, different = "As senhas não são iguais."): { field: "password" | "repeat"; text: string } | null {
   if ([...password].length < MIN_PASSWORD) return { field: "password", text: `Use pelo menos ${MIN_PASSWORD} caracteres.` };
-  if (password !== repeat) return { field: "repeat", text: "As senhas não são iguais." };
+  if (password !== repeat) return { field: "repeat", text: different };
   return null;
 }
 

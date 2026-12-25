@@ -96,7 +96,7 @@ async fn server(name: &str, wa: Option<Arc<dyn WaClient>>) -> (Running, std::pat
     let dir = std::env::temp_dir().join(format!("inbox-grupo-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     // `wa_disabled` só evita a IA e a conexão; as rotas olham o `enabled()` do cliente falso.
-    let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None };
+    let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None, chat_lock: None };
     let running = start_with(cfg, wa).await.unwrap();
     for jid in [GROUP, PERSON] {
         running.state.store.ensure_chat(&jid.replace("%40", "@"), &ChatInit::default()).unwrap();

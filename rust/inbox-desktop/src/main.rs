@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use accounts::{Account, MAX_ACCOUNTS, Registry};
+use inbox_server::chat_lock::{self, ChatLock};
 use inbox_server::lock::{self, AppLock};
 use inbox_server::{Config, Running, app::Shared};
 use serde_json::{Value, json};
@@ -72,12 +73,16 @@ struct Ctx {
     registry: Mutex<Registry>,
     /// Bloqueio por senha: um só para a janela inteira, com o arquivo na pasta do app (fora das contas).
     lock: Arc<AppLock>,
+    /// Código das conversas trancadas, ao lado do arquivo do bloqueio.
+    chat_lock: Arc<ChatLock>,
     /// Uma gravação do `mcp.json` por vez: as contas sobem em paralelo.
     mcp_write: Mutex<()>,
     insts: Mutex<HashMap<String, Inst>>,
     counter: Mutex<UnreadCounter>,
     /// Linux: id do toast vivo de cada conversa (chave conta:jid), para a mensagem seguinte substituí-lo.
     toasts: Mutex<HashMap<String, u32>>,
+    /// Tags dos avisos de falha por conversa (chave conta:jid): citam nome e texto, e saem quando ela é trancada.
+    failures: Mutex<HashMap<String, Vec<String>>>,
     /// Toast de chamada recebida por id da chamada (Linux: id para fechar quando ela sai de `ringing`).
     call_toasts: Mutex<HashMap<String, u32>>,
     /// Link esperando a página da conta buscar: ela pode estar carregando, e com o app aberto pelo
@@ -498,6 +503,7 @@ async fn start_instance(app: AppHandle, account: Account) {
         // Microfone e alto-falante do aparelho para as chamadas de voz.
         audio: Some(std::sync::Arc::new(inbox_audio::DeviceAudio::new())),
         lock: Some(c.lock.clone()),
+        chat_lock: Some(c.chat_lock.clone()),
     };
     let mut started = inbox_server::start(cfg.clone()).await;
     // Qualquer falha na porta escolhida (ocupada, ou reservada pelo Windows/Hyper-V) cai para outra.
@@ -622,7 +628,7 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
                 });
             }
         }
-        "reminder" => remind(app, id, &v["chat"], &v["reminder"]),
+        "reminder" if v["chat"]["locked"] != true => remind(app, id, &v["chat"], &v["reminder"]),
         "connection" => {
             let was = {
                 let mut insts = c.insts.lock().unwrap();
@@ -641,6 +647,13 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
                 emit(app, id, "app:link", &Value::Null);
             }
             push_rail(app);
+        }
+        "chat-hidden" => {
+            let jid = v["jid"].as_str().unwrap_or("");
+            clear_chat(app, id, jid);
+            let failed = c.failures.lock().unwrap().remove(&format!("{id}:{jid}")).unwrap_or_default();
+            let id = id.to_string();
+            tauri::async_runtime::spawn_blocking(move || failed.iter().for_each(|tag| toast::remove(&id, Some(tag))));
         }
         // Conversa lida (por aqui ou em outro aparelho): some o toast e a contagem recomeça.
         "chat" if v["unread"] == 0 => clear_chat(app, id, v["jid"].as_str().unwrap_or("")),
@@ -928,6 +941,9 @@ fn post_json_within(origin: &str, path: &str, body: &Value, timeout: Duration) -
 fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: String) {
     let c = ctx(app);
     let (app2, id2, jid) = (app.clone(), id.to_string(), chat["jid"].as_str().unwrap_or("").to_string());
+    // Um por falha: o texto que não foi enviado não some com a falha seguinte.
+    let tag = format!("falha:{jid}:{}", now_ms());
+    c.failures.lock().unwrap().entry(format!("{id}:{jid}")).or_default().push(tag.clone());
     let t = toast::Toast {
         title: with_account(&c, id, title),
         body: detail.chars().take(180).collect(),
@@ -936,8 +952,7 @@ fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: Strin
         urgent: false,
         mark_read: false,
         reply: false,
-        // Um por falha: o texto que não foi enviado não some com a falha seguinte.
-        chat: Some((id.to_string(), format!("falha:{jid}:{}", now_ms()))),
+        chat: Some((id.to_string(), tag)),
         replace: None,
         call: false,
     };
@@ -1108,6 +1123,11 @@ fn on_call(app: &AppHandle, id: &str, call: &Value) {
             let account = id.to_string();
             tauri::async_runtime::spawn_blocking(move || toast::close_call(&account, &call_id, n));
         }
+        return;
+    }
+    // Conversa trancada não avisa, nem com a pasta aberta: a chamada aparece só na faixa do app.
+    let server = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone());
+    if server.is_none_or(|s| s.store.is_locked(call["chatJid"].as_str().unwrap_or("")).unwrap_or(true)) {
         return;
     }
     let Some(prefs) = prefs_of(&c, id) else { return };
@@ -1717,6 +1737,8 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
                 let _ = w.hide();
             }
             layout(&app2);
+            let states: Vec<Shared> = c.insts.lock().unwrap().values().filter_map(|i| i.state.clone()).collect();
+            states.iter().for_each(|s| s.close_folder());
             if !c.tray_hint.swap(true, Ordering::SeqCst) {
                 let t = toast::Toast {
                     title: PRODUCT.into(),
@@ -1808,10 +1830,12 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         wa_disabled: std::env::var("WA_DISABLED").as_deref() == Ok("1"),
         registry: Mutex::new(registry.clone()),
         lock,
+        chat_lock: ChatLock::open(user_data.join(chat_lock::FILE), platform::sleep_aware_clock()),
         mcp_write: Mutex::new(()),
         insts: Mutex::new(HashMap::new()),
         counter: Mutex::new(UnreadCounter::default()),
         toasts: Mutex::new(HashMap::new()),
+        failures: Mutex::new(HashMap::new()),
         call_toasts: Mutex::new(HashMap::new()),
         pending_link: Mutex::new(None),
         early_link: Mutex::new(None),

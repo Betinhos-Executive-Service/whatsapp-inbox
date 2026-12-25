@@ -33,6 +33,22 @@ Em **Configurações › Bloqueio do app** (só no app Tauri) dá para pedir uma
 
 Não há recuperação de senha. Quem esquecer fecha o app (na bandeja, **Sair**), apaga o arquivo `app-lock.json` da pasta do app e abre de novo, sem perder conversas nem contas. A pasta é `%APPDATA%\WhatsApp Inbox` no Windows e `~/.config/WhatsApp Inbox` no Linux.
 
+## Conversas trancadas
+
+Clique com o botão direito em uma conversa › **Trancar conversa** (só no app Tauri). Na primeira vez o app pede para definir um código, com pelo menos 6 caracteres, que vale para todas as contas. A conversa trancada some da lista, da busca, das favoritas, dos contatos, das não lidas, dos avisos do Windows, da IA e do Claude Code conectado, e só aparece em **Trancadas**, no topo da lista, com o código. Sair da pasta, recarregar ou bloquear o app tranca de novo. Para destrancar, abra a pasta e use o mesmo menu.
+
+Apagar a conversa ou zerar o app não a destranca: se a pessoa voltar a escrever, ela volta trancada. Enquanto está trancada, chamada recebida dela não toca no app e lembrete dela não avisa. O texto que ficou por enviar vale só enquanto o app estiver aberto. O backup só a inclui, com nome e número, se for baixado com a pasta aberta.
+
+Limites conhecidos:
+
+- É uma tranca de tela: o banco não é cifrado, com a pasta aberta outro programa deste computador consegue ler a conversa pela API local, e o servidor Node antigo ignora a tranca.
+- Num grupo que não está trancado, a pessoa continua aparecendo como participante, sem foto e sem perfil.
+- Mensagem que chega por um identificador (LID) cujo número o app ainda não conhece aparece destrancada até o par ser descoberto.
+- Enquanto uma chamada de conversa trancada está tocando, outra chamada recebe "ocupado".
+- Não dá para trocar o código pelo app.
+
+Não há recuperação de código. Quem esquecer ou quiser trocar o código fecha o app (na bandeja, **Sair**) e apaga o arquivo `chat-lock.json`, na mesma pasta do `app-lock.json`. As conversas continuam trancadas, e o próximo acesso a **Trancadas** define um código novo.
+
 ## Classificação (Jev ou DeepSeek)
 
 Em **Configurações › IA**, escolha quem classifica: **Jev** (chave do Jev, ou `JEV_API_KEY` em `.env.local`) ou **DeepSeek** (mesma chave usada em rascunho e resumo, ou `DEEPSEEK_API_KEY`). Sem chave do escolhido, o app usa o outro que tiver chave.

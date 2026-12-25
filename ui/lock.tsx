@@ -64,7 +64,7 @@ export function LockGate({ children }: { children: ReactNode }) {
 }
 
 /** Tempo que falta para a próxima tentativa; anda sozinho e não olha a hora do computador. */
-function useWait(initial: number): [number, (ms: number) => void] {
+export function useWait(initial: number): [number, (ms: number) => void] {
   const [until, setUntil] = useState(() => performance.now() + initial);
   const [now, setNow] = useState(() => performance.now());
   const left = Math.max(0, until - now);

@@ -235,7 +235,12 @@ impl Core {
             return Ok(());
         }
         if let Some(merged) = self.store.map_lid(lid, pn)? {
+            // Trancada, a conversa que a tela listava pelo LID (ou pelo número) some sem evento próprio.
+            let locked = merged.locked;
             self.emit(WaEvent::Chat(Box::new(merged)));
+            if locked {
+                self.emit(WaEvent::Reload);
+            }
         }
         Ok(())
     }
@@ -1026,6 +1031,22 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(dir.join("t.db").to_str().unwrap()).unwrap();
         (Core::new(Arc::new(store), broadcast::channel(16).0), dir)
+    }
+
+    #[test]
+    fn fusao_com_trancada_manda_recarregar_a_lista() {
+        for (locked, reloads) in [(true, true), (false, false)] {
+            let core = core(&format!("fusao-{locked}"));
+            let lid = "77@lid";
+            for jid in [lid, JID] {
+                core.store.ensure_chat(jid, &ChatInit::default()).unwrap();
+            }
+            core.store.set_locked(lid, locked).unwrap();
+            let mut events = core.events.subscribe();
+            core.learn_lid(lid, JID).unwrap();
+            let seen: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+            assert_eq!(seen.iter().any(|e| matches!(e, WaEvent::Reload)), reloads);
+        }
     }
 
     fn notice_text(core: &Core, chat: &str, id: &str) -> Option<(String, String)> {

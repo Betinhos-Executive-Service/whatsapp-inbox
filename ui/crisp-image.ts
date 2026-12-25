@@ -14,6 +14,15 @@ export const MIN_RATIO = 2;
 const CACHE_MAX = 60;
 const cache = new Map<string, Promise<string | null>>();
 
+/** Solta as versões reduzidas das mídias de uma conversa. */
+export function forgetCrisp(jid: string) {
+  for (const [key, made] of cache) {
+    if (!key.includes(encodeURIComponent(jid))) continue;
+    cache.delete(key);
+    void made.then((url) => url && URL.revokeObjectURL(url));
+  }
+}
+
 /** Largura em pixels de tela para uma imagem exibida com `cssWidth`, ou null se não compensa reduzir. */
 export function crispTarget(naturalWidth: number, cssWidth: number, dpr: number): number | null {
   const w = Math.ceil(cssWidth * dpr);

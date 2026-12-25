@@ -14,6 +14,7 @@ pub mod actions;
 pub mod ai;
 pub mod app;
 mod calls;
+pub mod chat_lock;
 mod dlog;
 mod events;
 mod export;
@@ -52,6 +53,8 @@ pub struct Config {
     pub audio: Option<Arc<dyn inbox_core::call_audio::CallAudio>>,
     /// Bloqueio por senha, um só para todas as contas do desktop; `None` cria um na pasta de dados.
     pub lock: Option<Arc<lock::AppLock>>,
+    /// Código das conversas trancadas, como o `lock`.
+    pub chat_lock: Option<Arc<chat_lock::ChatLock>>,
 }
 
 impl Config {
@@ -69,6 +72,7 @@ impl Config {
             wa_disabled: std::env::var("WA_DISABLED").as_deref() == Ok("1"),
             audio: None,
             lock: None,
+            chat_lock: None,
         })
     }
 }
@@ -136,7 +140,8 @@ async fn start_with(config: Config, wa: Option<Arc<dyn inbox_core::wa::WaClient>
     let wa = wa.unwrap_or_else(|| app::make_wa(config.wa_disabled, &store, &config.data_dir, config.audio.clone()));
     let mcp = Arc::new(ai::McpSetup { entry: config.mcp_entry.clone(), file: config.mcp_file.clone() });
     let lock = config.lock.clone().unwrap_or_else(|| lock::AppLock::open(config.data_dir.join(lock::FILE), lock::default_clock()));
-    let (ai, host) = ai::create(&store, &config.data_dir, &events, &wa, config.wa_disabled);
+    let chat_lock = config.chat_lock.clone().unwrap_or_else(|| chat_lock::ChatLock::open(config.data_dir.join(chat_lock::FILE), lock::default_clock()));
+    let (ai, host) = ai::create(&store, &config.data_dir, &wa, config.wa_disabled);
     let state = Arc::new(app::AppState {
         store: store.clone(),
         port,
@@ -153,6 +158,8 @@ async fn start_with(config: Config, wa: Option<Arc<dyn inbox_core::wa::WaClient>
         data_dir: config.data_dir,
         events,
         lock,
+        chat_lock,
+        folder: Default::default(),
     });
     state.lock.account_up(&state);
     host.bind(&state);
@@ -232,7 +239,7 @@ mod tests {
     #[tokio::test]
     async fn shutdown_with_open_sse() {
         let dir = std::env::temp_dir().join(format!("inbox-shutdown-{}", std::process::id()));
-        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None };
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None, chat_lock: None };
         let running = start(cfg).await.unwrap();
         let mut sse = tokio::net::TcpStream::connect(("127.0.0.1", running.port)).await.unwrap();
         sse.write_all(format!("GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", running.port).as_bytes()).await.unwrap();
@@ -271,7 +278,7 @@ mod tests {
         let contract: serde_json::Value = serde_json::from_str(include_str!("../../../tests/api-contract.json")).unwrap();
         let dir = std::env::temp_dir().join(format!("inbox-contrato-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None };
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None, chat_lock: None };
         let running = start(cfg).await.unwrap();
         let port = running.port;
         let (status, body) = call(port, "GET", "/api/state").await;
@@ -318,7 +325,7 @@ mod tests {
             store.add_message(&msg, true).unwrap();
         }
         drop(store);
-        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None };
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None, chat_lock: None };
         let running = start(cfg).await.unwrap();
         let ids = async |path: &str| {
             let (status, body) = call(running.port, "GET", path).await;

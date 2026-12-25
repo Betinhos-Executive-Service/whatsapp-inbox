@@ -53,6 +53,11 @@ export function markDeleted(jid: string) {
   set({ ...state, recent: null, contacts: (state.contacts ?? []).filter((c) => c.jid !== jid) });
 }
 
+/** Contato de conversa trancada: sai já, sem marcar como carregada uma agenda que ainda não veio. */
+export const forgetContact = (jid: string) => {
+  if (state.contacts) markDeleted(jid);
+};
+
 const subscribe = (l: () => void) => {
   listeners.add(l);
   return () => void listeners.delete(l);

@@ -29,6 +29,8 @@ description: "Verifica o servidor local do WhatsApp Inbox (API HTTP, banco SQLit
 - Encerramento: `WhatsApp.stop()` espera as gravações de chaves e credenciais em andamento (a atualização espera até 25 s); coberto em `tests/close.test.ts`.
 - Depois de `preview_stop`, conferir com `netstat -ano | grep ":38291 .*LISTEN"`; o filho `node server/main.ts` pode sobrar e precisa de `taskkill /PID <pid> /T /F` (só se o comando for `server/main.ts`).
 
+- Conversas trancadas existem só no servidor Rust: o Node ignora a tabela `locked_chats` e mostra todas. Provas em `verificar-rust` e `verificar-interface`.
+
 ## Evidência obrigatória
 - Saída final de `pnpm test` e de `pnpm typecheck` em `.verificacao/<data>-<branch>/`.
 

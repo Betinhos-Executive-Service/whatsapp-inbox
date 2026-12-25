@@ -1,5 +1,5 @@
-//! Verificador de senha e espera entre tentativas, sem saber o que a senha protege: hoje o bloqueio do app
-//! (`lock.rs`). A senha nunca é guardada: fica só sal + PBKDF2-HMAC-SHA256 + rodadas.
+//! Verificador de senha e espera entre tentativas, sem saber o que a senha protege: o bloqueio do app
+//! (`lock.rs`) e as conversas trancadas (`chat_lock.rs`). A senha nunca é guardada: fica só sal + PBKDF2-HMAC-SHA256 + rodadas.
 
 use std::num::NonZeroU32;
 

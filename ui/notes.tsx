@@ -253,7 +253,7 @@ export function NotesPanel({ chat, onChat, onClose, notify }: {
           </div>
         </section>
 
-        <section className="notes__section" aria-labelledby="notes-ai">
+        <section className="notes__section notes__section--ai" aria-labelledby="notes-ai">
           <div className="notes__section-head">
             <h4 id="notes-ai" className="notes__title">
               <WandSparkles size={15} aria-hidden /> Resumo ({aiName(ai)})

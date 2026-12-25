@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::inputs::*;
 use crate::js::{js_string, js_trim, same_label_name};
+use crate::schema::NOT_LOCKED;
 use crate::store::*;
 use crate::store_write::in_tx;
 use crate::types::*;
@@ -82,7 +83,9 @@ fn reminder_row(r: &Row) -> rusqlite::Result<Reminder> {
 
 fn clear_conversations_on(conn: &Connection) -> Result<()> {
     in_tx(conn, |c| {
-        c.execute_batch("delete from label_examples; delete from reminders; delete from poll_votes; delete from pins; delete from messages; delete from chats; delete from contacts; delete from lid_map;")?;
+        c.execute_batch("delete from label_examples; delete from reminders; delete from poll_votes; delete from pins; delete from messages; delete from chats; delete from contacts;")?;
+        // O par LID → número das trancadas fica: sem ele a mensagem que chega pelo LID abriria a conversa destrancada.
+        c.execute("delete from lid_map where pn not in (select jid from locked_chats)", [])?;
         // A agenda precisa ser pedida de novo na próxima conexão.
         c.execute("delete from settings where key = 'contacts_backfill'", [])?;
         Ok(())
@@ -104,22 +107,26 @@ fn map_lid_on(c: &Connection, lid: &str, pn: &str) -> Result<Option<Chat>> {
          where jid = ?",
     )?
     .execute(params![pn, pn, pn])?;
+    // Trancada de um lado, trancada na conversa que resulta; exemplos e uso de IA não têm chave estrangeira que os leve junto.
+    c.prepare_cached("insert or ignore into locked_chats (jid) select ? from locked_chats where jid = ?")?.execute(params![pn, lid])?;
+    let lock_moved = c.prepare_cached("delete from locked_chats where jid = ?")?.execute([lid])? > 0;
+    for t in ["label_examples", "ai_usage"] {
+        c.prepare_cached(&format!("update {t} set chat_jid = ? where chat_jid = ?"))?.execute(params![pn, lid])?;
+    }
     type LidChat = (i64, Option<String>, Option<String>, i64, Option<String>, i64);
     let lid_chat: Option<LidChat> = c
         .prepare_cached("select unread, saved_name, push_name, last_at, last_text, last_from_me from chats where jid = ?")?
         .query_row([lid], |r| Ok((opt_i64(r, 0)?.unwrap_or(0), opt_str(r, 1)?, opt_str(r, 2)?, opt_i64(r, 3)?.unwrap_or(0), opt_str(r, 4)?, opt_i64(r, 5)?.unwrap_or(0))))
         .optional()?;
-    let Some((unread, saved, push, last_at, last_text, last_from_me)) = lid_chat else { return Ok(None) };
+    let Some((unread, saved, push, last_at, last_text, last_from_me)) = lid_chat else { return if lock_moved { get_chat_on(c, pn) } else { Ok(None) } };
     if !c.prepare_cached("select 1 from chats where jid = ?")?.exists([pn])? {
         c.prepare_cached("update chats set jid = ? where jid = ?")?.execute(params![pn, lid])?;
-        c.prepare_cached("update ai_usage set chat_jid = ? where chat_jid = ?")?.execute(params![pn, lid])?;
         return get_chat_on(c, pn);
     }
     for t in ["messages", "reactions", "chat_labels", "poll_votes", "pins"] {
         c.prepare_cached(&format!("update or ignore {t} set chat_jid = ? where chat_jid = ?"))?.execute(params![pn, lid])?;
     }
     c.prepare_cached("update reminders set chat_jid = ? where chat_jid = ?")?.execute(params![pn, lid])?;
-    c.prepare_cached("update ai_usage set chat_jid = ? where chat_jid = ?")?.execute(params![pn, lid])?;
     c.prepare_cached("update chats set note = coalesce(note, (select note from chats where jid = ?)) where jid = ?")?.execute(params![lid, pn])?;
     c.prepare_cached(
         "update chats set
@@ -292,6 +299,11 @@ impl Store {
             .query_row(params![jid, due_at, js_trim(text), at.unwrap_or_else(crate::js::now_ms)], reminder_row)?)
     }
 
+    pub fn reminder_chat(&self, id: i64) -> Result<Option<String>> {
+        let conn = self.read();
+        Ok(conn.prepare_cached("select chat_jid from reminders where id = ?")?.query_row([id], |r| r.get(0)).optional()?)
+    }
+
     /// Conclui (`done`) ou apaga; devolve a conversa do lembrete para atualizar a tela.
     pub fn finish_reminder(&self, id: i64, mode: &str, at: Option<i64>) -> Result<Option<String>> {
         let w = self.write();
@@ -303,6 +315,26 @@ impl Store {
             w.prepare_cached("delete from reminders where id = ?")?.execute([id])?;
         }
         Ok(Some(jid))
+    }
+
+    /// Tira as conversas trancadas de uma cópia do banco, com nome e número, sem deixar o texto nas páginas livres nem no índice da busca.
+    pub fn drop_locked_from(copy: &std::path::Path) -> Result<()> {
+        let conn = Connection::open(copy)?;
+        conn.execute_batch(
+            "pragma foreign_keys = on;
+             create temp table gone as select jid from locked_jids;
+             delete from label_examples where chat_jid in (select jid from gone);
+             delete from ai_usage where chat_jid in (select jid from gone);
+             delete from chats where jid in (select jid from gone);
+             delete from contacts where jid in (select jid from gone);
+             delete from photos where jid in (select jid from gone);
+             delete from settings where key in (select 'poll_lid:' || jid from gone);
+             delete from lid_map where lid in (select jid from gone);
+             delete from locked_chats;
+             insert into messages_fts (messages_fts) values ('optimize');
+             vacuum;",
+        )?;
+        Ok(())
     }
 
     /// Lembretes vencidos que ainda não avisaram: marca como avisados e reabre a conversa. Devolve cada um com a conversa atualizada.
@@ -643,11 +675,12 @@ impl Store {
             ))?
             .query_map(params_from_iter(args()), |r| Ok(UsageByLabel { label: opt_str(r, 0)?.unwrap_or_default(), count: r.get(1)?, avg_confidence: opt_f64(r, 2)?.unwrap_or(0.0) }))?
             .collect::<Result<_, _>>()?;
+        // Só o ranking esconde a trancada, até depois de apagada: os totais acima contam o gasto dela.
         let top_chats: Vec<UsageTopChat> = conn
             .prepare_cached(&format!(
                 "select u.chat_jid jid, c.saved_name, c.push_name, count(*) calls, coalesce(sum(u.cost_usd), 0) cost_usd
                  from ai_usage u left join chats c on c.jid = u.chat_jid
-                 where u.chat_jid is not null and u.at >= ?{} group by u.chat_jid order by cost_usd desc, calls desc limit 5",
+                 where u.chat_jid is not null and u.{NOT_LOCKED} and u.at >= ?{} group by u.chat_jid order by cost_usd desc, calls desc limit 5",
                 pf.replace("provider", "u.provider")
             ))?
             .query_map(params_from_iter(args()), |r| {
