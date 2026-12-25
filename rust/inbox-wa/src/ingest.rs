@@ -1020,6 +1020,17 @@ mod tests {
         assert_eq!(registro(&core), vec![(true, "Chamada de voz recusada".to_owned())]);
     }
 
+    #[test]
+    fn chamada_de_video_perdida_e_recusada() {
+        for (nome, status, texto) in [("video-perdida", CallStatus::Terminate, "perdida"), ("video-recusada", CallStatus::Reject, "recusada")] {
+            let core = core(nome);
+            core.on_call(&CallEv { is_video: true, ..ev(CallStatus::Offer) }).unwrap();
+            // O fim chega sem dizer que era vídeo: vale o que veio na oferta.
+            core.on_call(&ev(status)).unwrap();
+            assert_eq!(registro(&core), vec![(false, format!("Chamada de vídeo {texto}"))]);
+        }
+    }
+
     fn open_core(tag: &str) -> (Core, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("inbox-wa-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

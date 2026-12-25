@@ -837,7 +837,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
 
         <div className="settings-layout">
         <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Seções das configurações">
-          {TABS.filter((t) => (t.id !== "chamadas" || prefs.pushToTalk) && (t.id !== "bloqueio" || hasLock)).map((t) => (
+          {TABS.filter((t) => (t.id !== "chamadas" || prefs.pushToTalk || prefs.videoCalls !== undefined) && (t.id !== "bloqueio" || hasLock)).map((t) => (
             <button
               key={t.id}
               role="tab"
@@ -1052,6 +1052,17 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
             </section>
           )}
 
+          {tab === "chamadas" && prefs.videoCalls !== undefined && (
+            <section className="surface stack">
+              <h3 className="eyebrow">Vídeo</h3>
+              <Toggle
+                checked={prefs.videoCalls}
+                onChange={(v) => setPref("videoCalls", v)}
+                label="Chamada de vídeo (experimental)"
+                hint="Atende chamadas de vídeo e mostra o contato. Sua câmera ainda não é enviada."
+              />
+            </section>
+          )}
           {tab === "chamadas" && prefs.pushToTalk && <CallsPanel value={prefs.pushToTalk} onChange={(v) => setPref("pushToTalk", v)} />}
 
           {tab === "ia" && (

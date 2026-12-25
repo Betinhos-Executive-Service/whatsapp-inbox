@@ -390,6 +390,9 @@ html:root[data-style='glass'][data-theme='dark'] .segmented > .tab-indicator {
 /* Versão do build: cabe na margem de baixo, sem tocar nos painéis */
 :root[data-style='glass'] .build-badge { bottom: 0; line-height: 14px; }
 
+/* Vídeo da chamada: painel flutuante como os outros. */
+:root[data-style='glass'] .app .call-video { border: 0; border-radius: var(--glass-r); background: var(--glass-pop); }
+
 /* ---- janela estreita: uma coluna, margens menores */
 @media (max-width: 820px) {
   :root[data-style='glass'] .app { padding: 8px; gap: 0; }

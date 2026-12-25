@@ -144,7 +144,7 @@
 @media (prefers-reduced-motion: reduce) { .viewer-shell[data-viewer-motion] .zoomable__controls { animation: none; } }
 
 /* ===== Modais e painéis ===== */
-.notes { animation: motion-drawer-in var(--bt-motion-panel) var(--bt-spring-panel); }
+.notes, .call-video { animation: motion-drawer-in var(--bt-motion-panel) var(--bt-spring-panel); }
 /* Conteúdo em cascata curta: cabeçalho, seções e rodapé, até o 6º bloco (os seguintes entram com ele).
  * Lista dentro do painel entra como um bloco só; trocar de aba não refaz (os blocos continuam os mesmos).
  * Janela aberta de dentro de um painel (`.modal`) não é bloco dele. */
@@ -189,7 +189,8 @@
   animation: motion-panel-in var(--bt-motion-panel) var(--bt-spring-panel) paused, motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards;
 }
 .drawer[data-closing] .drawer__panel:not(.drawer__panel--settings),
-.notes[data-closing] {
+.notes[data-closing],
+.call-video[data-closing] {
   animation: motion-drawer-in var(--bt-motion-panel) var(--bt-spring-panel) paused, motion-drawer-out var(--bt-motion-exit) var(--bt-ease-out) forwards;
 }
 .bt-menu__panel.ctx-menu[data-closing],

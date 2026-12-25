@@ -88,6 +88,12 @@ description: "Verifica a interface do WhatsApp Inbox no navegador, sem WhatsApp:
 - Servidor Rust também serve a tradução: `cd rust && cargo build -p inbox-server`, depois `PORT=38291 INBOX_ROOT=$PWD DATA_DIR=<pasta do seed> WA_DISABLED=1 DIST_DIR=$PWD/dist rust/target/debug/inbox-server` (UI de `node scripts/build.mjs`; desfaça o `package.json`). O mesmo roteiro vale contra ele.
 - Tradução real pela IA, automática ao receber e Ctrl+Z depois do Tab: só no app com chave real.
 
+## Vídeo recebido (painel, `ui/call-video*.ts(x)`, só servidor Rust)
+- Servidor Rust com `WA_DISABLED=1` e pasta de dados descartável do `seed.ts`, `pnpm build` feito: `PORT=<porta> PLAYWRIGHT_CORE=<pasta do playwright-core> node .claude/skills/verificar-interface/video.mjs <saída>`. Esperado: linhas `ok` de 1 a 9 e a de borda (sem WebGL) e "Tudo certo." (~1 min). Grava `video-*.png`; os do repo ficam em `docs/features/funcoes-do-zeus/prints/`. Mudou `ui/call.tsx`, o layout de `.app` ou a preferência `videoCalls`: rode também.
+- A chamada, as rotas de ação, o `EventSource` e o WebSocket do vídeo (`page.routeWebSocket`) são falsos; cada quadro leva um número em blocos, lido de volta dos pixels do canvas (o roteiro força `preserveDrawingBuffer`).
+- Armadilhas: o `EventSource` falso precisa mandar `state` ao conectar (como o servidor), senão a página recarregada fica sem preferências; o servidor real recusa bloquear com chamada em curso (aqui a chamada é falsa, por isso o cenário 8 bloqueia); o fim do roteiro devolve as preferências e remove a senha, e morto no meio deixa `app-lock.json` na pasta.
+- Não prova: chamada real, WebView2/WebKitGTK, fluidez, câmera.
+
 ## Ligações e apertar para falar (servidor Rust)
 - Dados: depois do `seed.ts`, `node .claude/skills/verificar-interface/seed-chamadas.ts <pasta> [--muitas]` (7 ligações; `--muitas` soma 60 para "Mostrar mais").
 - Telefone "Ligações" no cabeçalho da lista → linhas da mais nova à mais antiga; "Perdidas" deixa 3; clicar abre a conversa na ligação (o painel fica); Esc com o foco no painel fecha; `remove` no SSE falso tira a linha. 404 em `GET /api/calls/history` = sem o botão. Funciona com `WA_DISABLED=1`.

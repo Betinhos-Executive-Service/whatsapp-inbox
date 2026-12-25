@@ -278,6 +278,8 @@ export type Prefs = {
   usePersona: boolean;
   /** Ausente em servidor sem o recurso (Node/Electron): a tela esconde a opção. */
   pushToTalk?: PushToTalk;
+  /** Chamada de vídeo (experimental). Ausente em servidor sem o recurso. */
+  videoCalls?: boolean;
 };
 export type AppState = {
   prefs: Prefs;

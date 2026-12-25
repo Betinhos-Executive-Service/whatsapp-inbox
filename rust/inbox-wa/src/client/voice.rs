@@ -137,6 +137,7 @@ impl Inner {
             started_at: None,
             end_reason: None,
             video,
+            peer_camera_off: false,
         };
         match self.calls.begin_incoming(call, c.clone()) {
             Ok(call) => {
@@ -183,6 +184,11 @@ impl Inner {
                         Step::End(reason) => {
                             me.voice_ended_remotely(&id, reason);
                             return;
+                        }
+                        Step::PeerCamera(on) => {
+                            if let Some(call) = me.calls.set_peer_camera(&id, on) {
+                                me.emit_call(&call);
+                            }
                         }
                         Step::Ignore => {}
                     }
@@ -231,6 +237,7 @@ impl Inner {
             started_at: None,
             end_reason: None,
             video: false,
+            peer_camera_off: false,
         };
         self.core.dial_call(&id, jid);
         // Toque e aviso antes de a chamada ocupar a vaga: um fim que chegue depois sai depois deles.

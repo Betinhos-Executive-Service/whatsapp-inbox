@@ -1,6 +1,6 @@
 // Chamadas de voz na interface: hook de estado, faixa no topo e botões de "Ligar".
 // Só aparece quando o servidor anuncia o recurso (`GET /api/calls`); Node/Electron não tem (cenário 9).
-import { ChevronDown, Mic, MicOff, Phone, PhoneOff } from "lucide-react";
+import { ChevronDown, Mic, MicOff, Phone, PhoneOff, Video } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { api, type PushToTalk } from "./api.ts";
 import { Avatar } from "./avatar.tsx";
@@ -240,7 +240,7 @@ export function CallButton({ jid }: { jid: string }) {
   );
 }
 
-function Elapsed({ startedAt }: { startedAt: number | null }) {
+export function Elapsed({ startedAt }: { startedAt: number | null }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());
@@ -248,6 +248,44 @@ function Elapsed({ startedAt }: { startedAt: number | null }) {
     return () => clearInterval(t);
   }, [startedAt]);
   return <span className="call-bar__timer">{formatElapsed(startedAt, now)}</span>;
+}
+
+/** Estado do apertar para falar (faixa e painel de vídeo). */
+export function TalkBadge({ talk }: { talk: CallController["talk"] }) {
+  // O foco é escutado só aqui, com o selo na tela: fora de chamada, entrar e sair de um campo não renderiza nada.
+  const inField = useSyncExternalStore(onFocusChange, inTextField);
+  if (!talk || (talk.manual && !talk.stuckOpen)) return null;
+  // O cursor está num campo de texto e a tecla escolhida só digita ali.
+  const typing = inField && !worksWhileTyping(talk.key);
+  return (
+    // Sem aria-live: anunciar a cada aperto falaria por cima de quem está na chamada.
+    <span className={`call-bar__talk${talk.pressed || talk.stuckOpen ? " call-bar__talk--on" : ""}`} aria-live="off">
+      {talk.stuckOpen ? <><Mic size={13} aria-hidden /> Microfone aberto</> : talk.pressed ? <><Mic size={13} aria-hidden /> Falando</> : typing ? "Clique fora do campo para falar" : `Segure ${keyLabel(talk.key)} para falar`}
+    </span>
+  );
+}
+
+/** Mudo: pílula com texto na faixa, botão redondo (`round`) no painel de vídeo. */
+export function MuteButton({ ctl, round }: { ctl: CallController; round?: boolean }) {
+  // Com apertar para falar o microfone vive fechado: o botão mostra só a trava manual.
+  const locked = ctl.talk ? ctl.talk.manual : !!ctl.call?.muted;
+  const label = locked ? "Mudo ligado" : "Mudo";
+  const Icon = locked ? MicOff : Mic;
+  return (
+    <button type="button" className={round ? "call-round" : "call-pill call-pill--glass"} aria-pressed={locked} aria-label={round ? label : undefined} title={round ? label : undefined} disabled={ctl.busy} onClick={ctl.toggleMute}>
+      <Icon size={round ? 20 : 15} aria-hidden />
+      {!round && ` ${label}`}
+    </button>
+  );
+}
+
+export function HangupButton({ ctl, round }: { ctl: CallController; round?: boolean }) {
+  return (
+    <button type="button" className={round ? "call-round call-round--end" : "call-pill call-pill--end"} aria-label={round ? "Encerrar" : undefined} title={round ? "Encerrar" : undefined} disabled={ctl.busy} onClick={ctl.hangup}>
+      <PhoneOff size={round ? 20 : 15} aria-hidden />
+      {!round && " Encerrar"}
+    </button>
+  );
 }
 
 /** Menu curto do "Mensagem": recusa e já manda o texto pronto. Esc fecha só o menu. */
@@ -289,19 +327,15 @@ function QuickRejectMenu({ onPick, onClose, disabled }: { onPick: (text: string)
 }
 
 /** Faixa no topo da janela. Empurra o app para baixo (grid), sem cobrir nada. */
-export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: (jid: string) => void }) {
+export function CallBar({ ctl, onOpenChat, video, onShowVideo }: { ctl: CallController; onOpenChat: (jid: string) => void; video: boolean; onShowVideo: (() => void) | undefined }) {
   const { call } = ctl;
   if (!ctl.supported || !call) return null;
-  return <CallStrip ctl={ctl} call={call} onOpenChat={onOpenChat} />;
+  return <CallStrip ctl={ctl} call={call} onOpenChat={onOpenChat} video={video && !!call.video} onShowVideo={onShowVideo} />;
 }
 
 /** A faixa em si, montada só enquanto há chamada: aparecer não troca nada, só a mudança de estado. */
-function CallStrip({ ctl, call, onOpenChat }: { ctl: CallController; call: Call; onOpenChat: (jid: string) => void }) {
-  const { busy, error, talk } = ctl;
-  // O foco é escutado só aqui, com a faixa montada: fora de chamada, entrar e sair de um campo não renderiza nada.
-  const inField = useSyncExternalStore(onFocusChange, inTextField);
-  // O cursor está num campo de texto e a tecla escolhida só digita ali.
-  const typing = inField && !!talk && !worksWhileTyping(talk.key);
+function CallStrip({ ctl, call, onOpenChat, video, onShowVideo }: { ctl: CallController; call: Call; onOpenChat: (jid: string) => void; video: boolean; onShowVideo: (() => void) | undefined }) {
+  const { busy, error } = ctl;
   const [menu, setMenu] = useState(false);
   // Estável: o menu registra os listeners e foca o 1º item uma vez, não a cada render da faixa.
   const closeMenu = useCallback(() => setMenu(false), []);
@@ -315,32 +349,25 @@ function CallStrip({ ctl, call, onOpenChat }: { ctl: CallController; call: Call;
   const incoming = call.state === "ringing";
   const ended = call.state === "ended";
   const dialing = call.state === "calling" || call.state === "connecting";
-  // Com apertar para falar o microfone vive fechado: o botão mostra só a trava manual.
-  const micLocked = talk ? talk.manual : !!call.muted;
   const tone = incoming ? "incoming" : ended ? "ended" : "live";
   const name = (
     <button type="button" className="call-bar__name" onClick={() => onOpenChat(call.chatJid)} title="Abrir a conversa">{label}</button>
   );
 
   return (
-    <section className={`call-bar call-bar--${tone}`} role="region" aria-label="Chamada de voz" aria-live="polite" {...exitAttrs(ctl.leaving)}>
+    <section className={`call-bar call-bar--${tone}`} role="region" aria-label={video ? "Chamada de vídeo" : "Chamada de voz"} aria-live="polite" {...exitAttrs(ctl.leaving)}>
       <span ref={who} className={`call-bar__who${incoming ? " call-bar__who--ring" : ""}`}>
         {incoming ? <Avatar jid={call.chatJid} name={label} className="call-bar__avatar" /> : <span className={`call-bar__dot${dialing ? " call-bar__dot--pulse" : ""}`} aria-hidden />}
       </span>
       <span ref={text} className="call-bar__text">
-        {incoming && <>{name} <span className="call-bar__muted">está ligando · chamada de voz</span></>}
+        {incoming && <>{name} <span className="call-bar__muted">está ligando · chamada de {video ? "vídeo" : "voz"}</span></>}
         {call.state === "calling" && <>Chamando {name}…</>}
         {call.state === "connecting" && <>Conectando com {name}…</>}
         {call.state === "active" && <>Em chamada com {name}</>}
         {ended && <>{label} <span className="call-bar__muted">· {endReasonText(call.endReason)}</span></>}
       </span>
       {call.state === "active" && <Elapsed startedAt={call.startedAt} />}
-      {call.state === "active" && talk && (talk.stuckOpen || !talk.manual) && (
-        // Sem aria-live: anunciar a cada aperto falaria por cima de quem está na chamada.
-        <span className={`call-bar__talk${talk.pressed || talk.stuckOpen ? " call-bar__talk--on" : ""}`} aria-live="off">
-          {talk.stuckOpen ? <><Mic size={13} aria-hidden /> Microfone aberto</> : talk.pressed ? <><Mic size={13} aria-hidden /> Falando</> : typing ? "Clique fora do campo para falar" : `Segure ${keyLabel(talk.key)} para falar`}
-        </span>
-      )}
+      {call.state === "active" && <TalkBadge talk={ctl.talk} />}
       {error && <span className="call-bar__error" role="alert">{error}</span>}
       <span ref={actions} className="call-bar__actions">
         {incoming && (
@@ -364,9 +391,12 @@ function CallStrip({ ctl, call, onOpenChat }: { ctl: CallController; call: Call;
         )}
         {call.state === "active" && (
           <>
-            <button type="button" className="call-pill call-pill--glass" aria-pressed={micLocked} disabled={busy} onClick={ctl.toggleMute}>
-              {micLocked ? <MicOff size={15} aria-hidden /> : <Mic size={15} aria-hidden />} {micLocked ? "Mudo ligado" : "Mudo"}
-            </button>
+            {onShowVideo && (
+              <button type="button" className="call-pill call-pill--glass call-pill--video" onClick={onShowVideo}>
+                <Video size={15} aria-hidden /> Ver vídeo
+              </button>
+            )}
+            <MuteButton ctl={ctl} />
             {ctl.devices.length > 0 && (
               <label className="call-pill call-pill--glass call-pill--select">
                 <span className="sr-only">Saída de áudio</span>
@@ -378,9 +408,7 @@ function CallStrip({ ctl, call, onOpenChat }: { ctl: CallController; call: Call;
                 <ChevronDown size={13} aria-hidden />
               </label>
             )}
-            <button type="button" className="call-pill call-pill--end" disabled={busy} onClick={ctl.hangup}>
-              <PhoneOff size={15} aria-hidden /> Encerrar
-            </button>
+            <HangupButton ctl={ctl} />
           </>
         )}
       </span>

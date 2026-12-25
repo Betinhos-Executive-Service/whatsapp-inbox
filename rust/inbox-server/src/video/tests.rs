@@ -76,9 +76,9 @@ async fn so_a_pagina_desta_conta_abre() {
     let (s, _wa, _camera) = rig("origem").await;
     let (other, _wa2, _camera2) = rig("outra-conta").await;
     let own = format!("http://localhost:{}", s.port);
-    let other_account = format!("http://127.0.0.1:{}", other.port);
+    let sibling = format!("http://127.0.0.1:{}", other.port);
     assert_eq!(connect(&s, &[]).await.err(), Some(403), "sem Origin");
-    for origin in ["https://mau.example", "null", &other_account, &format!("https://127.0.0.1:{}", s.port)] {
+    for origin in ["https://mau.example", "null", &sibling, &format!("https://127.0.0.1:{}", s.port)] {
         assert_eq!(connect(&s, &[("origin", origin)]).await.err(), Some(403), "{origin}");
     }
     assert_eq!(connect(&s, &[("x-inbox-token", &s.token)]).await.err(), Some(404));

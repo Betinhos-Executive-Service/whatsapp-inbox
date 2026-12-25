@@ -16,6 +16,10 @@ export type Call = {
   /** Epoch em ms de quando ficou `active`. */
   startedAt: number | null;
   endReason: CallEndReason | null;
+  /** O outro lado manda vídeo (ausente na de voz). */
+  video?: boolean;
+  /** O outro lado está com a câmera desligada. */
+  peerCameraOff?: boolean;
 };
 
 export type CallDevice = { id: string; name: string };

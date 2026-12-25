@@ -10,7 +10,7 @@ use inbox_core::call_audio::{CallAudio, CallAudioPorts};
 use inbox_core::call_video::Frames;
 use inbox_core::calls::{Call, CallFailure, CallPhase, EndReason};
 use whatsapp_rust::voip::{CallEvent, CallHandle};
-use whatsapp_rust::wacore::types::call::IncomingCall;
+use whatsapp_rust::wacore::types::call::{IncomingCall, VideoState};
 use whatsapp_rust::wacore::voip_control::MediaCloseReason;
 
 use crate::video::VideoIn;
@@ -40,6 +40,8 @@ pub enum Step {
     Connected,
     /// Terminou; `None` deixa o motivo para a fase em que a chamada estava.
     End(Option<EndReason>),
+    /// O outro lado ligou (`true`) ou desligou a câmera.
+    PeerCamera(bool),
     Ignore,
 }
 
@@ -52,6 +54,9 @@ pub fn step_of_event(ev: &CallEvent) -> Step {
         }
         CallEvent::Closed(MediaCloseReason::Local) => Step::End(None),
         CallEvent::Closed(_) => Step::End(Some(EndReason::Failed)),
+        // Os demais estados são do pedido de trocar voz por vídeo, que não muda a imagem de agora.
+        CallEvent::PeerVideoStateChanged { state: VideoState::Enabled, .. } => Step::PeerCamera(true),
+        CallEvent::PeerVideoStateChanged { state: VideoState::Disabled | VideoState::Paused | VideoState::Stopped, .. } => Step::PeerCamera(false),
         _ => Step::Ignore,
     }
 }
@@ -250,6 +255,17 @@ impl Calls {
         Some(s.call.clone())
     }
 
+    /// A câmera do outro lado na chamada de vídeo `id`; devolve o objeto novo se mudou.
+    pub fn set_peer_camera(&self, id: &str, on: bool) -> Option<Call> {
+        let mut st = self.lock();
+        let s = st.slot.as_mut().filter(|s| s.call.id == id && s.call.video)?;
+        if s.call.peer_camera_off == !on {
+            return None;
+        }
+        s.call.peer_camera_off = !on;
+        Some(s.call.clone())
+    }
+
     /// O `CallHandle` da chamada atual.
     pub fn handle(&self, id: &str) -> Option<CallHandle> {
         self.lock().slot.as_ref().filter(|s| s.call.id == id).and_then(|s| s.handle.clone())
@@ -315,6 +331,7 @@ mod tests {
             started_at: None,
             end_reason: None,
             video: false,
+            peer_camera_off: false,
         }
     }
 
@@ -445,6 +462,35 @@ mod tests {
         assert_eq!(step_of_event(&CallEvent::Closed(MediaCloseReason::RelayDisconnected)), Step::End(Some(EndReason::Failed)));
         assert_eq!(step_of_event(&CallEvent::Closed(MediaCloseReason::SendFailed("x".into()))), Step::End(Some(EndReason::Failed)));
         assert_eq!(step_of_event(&CallEvent::VideoKeyframeNeeded), Step::Ignore);
+    }
+
+    #[test]
+    fn camera_do_outro_lado() {
+        let estado = |state| CallEvent::PeerVideoStateChanged {
+            source: "5521999999999@s.whatsapp.net".parse().unwrap(),
+            call_creator: "5521999999999@s.whatsapp.net".parse().unwrap(),
+            state,
+            orientation: None,
+            upgrade_token: None,
+        };
+        for (state, step) in [
+            (VideoState::Enabled, Step::PeerCamera(true)),
+            (VideoState::Disabled, Step::PeerCamera(false)),
+            (VideoState::Paused, Step::PeerCamera(false)),
+            (VideoState::Stopped, Step::PeerCamera(false)),
+            (VideoState::UpgradeRequestV2, Step::Ignore),
+        ] {
+            assert_eq!(step_of_event(&estado(state)), step, "{state:?}");
+        }
+        let c = calls();
+        c.begin_incoming(Call { video: true, ..call("A1", CallPhase::Active, CallDirection::In) }, offer()).unwrap();
+        assert!(c.set_peer_camera("A1", true).is_none(), "já estava ligada");
+        assert!(c.set_peer_camera("A1", false).unwrap().peer_camera_off);
+        assert!(c.set_peer_camera("A1", false).is_none());
+        assert!(!c.set_peer_camera("A1", true).unwrap().peer_camera_off);
+        c.end("A1", None).unwrap();
+        c.begin_incoming(call("B2", CallPhase::Active, CallDirection::In), offer()).unwrap();
+        assert!(c.set_peer_camera("B2", false).is_none(), "chamada de voz não tem câmera");
     }
 
     #[test]

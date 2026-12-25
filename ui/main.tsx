@@ -59,6 +59,7 @@ import { ChatItemMenu, drafts, isMuted, useDraft, isSnoozed, MessageHits, Shortc
 import { Avatar, refreshAvatars } from "./avatar.tsx";
 import { mergeChats } from "./chat-list.ts";
 import { CALL_EVENT, CallAccessProvider, CallBar, CallButton, useCalls } from "./call.tsx";
+import { useVideoPanel, VideoPanel } from "./call-video.tsx";
 import { PhonePairing, usePairing, type PairingController } from "./pair.tsx";
 import { CallHistoryPanel, useHasCallHistory } from "./call-history.tsx";
 import { createSyncDone, createSyncEnd, syncBadge } from "./sync-badge.ts";
@@ -3946,10 +3947,22 @@ function App() {
   const connection: Connection = state?.connection ?? { status: "iniciando", qr: null, me: null, error: null };
   const connected = online && connection.status === "conectado";
   const calls = useCalls(prefs?.pushToTalk);
+  const videoCalls = !!prefs?.videoCalls;
+  const video = useVideoPanel(calls.supported ? calls.call : null, videoCalls, selected);
+  const { reveal } = video;
+  const openFromList = useCallback(
+    (jid: string) => {
+      reveal();
+      openChat(jid);
+    },
+    [reveal, openChat],
+  );
   const pairing = usePairing(connection);
   // Os QRs acabam e a conexão reabre a cada poucos minutos: isso não pode tirar o formulário do número da tela.
   const typingPhone = pairing.step === "phone" && (connection.status === "reconectando" || connection.status === "iniciando");
   const showConnect = (connection.status === "qr" || typingPhone) && !skipConnect;
+  // A tela de conexão não tem o painel: ali a chamada fica na faixa.
+  const inVideoPanel = video.open && !showConnect;
   const inCall = calls.call !== null;
   // Erro ao ligar sem chamada na tela (409/503/500): a faixa não existe, então vai para o aviso do app.
   useEffect(() => {
@@ -4169,8 +4182,8 @@ function App() {
 
   return (
     <CallAccessProvider value={callAccess}>
-    <div className={`app${calls.supported && calls.call ? " app--call" : ""}`} data-view={current ? "chat" : "list"} onDragOver={onAppDragOver} onDrop={onAppDrop}>
-      <CallBar ctl={calls} onOpenChat={openChat} />
+    <div className={`app${calls.supported && calls.call && !inVideoPanel ? " app--call" : ""}${video.layout}`} data-view={current ? "chat" : "list"} onDragOver={onAppDragOver} onDrop={onAppDrop}>
+      {!inVideoPanel && <CallBar ctl={calls} onOpenChat={openChat} video={videoCalls} onShowVideo={video.show} />}
       {showConnect ? (
         <ConnectScreen connection={connection} pairing={pairing} onSkip={() => setSkipConnect(true)} />
       ) : (
@@ -4183,7 +4196,7 @@ function App() {
             byJid={shown}
             labels={labels}
             selected={selected}
-            onOpen={openChat}
+            onOpen={openFromList}
             onOpenAt={openAt}
             focusId={focus?.id ?? null}
             onVisible={onVisible}
@@ -4268,6 +4281,7 @@ function App() {
               </div>
             </section>
           )}
+          {video.shownId && <VideoPanel key={video.shownId} ctl={calls} panel={video} onOpenChat={openFromList} />}
         </>
       )}
       {state && settingsUsed.current && (

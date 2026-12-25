@@ -63,6 +63,9 @@ pub struct Call {
     /// O outro lado manda vídeo. Só vai no JSON quando há.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub video: bool,
+    /// O outro lado desligou ou pausou a câmera (só em chamada de vídeo). Só vai no JSON quando desligada.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub peer_camera_off: bool,
 }
 
 /// Falhas esperadas das ações de chamada; o servidor as traduz em 409, 400, 404 e 501.
@@ -111,6 +114,7 @@ mod tests {
             started_at: None,
             end_reason: None,
             video: false,
+            peer_camera_off: false,
         };
         let esperado = serde_json::json!({
             "id": "ABC123",
@@ -127,7 +131,8 @@ mod tests {
         let fim = Call { state: CallPhase::Ended, end_reason: Some(EndReason::RemoteHangup), started_at: Some(5), direction: CallDirection::Out, ..call };
         let v = serde_json::to_value(&fim).unwrap();
         assert_eq!((v["state"].as_str(), v["endReason"].as_str(), v["direction"].as_str(), v["startedAt"].as_i64()), (Some("ended"), Some("remoteHangup"), Some("out"), Some(5)));
-        assert_eq!(serde_json::to_value(Call { video: true, ..fim }).unwrap()["video"], true);
+        let de_video = serde_json::to_value(Call { video: true, peer_camera_off: true, ..fim }).unwrap();
+        assert_eq!((de_video["video"].as_bool(), de_video["peerCameraOff"].as_bool()), (Some(true), Some(true)));
     }
 
     #[test]

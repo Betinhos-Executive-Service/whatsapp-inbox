@@ -47,6 +47,7 @@ Fonte única para as tarefas 2, 3 e 4. Mudou aqui, muda nas três.
 
 ## Vídeo recebido (experimental, preferência `videoCalls`, desligada por padrão)
 - `Call.video: true` quando o outro lado manda vídeo; ausente na de voz ou se o decodificador não abriu.
+- `Call.peerCameraOff: true` enquanto o outro lado está com a câmera desligada ou pausada (vem em novo evento `call`; ausente com a câmera ligada e na chamada de voz). A conexão do vídeo fica aberta e a imagem volta quando ele religa.
 - `GET /api/calls/video` (WebSocket, só com `Origin` da própria página): abra quando `state` for `active` e `video` for `true`. Mande um texto com a largura máxima em pixels (`0` = original) e receba um binário com a imagem mais nova; peça a próxima depois de desenhar. Fecha no fim da chamada e no bloqueio do app.
 - Binário: 4 `u32` little-endian (largura, altura, quartos de volta no sentido horário para ficar em pé, número da imagem) e o I420 sem folga (Y, U, V). A largura pedida vale para a imagem já em pé.
 - Recusas: 404 com `x-inbox-token`, 403 outra origem ou sem `Origin`, 423 app bloqueado, 409 sem vídeo ou opção desligada.
