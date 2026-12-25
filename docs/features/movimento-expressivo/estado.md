@@ -4,13 +4,13 @@
 - Pronto quando: roteiro de animações verde no PR, com vídeo de antes e depois nos 3 estilos, e o Renan sentiu no app pelo instalador do PR
 - Fora do escopo: layout, cor, texto, sons, componentes do Design System (`ui/ds/`), popup de atualização e instalador
 - Nível: 2 (várias telas, questão de gosto)
-- Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 8 (microinterações e faixa de chamada) · sozinho
+- Etapa: 6 de 7 Revisar e verificar
+- Próximo passo: tarefa 9 (endurecer o roteiro para o CI, simplificar, vídeo de antes e depois, PR) · sozinho
 - Branch e PR: claude/determined-allen-9iqzvx (da `main`) · ainda não
 - Protótipo: C · Expressiva, escolhida em 24/12/2026 (`prototipos/tres-direcoes.html`, que guarda as três para comparação)
 - Go: 24/12/2026 19:58 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 25/12/2026 01:08
+- Atualizado: 25/12/2026 02:28
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -38,7 +38,7 @@ Hoje: entrada 260 ms e saída 190 ms com curva fixa; mola (~9% de passagem) só 
 | 5 | Menus e seletores: origem no clique ou no botão, cascata dos itens, seletor de reação e de emoji, respostas rápidas (`ui/message-menu.tsx`, `ui/organize.tsx`, `ui/emoji.tsx`, `ui/quick.tsx`) · prova: cena 8 (menus) e a nova de origem (tela: emil-design-eng) | 1, 2 | C8 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos com a cena 12 (origem e cascata); 359 testes ok |
 | 6 | Modais, painéis e avisos: entrada com mola e cascata, interrupção, saídas; pilha de avisos (`ui/dialogs.tsx`, `ui/settings.tsx`, `ui/contacts.tsx`, `ui/notes.tsx`, `ui/profile.tsx`, `ui/exit.tsx`, `Toasts`) · prova: cena 8 (painéis), a nova de avisos e `envio-falhas.mjs` (tela: emil-design-eng) | 1, 2 | C9, C10 | Sonnet | 25/12/2026 · roteiro verde nos 3 estilos com as cenas 13 (modais e painéis) e 14 (pilha de avisos), Vidro 3 de 3; `envio-falhas.mjs` ok; 360 testes ok |
 | 7 | Visualizador: voo com mola, volta sem quique, interrupção no meio (`ui/media.tsx`, `ui/gallery.tsx`) · prova: cena 7 em 10 rodadas (tela: emil-design-eng) | 1, 2 | C7 | Opus | 25/12/2026 · feita na sessão principal, sem subagente (o código já veio da tarefa 1; faltava prova): cena 7 ampliada, 10 de 10 rodadas isolada no Clássico e verde nos 3 estilos |
-| 8 | Microinterações e o que sobrou: enviar ↔ microfone, reação, estrela, marcação, bandeja de anexos, gravação, barra de resposta e de seleção, faixa de chamada nas fichas (`DESIGN.md` junto) · prova: cena 9 e a nova de bandeja e gravação (tela: emil-design-eng) | 1, 2 | C12 | Sonnet | |
+| 8 | Microinterações e o que sobrou: enviar ↔ microfone, reação, estrela, marcação, bandeja de anexos, gravação, barra de resposta e de seleção, faixa de chamada nas fichas (`DESIGN.md` junto) · prova: cena 9 e a nova de bandeja e gravação (tela: emil-design-eng) | 1, 2 | C12 | Sonnet | 25/12/2026 · roteiro verde: Clássico 2 de 2, Minimalista 1 de 1, Vidro 2 de 2; `envio-falhas.mjs` código 0; 23 testes de movimento, 361 da suíte, typecheck ok |
 | 9 | Revisar e entregar: `code-review`, `qualidade-antes-do-pr`, `verificacao-manter`, `ux-audit` Fluxo, vídeo de depois, PR | 3 a 8 | C14, C15, C18 | Sonnet (revisão) | |
 
 Tarefas 3 a 8 em sequência (todas mexem em `ui/main.tsx`, `ui/app.css` e no mesmo servidor de teste).
@@ -89,6 +89,15 @@ Achados da tarefa 7:
 - O voo com a ficha `move` (mola) e a volta de onde a imagem está já estavam em `useViewerMotion` (`ui/media.tsx`) desde a tarefa 1; nenhum código de tela mudou aqui. A cena 7 ganhou o quique do pouso e o Esc a ~90 ms do voo (a volta parte de onde a imagem está, a até 2 px).
 - A volta ficou em 170 ms (ficha `exit`; antes da feature eram 240 ms). Na VM não dá para sentir se ficou seca para uma imagem grande: conferir no app instalado (C18); se ficar, a volta do visualizador ganha tempo próprio.
 - Roteiro, modo `PRINTS=1`: travava esperando `decode()` de miniatura fora da tela e depois clicava numa miniatura que ainda não tinha carregado; agora rola até ela e espera carregar. O CI não usa esse modo.
+
+Achados da tarefa 8:
+- Enviar com resposta ou com anexo fecha a barra e a bandeja na hora, sem saída animada: segurar a altura por 170 ms faria a conversa descer ~50 px depois de a mensagem já ter aparecido (dedução do layout; a versão animada não foi montada para comparar). Saem animados: X e Esc na resposta, remover anexo, cancelar e enviar áudio, sair da seleção.
+- A barra de gravação e a de seleção saem por cima do campo que volta (`useLeaveInPlace`): por 170 ms os dois se sobrepõem, o que sai já quase transparente. Conferir no app instalado (C18); se incomodar, essas duas saídas saem.
+- Pressionar: nada novo. Os botões do campo já respondem com `scale(.97)` pelo `.bt-button` do DS e os chips de reação com `.94`.
+- O giro é só do ícone (o Enviar é retangular no Clássico e no Minimalista). O cronômetro da chamada ganhou uma subida `fast` ao aparecer.
+- Gravação provada na tela com o microfone fingido do Chromium; chamada com `/api/calls` e eventos fingidos. Microfone e chamada reais: não provados.
+- Revisão de tela (Sonnet, diff + spec): 0 alta, 1 média, 3 baixas. Corrigidas: anexo que vira figurinha ou é editado mantém o id (antes aparecia duplicado por 170 ms); o campo já nasce com o rascunho (antes o Enviar animava ao abrir conversa com rascunho; o quique já vinha da `main`, o giro era novo). Ficam, por custo desprezível: `TabIndicator` e a pilha de avisos refazem a medição a cada render do pai (impacto não medido).
+- Roteiro: o quique do aviso passou a ser lido na curva da transição e a reação nova espera a animação surgir; eram as duas conferências que falhavam de vez em quando.
 
 ## Pendências e fora de escopo
 - Nível "Suave" (direção B) como preferência ao lado de "Reduzir animações": só se a Expressiva cansar no uso real. As fichas ficam numa tabela, então é trocar a tabela; exigiria preferência nova nos dois servidores (Node e Rust).

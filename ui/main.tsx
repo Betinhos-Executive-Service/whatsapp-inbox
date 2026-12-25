@@ -1616,7 +1616,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [askingPhone, setAskingPhone] = useState(false);
-  const [draft, setDraft] = useState("");
+  // Já nasce com o rascunho: chegando um instante depois, o Enviar animava ao abrir a conversa.
+  const [draft, setDraft] = useState(() => drafts.get(chat.jid));
   const [sending, setSending] = useState(false);
   const [classifying, setClassifying] = useState(false);
   // Um painel lateral por vez: notas e lembretes ou perfil.
@@ -1746,7 +1747,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       list.map((a) => {
         if (a.id !== id) return a;
         if (a.preview) URL.revokeObjectURL(a.preview);
-        return toAttachment(file);
+        // Mesmo id: é o mesmo anexo com outro arquivo, não um que saiu e outro que entrou.
+        return { ...toAttachment(file), id };
       }),
     );
   /** Vira figurinha (WebP 512×512, convertido aqui mesmo) ou volta à foto original. */
@@ -1757,7 +1759,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         list.map((x) => {
           if (x.id !== a.id) return x;
           if (x.preview) URL.revokeObjectURL(x.preview);
-          return on ? { ...toAttachment(file), sticker: true, original: a.original ?? a.file } : toAttachment(file);
+          return { ...toAttachment(file), id: a.id, ...(on && { sticker: true, original: a.original ?? a.file }) };
         }),
       );
     } catch (e) {
