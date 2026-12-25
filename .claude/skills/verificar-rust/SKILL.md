@@ -39,6 +39,9 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - Chamadas de voz (`inbox-core/src/calls.rs`, `inbox-wa/src/calls.rs`, `client/voice.rs`, `inbox-server/src/calls.rs`): testes cobrem estados, 2ª oferta recusada, rotas 409/503/400 e o registro no chat (`ingest::tests::chamada_feita_*`: chamada feita sai como mensagem minha; "não atendida" não soma não lida).
 - `inbox-audio`: testes do conversor (48k/2ch, 44.1k/1ch → 960 amostras a 16 kHz) e do AEC em eco sintético. Som real só com `cargo run -p inbox-audio --example eco_local` na máquina do Renan (fala → ouve de volta sem microfonia).
 
+- Link de convite e permissões de grupo: `group_tests` sobe o servidor com um `WaClient` falso (`start_with`); método novo na trait entra também no falso. Aplicação real no grupo só com WhatsApp real.
+- `CARGO_TARGET_DIR` dividido entre clones do repositório: os crates do workspace têm o mesmo hash e a checagem é por data, então um clone pode ligar o `inbox-core` do outro (erro "no `X` in `wa`"). Use um alvo por clone.
+
 ## Evidência obrigatória
 - Saída do `cargo test` e das duas paridades em `.verificacao/<data>-<branch>/`.
 

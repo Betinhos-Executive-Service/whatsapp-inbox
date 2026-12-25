@@ -221,8 +221,12 @@ export type Profile = {
     meAdmin: boolean;
     /** Só admins mudam nome e descrição. */
     restrict: boolean;
+    /** Ausente no servidor Node: a tela esconde a seção. */
+    permissions?: GroupPermissions;
   } | null;
 };
+export type GroupWho = "all" | "admins";
+export type GroupPermissions = { editInfo: GroupWho; sendMessages: GroupWho; addMembers: GroupWho; approval: boolean };
 export type ParticipantAction = "add" | "remove" | "promote" | "demote";
 export type ParticipantResult = { jid: string; ok: boolean; reason: string | null };
 
@@ -350,6 +354,10 @@ export const api = {
   updateParticipants: (jid: string, action: ParticipantAction, participants: string[]) =>
     request<ParticipantResult[]>("POST", `${chatPath(jid)}/participants`, { action, participants }),
   updateGroupInfo: (jid: string, info: { subject?: string; description?: string }) => request<Chat>("POST", `${chatPath(jid)}/group-info`, info),
+  /** Link de convite e permissões (só o servidor Rust). */
+  inviteLink: (jid: string) => request<{ link: string }>("GET", `${chatPath(jid)}/invite-link`),
+  resetInviteLink: (jid: string) => request<{ link: string }>("POST", `${chatPath(jid)}/invite-link/reset`, {}),
+  setGroupSettings: (jid: string, settings: Partial<GroupPermissions>) => request<{ ok: true }>("POST", `${chatPath(jid)}/group-settings`, settings),
   /** Foto do grupo: JPEG em base64 (já redimensionado) ou remoção. */
   setGroupPhoto: (jid: string, data: string) => request<{ ok: true }>("POST", `${chatPath(jid)}/photo`, { data }),
   removeGroupPhoto: (jid: string) => request<{ ok: true }>("DELETE", `${chatPath(jid)}/photo`, {}),

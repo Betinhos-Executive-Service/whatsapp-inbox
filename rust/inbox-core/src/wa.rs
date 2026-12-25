@@ -192,6 +192,41 @@ pub struct GroupProfile {
     pub me_admin: bool,
     /// Só admins mudam nome e descrição.
     pub restrict: bool,
+    pub permissions: GroupPermissions,
+}
+
+/// Quem pode fazer algo no grupo.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum GroupWho {
+    All,
+    Admins,
+}
+
+impl GroupWho {
+    pub fn admins_if(admins: bool) -> Self {
+        if admins { Self::Admins } else { Self::All }
+    }
+}
+
+/// Permissões atuais do grupo.
+#[derive(Serialize, Clone, Copy, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupPermissions {
+    pub edit_info: GroupWho,
+    pub send_messages: GroupWho,
+    pub add_members: GroupWho,
+    /// Quem entra precisa da aprovação de um admin.
+    pub approval: bool,
+}
+
+/// Uma permissão a mudar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupSetting {
+    EditInfo(GroupWho),
+    SendMessages(GroupWho),
+    AddMembers(GroupWho),
+    Approval(bool),
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -418,6 +453,10 @@ pub trait WaClient: Send + Sync {
     async fn leave_group(&self, jid: &str) -> Result<()>;
     /// Aceita o convite recebido na mensagem `id`; devolve o JID do grupo.
     async fn accept_invite(&self, jid: &str, id: &str) -> Result<String>;
+    /// Link de convite do grupo; `reset` cria outro e o anterior deixa de valer.
+    async fn invite_link(&self, jid: &str, reset: bool) -> Result<String>;
+    /// Muda uma permissão do grupo (só admins).
+    async fn set_group_setting(&self, jid: &str, setting: GroupSetting) -> Result<()>;
 
     /// Ressincroniza as etiquetas do WhatsApp Business.
     async fn business_labels(&self) -> Result<LabelsFound>;
@@ -629,6 +668,12 @@ impl WaClient for DisabledWa {
         starting()
     }
     async fn accept_invite(&self, _: &str, _: &str) -> Result<String> {
+        starting()
+    }
+    async fn invite_link(&self, _: &str, _: bool) -> Result<String> {
+        starting()
+    }
+    async fn set_group_setting(&self, _: &str, _: GroupSetting) -> Result<()> {
         starting()
     }
 

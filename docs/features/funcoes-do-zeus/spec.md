@@ -9,11 +9,11 @@ Uma linha por cenário. O ID nunca muda nem é reaproveitado; cenário que sai v
 
 | ID | Cenário (ação → resultado) | Estado | Prova |
 |---|---|---|---|
-| G1 | Admin abre o perfil do grupo → vê "Link de convite" e Copiar; clicar copia o link | pendente | — |
-| G2 | Admin clica Redefinir link e confirma → aparece o link novo; o antigo deixa de valer | pendente | — |
-| G3 | Admin muda quem pode editar os dados, enviar mensagens, adicionar pessoas e se a entrada precisa de aprovação → a opção fica gravada e reaparece ao reabrir | pendente | — |
-| G4 | Quem não é admin → vê as permissões sem poder mudar, com o motivo; só vê o link se o grupo permitir | pendente | — |
-| G5 | WhatsApp recusa ou está desconectado → aviso curto e a tela volta ao valor anterior | pendente | — |
+| G1 | Admin abre o perfil do grupo → vê "Link de convite" e Copiar; clicar copia o link | passou (local) | nível 4: roteiro no navegador (link visível, Copiar grava na área de transferência), print `prints/grupos-admin.png`; falta grupo real |
+| G2 | Admin clica Redefinir link e confirma → aparece o link novo; o antigo deixa de valer | passou (local) | nível 4: cancelar não chama a rota, confirmar mostra o link novo; print `prints/grupos-confirmar-redefinir.png`; falta grupo real |
+| G3 | Admin muda quem pode editar os dados, enviar mensagens, adicionar pessoas e se a entrada precisa de aprovação → a opção fica gravada e reaparece ao reabrir | passou (local) | nível 4: teste `group_tests::link_e_permissoes_chegam_ao_whatsapp` e roteiro no navegador; falta grupo real |
+| G4 | Quem não é admin → vê as permissões sem poder mudar, com o motivo; só vê o link se o grupo permitir | passou (local) | nível 4: interruptores desabilitados com o motivo, sem Redefinir; print `prints/grupos-nao-admin.png` |
+| G5 | WhatsApp recusa ou está desconectado → aviso curto e a tela volta ao valor anterior | passou (local) | nível 4: testes `nao_grupo_400_e_recusa_do_whatsapp_vira_erro` e `whatsapp_desligado_responde_erro`; print `prints/grupos-recusa.png` |
 | P1 | Tela de conexão → "Conectar com número de telefone" → digita o número com DDI → aparece o código de 8 caracteres e o passo a passo | pendente | — |
 | P2 | Digita o código no celular → o app conecta e abre as conversas (WhatsApp real) | pendente | — |
 | P3 | Número inválido ou código vencido → mensagem clara, Gerar outro código e Voltar ao QR | pendente | — |

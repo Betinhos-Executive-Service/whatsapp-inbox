@@ -4,13 +4,13 @@
 - Pronto quando: cada tema tem PR com CI verde e prints com dado fictício, e o que depende de WhatsApp real passa no teste do Renan no PC, pelo instalador do PR.
 - Fora do escopo: chamada em grupo e link de chamada, canais, mensagens interativas, GIF e figurinhas, conversas favoritas, arquivo cifrado, ajustes de privacidade, proxy, macOS, app Electron, ferramentas novas no MCP.
 - Nível: 2 (várias telas, protocolo, áudio e vídeo; não cabe numa sessão)
-- Etapa: 5 de 7 Construir
-- Próximo passo: construir as tarefas 1, 2 e 3 (Grupos, conectar por número, bloqueio do app), cada uma no seu PR · com Claude
+- Etapa: 6 de 7 Revisar e verificar (tarefas 1 a 3); 5 de 7 Construir para as demais
+- Próximo passo: CI verde nos PRs de Grupos, conectar por número e bloqueio; depois teste real no PC do Renan · com Claude
 - Branch e PR: `claude/focused-gates-9akqjx` (docs e tema 1) · https://github.com/Betinhos-Executive-Service/whatsapp-inbox/pull/205
 - Protótipo: aprovado, variação C (painel ao lado da conversa, com Ampliar) em `prototipo/video-variantes.html?variant=C`; demais telas seguem o `DESIGN.md`, sem protótipo
 - Go: 25/12/2026 00:18 · Renan (card): tudo, na ordem do plano; um PR por tema em branches `claude/<tema>` saindo da `main`; sem merge sem o ok dele
 - PROD: ainda não
-- Atualizado: 25/12/2026 00:18
+- Atualizado: 25/12/2026 00:51
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -25,6 +25,7 @@
 | 25/12/2026 | Tela de vídeo: variação C, painel ao lado da conversa, com Ampliar | Dá para digitar e consultar a conversa durante a chamada | Renan (card) |
 | 25/12/2026 | Com o app bloqueado, o MCP continua lendo e enviando | O bloqueio esconde só a tela; parar junto derrubaria as automações a cada bloqueio automático. Trancada segue fora do MCP | Renan (card) |
 | 25/12/2026 | Vídeo começa por um ensaio técnico de uma sessão (tarefa 12) | Provar no PC dele que os quadros chegam à interface sem travar antes de abrir os PRs de vídeo | Claude (proposto), Renan (Go) |
+| 25/12/2026 | Segurança (Grupos): sem superfície tocada | Sem segredo, entrada nova sem autenticação além das rotas locais já existentes, nem dependência nova | Claude |
 | 25/12/2026 | Sem troca de biblioteca: `whatsapp-rust` 0.8.0 já tem convite, permissões, pareamento por código e vídeo | Conferido no código da crate | Claude |
 
 ## Tarefas e provas
@@ -32,7 +33,7 @@ Modelo Sonnet salvo indicação; Opus em segurança (bloqueio, trancadas) e temp
 
 | # | Tarefa | Depende de | Cenários (IDs da spec) | Modelo | Feita |
 |---|---|---|---|---|---|
-| 1 | PR Grupos: `invite_link` e `set_group_setting` no `WaClient`, rotas, seção no perfil do grupo (tela: emil-design-eng), fake-api e testes | — | G1–G5 | Sonnet | — |
+| 1 | PR Grupos: `invite_link` e `set_group_setting` no `WaClient`, rotas, seção no perfil do grupo (tela: emil-design-eng), fake-api e testes | — | G1–G5 | Sonnet |25/12/2026: código, testes e prints no #205; falta grupo real |
 | 2 | PR Conectar por número: pedido de código no `inbox-wa`, rota, caminho novo na tela de conexão e em Contas (tela: emil-design-eng), testes | — | P1–P4 | Sonnet | — |
 | 3 | PR Bloqueio do app: verificador no servidor, rotas `lock`, tela de bloqueio, bloqueio automático, atalho, aviso sem conteúdo (tela: emil-design-eng) | — | B1–B5 | Opus | — |
 | 4 | PR Trancar conversa: `chats.locked`, filtro em toda leitura de `chats`, pasta Trancadas, MCP e IA de fora (tela: emil-design-eng) | 3 | T1–T6 | Opus | — |

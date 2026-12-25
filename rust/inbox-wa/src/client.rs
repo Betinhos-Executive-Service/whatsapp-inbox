@@ -18,7 +18,7 @@ use inbox_core::inputs::{ChatInit, ChatPatch, MessageAndChat, MessageKeyRef, Nam
 use inbox_core::js::js_trim;
 use inbox_core::types::{Chat, Message, QuickReply};
 use inbox_core::wa::{
-    ConnectionState, ConnectionStatus, ContactCard, DeliveryEntry, GroupInfo, GroupProfile, LabelsFound, MediaRef, OutgoingFile,
+    ConnectionState, ConnectionStatus, ContactCard, DeliveryEntry, GroupInfo, GroupPermissions, GroupProfile, GroupSetting, GroupWho, LabelsFound, MediaRef, OutgoingFile,
     Participant, ParticipantAction, ParticipantResult, Place, PresenceEvent, PresenceState, Profile, RemoveEvent, ReuploadedMedia,
     SendOptions, TypingState, WA_NOT_CONNECTED_ERROR, WAKE_REASON, WaClient, WaEvent, event_channel,
 };
@@ -34,8 +34,8 @@ use whatsapp_rust::wacore::types::events::{BatchOrigin, Event, EventHandler};
 use whatsapp_rust::wacore::types::message::AddressingMode;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust::{
-    AppStateError, AppStateResyncMode, Client, EditOptions, GroupCreateOptions, GroupDescription, GroupMetadata, GroupSubject, Jid,
-    JoinGroupResult, MediaReuploadError, MediaReuploadRequest, MediaRetryResult, MessageId, MessageRef, PresencePolicy, PreviousDescription,
+    AppStateError, AppStateResyncMode, Client, EditOptions, GroupCreateOptions, GroupDescription, GroupError, GroupMetadata, GroupSubject, IqError, Jid,
+    JoinGroupResult, MediaReuploadError, MediaReuploadRequest, MediaRetryResult, MemberAddMode, MembershipApprovalMode, MessageId, MessageRef, PresencePolicy, PreviousDescription,
     ProfilePictureLookup, ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType, RevokeType, SendRequest, UploadOptions,
     WAPatchName, message_range,
 };
@@ -135,6 +135,14 @@ pub struct QuickReplySync {
 
 fn err<E: std::fmt::Display>(e: E) -> anyhow::Error {
     anyhow!("{e}")
+}
+
+/// A recusa por permissão vem como texto técnico da biblioteca; o resto passa como veio.
+fn group_err(e: GroupError) -> anyhow::Error {
+    match e {
+        GroupError::Iq(IqError::ServerError { code: 401 | 403, .. }) => anyhow!("O WhatsApp recusou: só admins do grupo podem fazer isso."),
+        e => err(e),
+    }
 }
 
 /// Intervalo mínimo entre dois diagnósticos de recusa do mesmo grupo.
@@ -2046,6 +2054,13 @@ impl WaClient for WhatsApp {
                 participants,
                 me_admin,
                 restrict: meta.is_locked,
+                permissions: GroupPermissions {
+                    edit_info: GroupWho::admins_if(meta.is_locked),
+                    send_messages: GroupWho::admins_if(meta.is_announcement),
+                    // Sem o campo o WhatsApp trata como "só admins".
+                    add_members: GroupWho::admins_if(meta.member_add_mode != Some(MemberAddMode::AllMemberAdd)),
+                    approval: meta.membership_approval,
+                },
             };
             return Ok(Profile { about: None, about_at: None, blocked: false, group: Some(group) });
         }
@@ -2155,6 +2170,32 @@ impl WaClient for WhatsApp {
             inner.store().set_names(&group, &NamesIn { saved: Some(n), push: None })?;
         }
         Ok(group)
+    }
+
+    async fn invite_link(&self, jid: &str, reset: bool) -> Result<String> {
+        let client = self.0.ready()?;
+        client.groups().get_invite_link(jid_of(jid)?, reset).await.map_err(group_err)
+    }
+
+    async fn set_group_setting(&self, jid: &str, setting: GroupSetting) -> Result<()> {
+        let client = self.0.ready()?;
+        let target = jid_of(jid)?;
+        let g = client.groups();
+        match setting {
+            GroupSetting::EditInfo(who) => g.set_locked(target, who == GroupWho::Admins).await,
+            GroupSetting::SendMessages(who) => g.set_announce(target, who == GroupWho::Admins).await,
+            GroupSetting::AddMembers(who) => {
+                let mode = if who == GroupWho::Admins { MemberAddMode::AdminAdd } else { MemberAddMode::AllMemberAdd };
+                g.set_member_add_mode(target, mode).await
+            }
+            GroupSetting::Approval(on) => {
+                let mode = if on { MembershipApprovalMode::On } else { MembershipApprovalMode::Off };
+                g.set_membership_approval(target, mode).await
+            }
+        }
+        .map_err(group_err)?;
+        self.0.core.forget_group(jid);
+        Ok(())
     }
 
     async fn business_labels(&self) -> Result<LabelsFound> {
