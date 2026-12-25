@@ -169,6 +169,9 @@
 .notes__body > :nth-child(4) { animation-delay: calc(var(--bt-motion-stagger) * 4); }
 .modal__panel > :nth-child(n + 6),
 .notes__body > :nth-child(n + 5) { animation-delay: calc(var(--bt-motion-stagger) * 5); }
+/* Busca do seletor de conversas (ui/forward.tsx): depois de filtrar (`data-settled`), lista e aviso de
+ * vazio trocam um pelo outro no lugar, sem refazer a entrada do bloco. */
+.modal__panel[data-settled] > :is(.forward-dialog__list, .forward-dialog__empty) { animation: none; }
 
 /* ===== Saídas ===== */
 /* Modais, gavetas, menus, seletor de emoji e painéis laterais (ui/exit.tsx e useExit mantêm o elemento na

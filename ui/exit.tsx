@@ -19,6 +19,13 @@ export function useHeld<T>(value: T, leaving: boolean): T {
   return held.current;
 }
 
+/** Uma vez verdadeiro, fica: "já trocou de conteúdo", "já filtrou" (daí em diante nada entra em cascata). */
+export function useLatch(now: boolean): true | undefined {
+  const on = useRef(false);
+  if (now) on.current = true;
+  return on.current || undefined;
+}
+
 /**
  * Para quem sai e dá o lugar na hora a outro (barra de gravação, barra de seleção): guarda onde o
  * elemento estava e, na saída, tira-o do fluxo nesse mesmo lugar, por cima de quem voltou. Assim não há
@@ -82,11 +89,9 @@ function useMenuReturnFocus(panel: RefObject<HTMLElement | null>, closing: boole
  * Chame depois do efeito que posiciona o menu: a origem depende de onde ele ficou.
  */
 export function useMenuMotion(panel: RefObject<HTMLElement | null>, closing: boolean, from: Point, swappedNow: boolean): true | undefined {
-  const swapped = useRef(false);
-  if (swappedNow) swapped.current = true;
   useMenuReturnFocus(panel, closing);
   useLayoutEffect(() => growFrom(panel.current, from));
-  return swapped.current || undefined;
+  return useLatch(swappedNow);
 }
 
 export function Exit<T>({ value, children }: { value: T | null | undefined | false; children: (value: T) => ReactNode }) {
