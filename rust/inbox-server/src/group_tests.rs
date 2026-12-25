@@ -17,9 +17,11 @@ const PERSON: &str = "5511900000000%40s.whatsapp.net";
 
 /// Anota o que as rotas pediram; `fail` simula a recusa do WhatsApp. O resto não é usado aqui.
 #[derive(Default)]
-struct FakeWa {
+pub(crate) struct FakeWa {
     calls: Mutex<Vec<String>>,
     fail: bool,
+    /// Vídeo da chamada em curso.
+    pub video: Mutex<Option<inbox_core::call_video::Frames>>,
 }
 
 impl FakeWa {
@@ -42,6 +44,7 @@ impl WaClient for FakeWa {
         self.record(format!("{setting:?}"))
     }
 
+    fn call_video(&self) -> Option<inbox_core::call_video::Frames> { self.video.lock().unwrap().clone() }
     fn state(&self) -> ConnectionState { ConnectionState::disabled() }
     fn subscribe(&self) -> broadcast::Receiver<WaEvent> { broadcast::channel(1).0.subscribe() }
     fn wake(&self, _: Option<&str>) {}
@@ -92,7 +95,7 @@ impl WaClient for FakeWa {
 }
 
 /// `None`: o cliente desligado de verdade.
-async fn server(name: &str, wa: Option<Arc<dyn WaClient>>) -> (Running, std::path::PathBuf) {
+pub(crate) async fn server(name: &str, wa: Option<Arc<dyn WaClient>>) -> (Running, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!("inbox-grupo-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     // `wa_disabled` só evita a IA e a conexão; as rotas olham o `enabled()` do cliente falso.

@@ -60,6 +60,9 @@ pub struct Call {
     /// Epoch em ms de quando ficou `Active`.
     pub started_at: Option<i64>,
     pub end_reason: Option<EndReason>,
+    /// O outro lado manda vídeo. Só vai no JSON quando há.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub video: bool,
 }
 
 /// Falhas esperadas das ações de chamada; o servidor as traduz em 409, 400, 404 e 501.
@@ -107,6 +110,7 @@ mod tests {
             muted: false,
             started_at: None,
             end_reason: None,
+            video: false,
         };
         let esperado = serde_json::json!({
             "id": "ABC123",
@@ -123,6 +127,7 @@ mod tests {
         let fim = Call { state: CallPhase::Ended, end_reason: Some(EndReason::RemoteHangup), started_at: Some(5), direction: CallDirection::Out, ..call };
         let v = serde_json::to_value(&fim).unwrap();
         assert_eq!((v["state"].as_str(), v["endReason"].as_str(), v["direction"].as_str(), v["startedAt"].as_i64()), (Some("ended"), Some("remoteHangup"), Some("out"), Some(5)));
+        assert_eq!(serde_json::to_value(Call { video: true, ..fim }).unwrap()["video"], true);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 ---
 name: verificar-rust
-description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, inbox-wa, inbox-ai, inbox-audio, inbox-desktop) e os scripts de paridade e desempenho em bench/**: testes do workspace, paridade de leitura e escrita contra o servidor Node e benchmark. Use após mudar rust/** ou bench/**."
+description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, inbox-wa, inbox-ai, inbox-audio, inbox-video, inbox-desktop) e os scripts de paridade e desempenho em bench/**: testes do workspace, paridade de leitura e escrita contra o servidor Node e benchmark. Use após mudar rust/** ou bench/**."
 ---
 # Verificar Rust
 
@@ -45,10 +45,11 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - Link de convite e permissões de grupo: `group_tests` sobe o servidor com um `WaClient` falso (`start_with`); método novo na trait entra também no falso. Aplicação real no grupo só com WhatsApp real.
 - `CARGO_TARGET_DIR` dividido entre clones do repositório: os crates do workspace têm o mesmo hash e a checagem é por data, então um clone pode ligar o `inbox-core` do outro (erro "no `X` in `wa`"). Use um alvo por clone.
 - Bloqueio do app (mudou `password.rs`, `lock.rs` ou um toast): `cargo test -p inbox-server lock` e `password`, `cargo test -p inbox-desktop bloqueado`. O relógio é injetado: nada de `sleep`. Todo toast novo com dado de conversa passa por `show_toast` (`main.rs`), nunca direto por `toast::show`; canal novo da ponte já nasce descartado no bloqueio (`policy::allowed_while_locked`).
+- Vídeo recebido na chamada (`inbox-video`, `inbox-wa/src/video.rs`, `inbox-server/src/video.rs`): `cargo test -p inbox-video` (ida e volta e perda, com o RTP/SRTP da biblioteca), `cargo test -p inbox-wa voice` (oferta com a opção ligada e desligada) e `cargo test -p inbox-server video` (WebSocket). O `openh264` compila C++ do fonte embutido. Não provam: celular real, imagem no WebView2.
 
 ## Evidência obrigatória
 - Saída do `cargo test` e das duas paridades em `.verificacao/<data>-<branch>/`.
 
 ## Limites
-- Não verificável aqui nem na nuvem: áudio real e chamadas com WhatsApp real (cenários da `docs/features/chamadas-voz-video/spec.md`), WhatsApp real (`inbox-wa`, QR, envio, mídia, `ServerAck`), app Tauri no Windows (bandeja, instalador, atualização), IA real, MCP registrado no Claude Code real.
+- Não verificável aqui nem na nuvem: áudio e vídeo reais e chamadas com WhatsApp real (cenários da `docs/features/chamadas-voz-video/spec.md`), WhatsApp real (`inbox-wa`, QR, envio, mídia, `ServerAck`), app Tauri no Windows (bandeja, instalador, atualização), IA real, MCP registrado no Claude Code real.
 - Trocar do Baileys para o whatsapp-rust exige parear de novo (sessão em `DATA_DIR/wa-rust/`).

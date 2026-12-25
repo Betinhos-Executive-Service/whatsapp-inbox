@@ -181,6 +181,11 @@ impl AppLock {
         self.inner().locked
     }
 
+    /// Avisa a cada mudança do bloqueio; o estado vem de `locked`.
+    pub(crate) fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
+    }
+
     /// Alguém usou a janela: a contagem do tempo parado recomeça. Se o prazo já passou (volta da suspensão), o app
     /// está bloqueado: avisa as páginas já, sem esperar a volta do `watch`.
     pub fn touch(&self) {
@@ -344,7 +349,7 @@ fn mic_in_use(call: &Call) -> bool {
 
 /// Manda o evento `lock` às páginas desta conta a cada mudança, inclusive a do tempo parado.
 pub async fn watch(app: Shared) {
-    let mut changes = app.lock.changed.subscribe();
+    let mut changes = app.lock.changes();
     let mut last = app.lock.status();
     loop {
         tokio::select! {

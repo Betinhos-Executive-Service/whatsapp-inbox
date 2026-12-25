@@ -594,7 +594,7 @@ fn prefs_partial(v: &Value) -> V<serde_json::Map<String, Value>> {
             out.insert(k.into(), Value::String(t));
         }
     }
-    for k in ["reduceMotion", "useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona"] {
+    for k in ["reduceMotion", "useStatus", "useLabels", "useAiClassify", "usePriority", "usePersona", "videoCalls"] {
         if let Some(b) = o.opt_bool(k)? {
             out.insert(k.into(), Value::Bool(b));
         }

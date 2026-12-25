@@ -1689,6 +1689,9 @@ impl WaClient for WhatsApp {
     fn current_call(&self) -> Option<inbox_core::calls::Call> {
         self.0.calls.current()
     }
+    fn call_video(&self) -> Option<inbox_core::call_video::Frames> {
+        self.0.calls.video()
+    }
     fn call_devices(&self) -> (Vec<inbox_core::call_audio::AudioDevice>, Option<String>) {
         let audio = self.0.calls.audio();
         (audio.devices(), audio.device())

@@ -27,6 +27,7 @@ static DEFAULTS: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::
         "usePriority": true,
         "usePersona": true,
         "pushToTalk": { "enabled": false, "key": "Space" },
+        "videoCalls": false,
     });
     v.as_object().cloned().unwrap()
 });
@@ -188,6 +189,16 @@ mod tests {
         }
         assert!(valid("reduceMotion", &json!(true)));
         assert!(!valid("reduceMotion", &json!("sim")));
+    }
+
+    #[test]
+    fn chamada_de_video_vem_desligada() {
+        let s = open("video");
+        assert!(read(&s)["videoCalls"] == false && !s.video_calls());
+        let patch = crate::schemas::settings(&json!({ "prefs": { "videoCalls": true } })).unwrap().prefs.unwrap();
+        save(&s, patch).unwrap();
+        assert!(read(&s)["videoCalls"] == true && s.video_calls());
+        assert!(crate::schemas::settings(&json!({ "prefs": { "videoCalls": "sim" } })).is_err());
     }
 
     #[test]

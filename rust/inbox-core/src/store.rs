@@ -638,6 +638,12 @@ impl Store {
         Ok(conn.prepare_cached("select value from settings where key = ?")?.query_row([key], |r| r.get(0)).optional()?)
     }
 
+    /// Preferência "Chamada de vídeo (experimental)": desligada por padrão.
+    pub fn video_calls(&self) -> bool {
+        let prefs = self.get_setting("prefs").ok().flatten().and_then(|p| serde_json::from_str::<serde_json::Value>(&p).ok());
+        prefs.is_some_and(|p| p["videoCalls"] == true)
+    }
+
     pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
         let conn = self.write();
         conn.no_chat_effect();

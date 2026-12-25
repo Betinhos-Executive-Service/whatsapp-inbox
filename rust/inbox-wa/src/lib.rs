@@ -14,4 +14,5 @@ pub mod jid;
 pub mod poll;
 pub mod presence;
 pub mod text;
+mod video;
 pub use client::WhatsApp;

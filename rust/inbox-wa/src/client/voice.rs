@@ -3,11 +3,12 @@
 
 use inbox_core::calls::{Call, CallDirection, CallFailure, CallPhase, EndReason};
 use inbox_core::call_audio::Tone;
-use whatsapp_rust::voip::CallHandle;
+use whatsapp_rust::voip::{CallHandle, KeyframeUrgency};
 use whatsapp_rust::wacore::types::call::{CallAction, IncomingCall};
 
 use super::*;
 use crate::calls::{EarlyEnd, Ended, Step, device_reject, end_of_reject, end_of_terminate, open_ports, step_of_event};
+use crate::video::{NoCamera, VideoIn};
 
 fn call_ev(id: &str, from: &str, status: CallStatus) -> CallEv {
     CallEv { id: id.to_owned(), from: from.to_owned(), caller_pn: None, group_jid: None, is_group: false, is_video: false, offline: false, at_secs: None, status }
@@ -93,11 +94,11 @@ impl Inner {
     pub(super) fn voice_signal(self: &Arc<Self>, c: &IncomingCall) {
         match &c.action {
             CallAction::Offer { call_id, call_creator, caller_pn, is_video, group_jid, .. } => {
-                // Vídeo e grupo ficam fora do 1º corte: seguem só no registro do chat e tocando no celular.
-                if c.offline || *is_video || group_jid.is_some() {
+                // Grupo, e vídeo com a opção desligada: seguem só no registro do chat e tocando no celular.
+                if c.offline || group_jid.is_some() || (*is_video && !self.store().video_calls()) {
                     return;
                 }
-                self.voice_offer(c, call_id, &s(call_creator), caller_pn.as_ref().map(s));
+                self.voice_offer(c, call_id, &s(call_creator), caller_pn.as_ref().map(s), *is_video);
             }
             CallAction::Accept { call_id, .. } => match self.calls.phase_of(call_id) {
                 Some(CallPhase::Ringing) => self.voice_ended_remotely(call_id, Some(EndReason::Elsewhere)),
@@ -123,7 +124,7 @@ impl Inner {
         }
     }
 
-    fn voice_offer(self: &Arc<Self>, c: &IncomingCall, id: &str, creator: &str, caller_pn: Option<String>) {
+    fn voice_offer(self: &Arc<Self>, c: &IncomingCall, id: &str, creator: &str, caller_pn: Option<String>, video: bool) {
         let chat_jid = self.core.canonical(creator, caller_pn.as_deref()).unwrap_or_else(|_| creator.to_owned());
         let call = Call {
             id: id.to_owned(),
@@ -135,6 +136,7 @@ impl Inner {
             muted: false,
             started_at: None,
             end_reason: None,
+            video,
         };
         match self.calls.begin_incoming(call, c.clone()) {
             Ok(call) => {
@@ -228,6 +230,7 @@ impl Inner {
             muted: false,
             started_at: None,
             end_reason: None,
+            video: false,
         };
         self.core.dial_call(&id, jid);
         // Toque e aviso antes de a chamada ocupar a vaga: um fim que chegue depois sai depois deles.
@@ -247,21 +250,50 @@ impl Inner {
         Ok(call)
     }
 
+    /// Prepara o vídeo que vai chegar. Se não abrir, a chamada segue só com voz.
+    fn incoming_video(&self, call: &Call, open: impl FnOnce() -> Result<VideoIn>) -> Option<VideoIn> {
+        if !call.video {
+            return None;
+        }
+        open()
+            .inspect_err(|e| {
+                self.core.diag(format!("chamada sem vídeo, o decodificador não abriu: {e:#}"));
+                if let Some(call) = self.calls.voice_only(&call.id) {
+                    self.emit_call(&call);
+                }
+            })
+            .ok()
+    }
+
     pub(super) async fn voice_accept(self: &Arc<Self>, id: &str) -> Result<Call> {
         let client = self.ready()?;
         let incoming = self.calls.pending_offer(id)?;
         let connecting = self.calls.set_phase(id, CallPhase::Connecting).ok_or(CallFailure::NotFound)?;
         self.calls.audio().ring(None);
         self.emit_call(&connecting);
+        let on_air = Arc::new(OnceLock::<CallHandle>::new());
+        let peer = on_air.clone();
+        let video = self.incoming_video(&connecting, || {
+            VideoIn::open(move || {
+                // Antes de o `start()` devolver a chamada não há a quem pedir; o pedido se repete.
+                if let Some(call) = peer.get() {
+                    call.request_peer_keyframe(KeyframeUrgency::Immediate);
+                }
+            })
+        });
         let started: Result<(CallHandle, Box<dyn Send>)> = async {
             let (mic, speaker, guard) = open_ports(&**self.calls.audio())?;
-            let handle = client.voip().accept(&incoming).audio(mic, speaker).start().await.map_err(|e| anyhow!("Não consegui atender: {e}"))?;
+            let voip = client.voip();
+            let answer = voip.accept(&incoming).audio(mic, speaker);
+            let answer = if let Some(v) = &video { answer.video(NoCamera, v.sink()) } else { answer };
+            let handle = answer.start().await.map_err(|e| anyhow!("Não consegui atender: {e}"))?;
             Ok((handle, guard))
         }
         .await;
         match started {
             Ok((handle, guard)) => {
-                if !self.calls.attach(id, handle.clone(), guard) {
+                let _ = on_air.set(handle.clone());
+                if !self.calls.attach(id, handle.clone(), guard, video) {
                     // Encerrada durante `Connecting`: o `start()` terminou tarde; derruba o que subiu e devolve o estado final.
                     let _ = handle.terminate().await;
                     return Ok(Call { state: CallPhase::Ended, end_reason: Some(EndReason::Hangup), ..connecting });
@@ -322,5 +354,107 @@ impl Inner {
         let call = self.calls.set_muted(id, muted).ok_or(CallFailure::NotFound)?;
         self.emit_call(&call);
         Ok(call)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inbox_core::call_audio::{AudioDevice, CallAudio, CallAudioPorts, NullAudio};
+
+    /// Anota os toques.
+    #[derive(Default)]
+    struct Rings(Mutex<Vec<Option<Tone>>>);
+
+    impl CallAudio for Rings {
+        fn open(&self) -> Result<CallAudioPorts> {
+            NullAudio.open()
+        }
+        fn ring(&self, tone: Option<Tone>) {
+            self.0.lock().unwrap().push(tone);
+        }
+        fn devices(&self) -> Vec<AudioDevice> {
+            Vec::new()
+        }
+        fn set_device(&self, _: Option<&str>) -> Result<()> {
+            Ok(())
+        }
+        fn device(&self) -> Option<String> {
+            None
+        }
+    }
+
+    fn rig(name: &str, prefs: Option<&str>) -> (WhatsApp, Arc<Rings>) {
+        let dir = std::env::temp_dir().join(format!("inbox-video-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::open(dir.join("t.db").to_str().unwrap()).unwrap());
+        store.set_setting("prefs", prefs).unwrap();
+        let rings = Arc::new(Rings::default());
+        (WhatsApp::with_audio(store, dir, rings.clone()), rings)
+    }
+
+    fn offer(is_video: bool, group: Option<&str>) -> IncomingCall {
+        let from = "5521999999999@s.whatsapp.net";
+        IncomingCall::builder()
+            .from(from.parse().unwrap())
+            .stanza_id("s1".to_owned())
+            .offline(false)
+            .action(CallAction::Offer {
+                call_id: "A1".into(),
+                call_creator: from.parse().unwrap(),
+                caller_pn: None,
+                caller_country_code: None,
+                device_class: None,
+                joinable: false,
+                is_video,
+                audio: Vec::new(),
+                group_jid: group.map(|g| g.parse().unwrap()),
+            })
+            .build()
+    }
+
+    const ON: Option<&str> = Some(r#"{"videoCalls":true}"#);
+
+    #[test]
+    fn oferta_de_video_com_a_opcao_desligada_nao_faz_nada() {
+        for (name, prefs) in [("padrao", None), ("desligada", Some(r#"{"videoCalls":false}"#))] {
+            let (wa, rings) = rig(name, prefs);
+            let mut events = wa.subscribe();
+            wa.0.voice_signal(&offer(true, None));
+            assert!(wa.current_call().is_none() && rings.0.lock().unwrap().is_empty() && events.try_recv().is_err());
+            // A de voz segue tocando.
+            wa.0.voice_signal(&offer(false, None));
+            assert!(!wa.current_call().unwrap().video);
+            assert_eq!(*rings.0.lock().unwrap(), [Some(Tone::Incoming)]);
+        }
+    }
+
+    #[test]
+    fn oferta_de_video_com_a_opcao_ligada_toca() {
+        let (wa, rings) = rig("ligada", ON);
+        let mut events = wa.subscribe();
+        wa.0.voice_signal(&offer(true, Some("120363000000000000@g.us")));
+        assert!(wa.current_call().is_none(), "grupo continua fora");
+        wa.0.voice_signal(&offer(true, None));
+        let call = wa.current_call().unwrap();
+        assert!(call.video && call.state == CallPhase::Ringing);
+        assert_eq!(*rings.0.lock().unwrap(), [Some(Tone::Incoming)]);
+        assert!(matches!(events.try_recv(), Ok(WaEvent::Call(c)) if *c == call));
+        assert!(wa.call_video().is_none(), "tocando ainda não há imagem");
+    }
+
+    #[test]
+    fn decodificador_que_nao_abre_deixa_a_chamada_so_com_voz() {
+        let (wa, _) = rig("falha", ON);
+        wa.0.voice_signal(&offer(true, None));
+        let call = wa.current_call().unwrap();
+        assert!(wa.0.incoming_video(&call, || VideoIn::open(|| {})).is_some());
+        let mut events = wa.subscribe();
+        assert!(wa.0.incoming_video(&call, || bail!("sem memória")).is_none());
+        let after = wa.current_call().unwrap();
+        assert_eq!(after, Call { video: false, ..call });
+        assert!(matches!(events.try_recv(), Ok(WaEvent::Diag(_))));
+        assert!(matches!(events.try_recv(), Ok(WaEvent::Call(c)) if *c == after));
     }
 }

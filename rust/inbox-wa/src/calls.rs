@@ -7,10 +7,13 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use inbox_core::call_audio::{CallAudio, CallAudioPorts};
+use inbox_core::call_video::Frames;
 use inbox_core::calls::{Call, CallFailure, CallPhase, EndReason};
 use whatsapp_rust::voip::{CallEvent, CallHandle};
 use whatsapp_rust::wacore::types::call::IncomingCall;
 use whatsapp_rust::wacore::voip_control::MediaCloseReason;
+
+use crate::video::VideoIn;
 
 /// Microfone da chamada visto pela biblioteca.
 pub struct Mic(pub inbox_core::call_audio::async_channel::Receiver<Vec<i16>>);
@@ -83,13 +86,14 @@ pub fn default_end(phase: CallPhase) -> EndReason {
     }
 }
 
-/// Uma chamada reservada: `incoming` (para atender ou recusar), `handle` (depois de atendida) e a
-/// guarda das portas de áudio, soltas ao terminar.
+/// Uma chamada reservada: `incoming` (para atender ou recusar), `handle` (depois de atendida), a
+/// guarda das portas de áudio e o vídeo que chega, soltos ao terminar.
 struct Slot {
     call: Call,
     incoming: Option<IncomingCall>,
     handle: Option<CallHandle>,
     guard: Option<Box<dyn Send>>,
+    video: Option<VideoIn>,
 }
 
 /// Fim do outro lado que chegou enquanto o `start()` ainda não devolveu o id da chamada feita.
@@ -176,7 +180,7 @@ impl Calls {
         let mut st = self.lock();
         st.dialing = false;
         let early = st.early.take().filter(|(id, _)| *id == call.id).map(|(_, end)| end);
-        st.slot = Some(Slot { call, incoming: None, handle: Some(handle), guard: Some(guard) });
+        st.slot = Some(Slot { call, incoming: None, handle: Some(handle), guard: Some(guard), video: None });
         drop(st);
         // A vaga já virou a chamada: o `Drop` não pode mais mexer nela.
         std::mem::forget(dialing);
@@ -190,7 +194,7 @@ impl Calls {
             return Err(CallFailure::Busy);
         }
         let out = call.clone();
-        st.slot = Some(Slot { call, incoming: Some(incoming), handle: None, guard: None });
+        st.slot = Some(Slot { call, incoming: Some(incoming), handle: None, guard: None, video: None });
         Ok(out)
     }
 
@@ -218,18 +222,32 @@ impl Calls {
         Some(s.call.clone())
     }
 
-    /// A atendida passa a ter o `CallHandle` e a guarda das portas de áudio.
+    /// A atendida passa a ter o `CallHandle`, a guarda das portas de áudio e o vídeo.
     /// `false` se a chamada já acabou (ex.: a pessoa encerrou durante `Connecting`): quem chamou deve
     /// derrubar o `handle` e não abrir o acompanhamento.
-    pub fn attach(&self, id: &str, handle: CallHandle, guard: Box<dyn Send>) -> bool {
+    pub fn attach(&self, id: &str, handle: CallHandle, guard: Box<dyn Send>, video: Option<VideoIn>) -> bool {
         match self.lock().slot.as_mut().filter(|s| s.call.id == id) {
             Some(s) => {
                 s.handle = Some(handle);
                 s.guard = Some(guard);
+                s.video = video;
                 true
             }
             None => false,
         }
+    }
+
+    /// As imagens da chamada atual, se ela recebe vídeo.
+    pub fn video(&self) -> Option<Frames> {
+        self.lock().slot.as_ref()?.video.as_ref().map(VideoIn::frames)
+    }
+
+    /// Não deu para receber o vídeo: a chamada `id` segue só com voz.
+    pub fn voice_only(&self, id: &str) -> Option<Call> {
+        let mut st = self.lock();
+        let s = st.slot.as_mut().filter(|s| s.call.id == id)?;
+        s.call.video = false;
+        Some(s.call.clone())
     }
 
     /// O `CallHandle` da chamada atual.
@@ -257,18 +275,18 @@ impl Calls {
     }
 
     /// Termina a chamada `id` (se for a atual): `Ended` com o motivo (`None` = pela fase), solta a
-    /// guarda das portas de áudio e libera a vaga.
+    /// guarda das portas de áudio e o vídeo e libera a vaga.
     pub fn end(&self, id: &str, reason: Option<EndReason>) -> Option<Ended> {
         let mut st = self.lock();
         if st.slot.as_ref().is_none_or(|s| s.call.id != id) {
             return None;
         }
-        let Slot { mut call, incoming, handle, guard } = st.slot.take()?;
+        let Slot { mut call, incoming, handle, guard, video } = st.slot.take()?;
         drop(st);
         let was_active = call.state == CallPhase::Active;
         call.end_reason = Some(reason.unwrap_or_else(|| default_end(call.state)));
         call.state = CallPhase::Ended;
-        drop(guard);
+        drop((guard, video));
         Some(Ended { call, incoming, handle, was_active })
     }
 }
@@ -296,6 +314,7 @@ mod tests {
             muted: false,
             started_at: None,
             end_reason: None,
+            video: false,
         }
     }
 
@@ -382,6 +401,21 @@ mod tests {
             c.begin_incoming(call("A1", fase, CallDirection::In), offer()).unwrap();
             assert_eq!(c.end("A1", None).unwrap().call.end_reason, Some(motivo), "{fase:?}");
         }
+    }
+
+    #[test]
+    fn fim_da_chamada_fecha_o_video() {
+        let c = calls();
+        c.begin_incoming(call("A1", CallPhase::Active, CallDirection::In), offer()).unwrap();
+        c.lock().slot.as_mut().unwrap().video = Some(VideoIn::open(|| {}).unwrap());
+        let mut frames = c.video().unwrap();
+        c.end("A1", None).unwrap();
+        assert!(c.video().is_none());
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        assert!(rt.block_on(frames.changed()).is_err());
+        // A seguinte não herda nada.
+        c.begin_incoming(call("B2", CallPhase::Ringing, CallDirection::In), offer()).unwrap();
+        assert!(c.video().is_none());
     }
 
     #[test]

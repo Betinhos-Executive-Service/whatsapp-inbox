@@ -31,6 +31,7 @@ pub mod prefs;
 pub mod routes;
 mod schemas;
 mod valid;
+mod video;
 mod voucher;
 mod zip;
 

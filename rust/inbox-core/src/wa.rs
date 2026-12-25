@@ -526,6 +526,10 @@ pub trait WaClient: Send + Sync {
     fn current_call(&self) -> Option<crate::calls::Call> {
         None
     }
+    /// Imagens da chamada de vídeo atual (só depois de atendida).
+    fn call_video(&self) -> Option<crate::call_video::Frames> {
+        None
+    }
     /// Dispositivos de saída de áudio e o escolhido (`None` = padrão do sistema).
     fn call_devices(&self) -> (Vec<crate::call_audio::AudioDevice>, Option<String>) {
         (Vec::new(), None)

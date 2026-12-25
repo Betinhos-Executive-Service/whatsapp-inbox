@@ -1,0 +1,126 @@
+//! `GET /api/calls/video`: o vídeo recebido na chamada, por WebSocket, para a página desta conta.
+//!
+//! A página pede e o servidor responde, um quadro por pedido: ela manda um texto com a largura máxima que
+//! vai mostrar, em pixels (`0` = tamanho original), e recebe um binário com a imagem mais nova que ainda não
+//! viu, assim que houver uma. O WebSocket do navegador não tem freio: sem o pedido, uma página lenta
+//! acumularia imagens velhas.
+//!
+//! Binário: 16 bytes (4 `u32` little-endian: largura, altura, quartos de volta no sentido horário para ficar
+//! em pé, número da imagem) e o I420 sem folga (Y, U, V).
+
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::{HeaderMap, header};
+use axum::response::{IntoResponse, Response};
+use inbox_core::call_video::{Frame, Frames};
+
+use crate::app::Shared;
+use crate::http::{HttpError, own_origin};
+
+/// Página que parou de ler não segura a conexão: sem o prazo, o fim da chamada e o bloqueio esperariam por ela.
+const SEND_LIMIT: Duration = Duration::from_secs(5);
+
+pub async fn open(State(app): State<Shared>, headers: HeaderMap, ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
+    // Vídeo é só para a tela: o MCP não tem esta rota.
+    if headers.contains_key("x-inbox-token") {
+        return HttpError::new(404, "Rota não encontrada.").into_response();
+    }
+    // WebSocket abre por GET, que o `guard` não confere: sem isto um site aberto neste PC leria o vídeo.
+    if !headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()).is_some_and(|o| own_origin(o, app.port)) {
+        return HttpError::new(403, "Origem não permitida.").into_response();
+    }
+    if app.lock.locked() {
+        return HttpError::new(423, "O app está bloqueado.").into_response();
+    }
+    let Some(frames) = app.wa.call_video().filter(|_| app.store.video_calls()) else {
+        return HttpError::new(409, "Não há vídeo para mostrar.").into_response();
+    };
+    match ws {
+        Ok(ws) => ws.on_upgrade(move |socket| stream(app, socket, frames)),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// Até a chamada acabar, o app ser bloqueado ou a página sair.
+async fn stream(app: Shared, mut socket: WebSocket, mut frames: Frames) {
+    let mut lock = app.lock.changes();
+    let mut end = frames.clone();
+    let ended = async move {
+        let _ = end.wait_for(|_| false).await;
+    };
+    tokio::pin!(ended);
+    let mut asked: Option<usize> = None;
+    while !app.lock.locked() {
+        tokio::select! {
+            () = &mut ended => break,
+            _ = lock.changed() => {}
+            message = socket.recv() => match message {
+                Some(Ok(Message::Text(width))) => match width.parse() {
+                    Ok(width) => asked = Some(width),
+                    Err(_) => break,
+                },
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                _ => break,
+            },
+            Ok(()) = frames.changed(), if asked.is_some() => {
+                let frame = frames.borrow_and_update().clone();
+                if let (Some(frame), Some(width)) = (frame, asked.take()) {
+                    // Reduzir 720p custa alguns ms: fora das threads do tokio.
+                    let Ok(bytes) = tokio::task::spawn_blocking(move || encode(&frame, width)).await else { break };
+                    if app.lock.locked() || !send(&mut socket, Message::Binary(bytes.into())).await {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    send(&mut socket, Message::Close(None)).await;
+}
+
+async fn send(socket: &mut WebSocket, message: Message) -> bool {
+    matches!(tokio::time::timeout(SEND_LIMIT, socket.send(message)).await, Ok(Ok(())))
+}
+
+/// `max_width` vale para a imagem já em pé; nunca aumenta.
+fn encode(f: &Frame, max_width: usize) -> Vec<u8> {
+    let shown = if f.rotation % 2 == 0 { f.width } else { f.height };
+    let (w, h) = if max_width == 0 || max_width >= shown {
+        (f.width, f.height)
+    } else {
+        let fit = |side: usize| (side * max_width / shown).max(2) & !1;
+        (fit(f.width), fit(f.height))
+    };
+    let mut out = Vec::with_capacity(16 + w * h * 3 / 2);
+    for n in [w as u32, h as u32, u32::from(f.rotation), f.seq] {
+        out.extend_from_slice(&n.to_le_bytes());
+    }
+    if (w, h) == (f.width, f.height) {
+        out.extend_from_slice(&f.i420);
+        return out;
+    }
+    let (y, uv) = f.i420.split_at(f.width * f.height);
+    let (u, v) = uv.split_at(uv.len() / 2);
+    shrink(y, (f.width, f.height), (w, h), &mut out);
+    for plane in [u, v] {
+        shrink(plane, (f.width / 2, f.height / 2), (w / 2, h / 2), &mut out);
+    }
+    out
+}
+
+/// Reduz um plano pela média dos pixels que caem em cada ponto.
+fn shrink(plane: &[u8], (sw, sh): (usize, usize), (dw, dh): (usize, usize), out: &mut Vec<u8>) {
+    for y in 0..dh {
+        let rows = y * sh / dh..(y + 1) * sh / dh;
+        for x in 0..dw {
+            let cols = x * sw / dw..(x + 1) * sw / dw;
+            let sum: usize = rows.clone().flat_map(|r| &plane[r * sw..][cols.clone()]).map(|p| usize::from(*p)).sum();
+            out.push((sum / (rows.len() * cols.len())) as u8);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -89,7 +89,7 @@ async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Response 
         let origin = headers.get(header::ORIGIN).and_then(|h| h.to_str().ok());
         if given.is_none() {
             if let Some(origin) = origin {
-                if !allowed.iter().any(|h| origin == format!("http://{h}")) {
+                if !own_origin(origin, port) {
                     return HttpError::new(403, "Origem não permitida.").into_response();
                 }
             }
@@ -100,6 +100,11 @@ async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Response 
         }
     }
     next.run(req).await
+}
+
+/// `Origin` de uma página servida por esta conta.
+pub(crate) fn own_origin(origin: &str, port: u16) -> bool {
+    [format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}")].iter().any(|own| own == origin)
 }
 
 fn token_matches(given: &[u8], token: &[u8]) -> bool {
@@ -240,5 +245,5 @@ async fn dispatch(State(app): State<Shared>, req: Request) -> Response {
 }
 
 pub fn router(app: Shared) -> Router {
-    Router::new().fallback(dispatch).layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app)
+    Router::new().route("/api/calls/video", axum::routing::get(crate::video::open).fallback(dispatch)).fallback(dispatch).layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app)
 }

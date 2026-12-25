@@ -28,6 +28,7 @@ description: "Verifica o servidor local do WhatsApp Inbox (API HTTP, banco SQLit
 - Lote do `messages.upsert` (fila offline com milhares): fatias de até 200 mensagens ou 50 ms por transação, cedendo o loop entre elas; os eventos do socket que chegam no meio esperam a vez (`ordered`), menos conexão, credenciais e presença. IA e transcrição das mensagens da fila só depois do fim dela e só nas conversas que não estavam resolvidas nem arquivadas (`server/incoming.ts`). Coberto em `tests/upsert-batch.test.ts` (2.000 mensagens: transações, mesmo banco que mensagem a mensagem, pedido HTTP em < 300 ms durante a rajada, ordem entre lotes, `stop()` no meio). Rajada real só com WhatsApp real: `fila offline terminou ... N mensagem(ns)` no `conexao.log`.
 - Encerramento: `WhatsApp.stop()` espera as gravações de chaves e credenciais em andamento (a atualização espera até 25 s); coberto em `tests/close.test.ts`.
 - Depois de `preview_stop`, conferir com `netstat -ano | grep ":38291 .*LISTEN"`; o filho `node server/main.ts` pode sobrar e precisa de `taskkill /PID <pid> /T /F` (só se o comando for `server/main.ts`).
+- `/api/calls/video` (WebSocket, só no servidor Rust): sem chamada de vídeo responde 409; formato e recusas em `docs/features/chamadas-voz-video/contrato.md`, testes em `cargo test -p inbox-server video`.
 
 ## Evidência obrigatória
 - Saída final de `pnpm test` e de `pnpm typecheck` em `.verificacao/<data>-<branch>/`.
