@@ -30,8 +30,7 @@ export type CallController = {
   hangup: () => void;
   toggleMute: () => void;
   /** Apertar para falar valendo nesta chamada; `null` = microfone como sempre. */
-  /** `typing`: o cursor está num campo de texto e a tecla escolhida só digita ali. */
-  talk: { key: string; pressed: boolean; manual: boolean; stuckOpen: boolean; typing: boolean } | null;
+  talk: { key: string; pressed: boolean; manual: boolean; stuckOpen: boolean } | null;
   pickDevice: (id: string | null) => void;
 };
 
@@ -187,10 +186,9 @@ export function useCalls(pushToTalk?: PushToTalk): CallController {
       release();
     };
   }, [ptt.active, talkKey]);
-  const typing = useSyncExternalStore(onFocusChange, inTextField) && !worksWhileTyping(talkKey);
   const talk = useMemo(
-    () => (ptt.callId === call?.id ? { key: talkKey, pressed: ptt.pressed, manual: ptt.manual, stuckOpen: ptt.stuckOpen, typing } : null),
-    [ptt, call?.id, talkKey, typing],
+    () => (ptt.callId === call?.id ? { key: talkKey, pressed: ptt.pressed, manual: ptt.manual, stuckOpen: ptt.stuckOpen } : null),
+    [ptt, call?.id, talkKey],
   );
 
   const id = call?.id ?? "";
@@ -300,6 +298,10 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
 /** A faixa em si, montada só enquanto há chamada: aparecer não troca nada, só a mudança de estado. */
 function CallStrip({ ctl, call, onOpenChat }: { ctl: CallController; call: Call; onOpenChat: (jid: string) => void }) {
   const { busy, error, talk } = ctl;
+  // O foco é escutado só aqui, com a faixa montada: fora de chamada, entrar e sair de um campo não renderiza nada.
+  const inField = useSyncExternalStore(onFocusChange, inTextField);
+  // O cursor está num campo de texto e a tecla escolhida só digita ali.
+  const typing = inField && !!talk && !worksWhileTyping(talk.key);
   const [menu, setMenu] = useState(false);
   // Estável: o menu registra os listeners e foca o 1º item uma vez, não a cada render da faixa.
   const closeMenu = useCallback(() => setMenu(false), []);
@@ -336,7 +338,7 @@ function CallStrip({ ctl, call, onOpenChat }: { ctl: CallController; call: Call;
       {call.state === "active" && talk && (talk.stuckOpen || !talk.manual) && (
         // Sem aria-live: anunciar a cada aperto falaria por cima de quem está na chamada.
         <span className={`call-bar__talk${talk.pressed || talk.stuckOpen ? " call-bar__talk--on" : ""}`} aria-live="off">
-          {talk.stuckOpen ? <><Mic size={13} aria-hidden /> Microfone aberto</> : talk.pressed ? <><Mic size={13} aria-hidden /> Falando</> : talk.typing ? "Clique fora do campo para falar" : `Segure ${keyLabel(talk.key)} para falar`}
+          {talk.stuckOpen ? <><Mic size={13} aria-hidden /> Microfone aberto</> : talk.pressed ? <><Mic size={13} aria-hidden /> Falando</> : typing ? "Clique fora do campo para falar" : `Segure ${keyLabel(talk.key)} para falar`}
         </span>
       )}
       {error && <span className="call-bar__error" role="alert">{error}</span>}
