@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::inputs::*;
 use crate::js::{js_string, js_trim};
-use crate::schema::MESSAGE_COLUMNS;
+use crate::schema::{MESSAGE_COLUMNS, NOT_LOCKED};
 use crate::store::*;
 use crate::types::*;
 
@@ -565,7 +565,7 @@ impl Store {
     pub fn list_stickers(&self, limit: usize) -> Result<Vec<StickerRef>> {
         let conn = self.read();
         let rows: Vec<(String, String, Option<String>)> = conn
-            .prepare_cached("select chat_jid, id, media from messages where kind = 'sticker' and media is not null and deleted_at is null order by at desc limit 500")?
+            .prepare_cached(&format!("select chat_jid, id, media from messages where kind = 'sticker' and media is not null and deleted_at is null and {NOT_LOCKED} order by at desc limit 500"))?
             .query_map([], |r| Ok((opt_str(r, 0)?.unwrap_or_default(), opt_str(r, 1)?.unwrap_or_default(), opt_str(r, 2)?)))?
             .collect::<Result<_, _>>()?;
         let mut seen = std::collections::HashSet::new();
@@ -874,7 +874,7 @@ impl Store {
     pub fn label_examples(&self, exclude_jid: &str, limit: usize) -> Result<Vec<LabelExample>> {
         let conn = self.read();
         let rows: Vec<(String, String)> = conn
-            .prepare_cached("select label, snippet from label_examples where chat_jid <> ? and label in (select name from labels) order by created_at desc")?
+            .prepare_cached(&format!("select label, snippet from label_examples where chat_jid <> ? and {NOT_LOCKED} and label in (select name from labels) order by created_at desc"))?
             .query_map([exclude_jid], |r| Ok((opt_str(r, 0)?.unwrap_or_default(), opt_str(r, 1)?.unwrap_or_default())))?
             .collect::<Result<_, _>>()?;
         let mut per_label: std::collections::HashMap<String, usize> = std::collections::HashMap::new();

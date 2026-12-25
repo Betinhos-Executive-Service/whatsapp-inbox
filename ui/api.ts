@@ -52,6 +52,8 @@ export type Chat = {
   extraLabels: string[];
   pinnedAt: number | null;
   archived: boolean;
+  /** Trancada com código: só vem com a pasta Trancadas aberta. */
+  locked?: boolean;
   mutedUntil: number | null;
   snoozedUntil: number | null;
   /** Transcrição automática: null segue a opção global. */
@@ -69,6 +71,9 @@ export type Chat = {
   /** Resposta proposta por uma IA (Claude Code via MCP) à espera de você enviar, editar ou descartar. */
   pendingDraft: { text: string; hasMedia: boolean; source: string; createdAt: number } | null;
 };
+
+/** Conversas trancadas. `inUse`: mostra a entrada da pasta na lista (já há código, ou trancadas sem ele). */
+export type LockedStatus = { defined: boolean; inUse: boolean; open: boolean; retryAfterMs: number | null };
 
 export type PendingDraft = {
   text: string;
@@ -325,6 +330,13 @@ export const api = {
   setLockPassword: (password: string, current: string) => request<LockStatus>("POST", "/api/lock/password", { password, current }),
   removeLockPassword: (current: string) => request<LockStatus>("POST", "/api/lock/remove", { current }),
   setAutoLock: (minutes: number) => request<LockStatus>("POST", "/api/lock/auto", { minutes }),
+  /** Conversas trancadas (só o servidor Rust): 404 no Node/Electron. Fechar também devolve o estado. */
+  locked: () => request<LockedStatus>("GET", "/api/locked"),
+  lockedChats: () => request<Chat[]>("GET", "/api/locked/chats"),
+  defineLockedCode: (code: string) => request<LockedStatus>("POST", "/api/locked/code", { code }),
+  openLocked: (code: string) => request<LockedStatus>("POST", "/api/locked/open", { code }),
+  closeLocked: () => request<LockedStatus>("POST", "/api/locked/close", {}),
+  lockChat: (jid: string, locked: boolean) => request<{ locked: boolean }>("POST", `${chatPath(jid)}/lock`, { locked }),
   chats: () => request<Chat[]>("GET", "/api/chats"),
   messages: (jid: string, before?: number) =>
     request<Message[]>("GET", `${chatPath(jid)}/messages${before ? `?before=${before}` : ""}`),

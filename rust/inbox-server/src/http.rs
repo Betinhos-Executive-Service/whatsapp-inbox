@@ -15,7 +15,7 @@ use serde::Serialize;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
-use crate::app::Shared;
+use crate::app::{LOCKED_MARK, Shared};
 use crate::routes::{self, Ctx};
 
 #[derive(Debug)]
@@ -119,8 +119,9 @@ impl AsRef<[u8]> for SseChunk {
 }
 
 /// `/api/events`: primeiro o estado e o bloqueio, depois cada evento (SSE). Com `only_lock` (tela de bloqueio)
-/// saem só os eventos `lock`: a página bloqueada não recebe conversa nenhuma.
-pub fn events(app: &Shared, only_lock: bool) -> Response {
+/// saem só os eventos `lock`: a página bloqueada não recebe conversa nenhuma. Com `mcp`, os de conversa trancada
+/// não saem nem com a pasta aberta.
+pub fn events(app: &Shared, only_lock: bool, mcp: bool) -> Response {
     // Assina antes de ler o estado: um bloqueio que caia entre os dois não se perde.
     let rx = BroadcastStream::new(app.events.subscribe());
     let state = if only_lock { String::new() } else { format!("event: state\ndata: {}\n\n", serde_json::to_string(&app.public_state()).unwrap_or_default()) };
@@ -129,7 +130,7 @@ pub fn events(app: &Shared, only_lock: bool) -> Response {
     let first = state + &lock_event();
     let stream = tokio_stream::once(Ok::<Bytes, Infallible>(Bytes::from(first)))
         // Página lenta que perdeu eventos: um deles pode ter sido o bloqueio, então o estado dele vai de novo.
-        .chain(rx.map(move |m| m.unwrap_or_else(|_| lock_event().into())).filter(move |s| !only_lock || s.starts_with("event: lock\n")).map(|s| Ok(Bytes::from_owner(SseChunk(s)))));
+        .chain(rx.map(move |m| m.unwrap_or_else(|_| lock_event().into())).filter(move |s| (!only_lock || s.starts_with("event: lock\n")) && !(mcp && s.starts_with(LOCKED_MARK))).map(|s| Ok(Bytes::from_owner(SseChunk(s)))));
     let mut res = Response::new(Body::from_stream(stream));
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));

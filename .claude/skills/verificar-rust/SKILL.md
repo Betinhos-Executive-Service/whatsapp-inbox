@@ -41,6 +41,8 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 
 - Bloqueio do app (mudou `password.rs`, `lock.rs` ou um toast): `cargo test -p inbox-server lock` e `password`, `cargo test -p inbox-desktop bloqueado`. O relógio é injetado: nada de `sleep`. Todo toast novo com dado de conversa passa por `show_toast` (`main.rs`), nunca direto por `toast::show`; canal novo da ponte já nasce descartado no bloqueio (`policy::allowed_while_locked`).
 
+- Conversas trancadas (mudou `chat_lock.rs`, rota, evento ou consulta que lê conversas ou mensagens): `cargo test -p inbox-core cache_tests`, `cargo test -p inbox-server chat_lock`, `cargo test -p inbox-ai trancada`. A marca fica em `locked_chats`, por JID, fora de `chats`: apagar a conversa ou zerar tudo não a tira. Consulta nova que atravessa conversas usa `NOT_LOCKED` (view `locked_jids`, com os LIDs) e entra no teste do `store.rs`; rota nova com o jid no caminho entra em `routes_of`, com o jid no corpo chama `Ctx::hides`; ferramenta nova do MCP entra sozinha no teste que compara a trancada com um número sem conversa; evento novo sai por `AppState::broadcast`, com o jid em `jid`, `chatJid`, `chat` ou `message`.
+
 ## Evidência obrigatória
 - Saída do `cargo test` e das duas paridades em `.verificacao/<data>-<branch>/`.
 

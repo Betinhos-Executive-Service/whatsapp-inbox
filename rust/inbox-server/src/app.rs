@@ -47,9 +47,16 @@ pub struct AppState {
     pub events: broadcast::Sender<Arc<str>>,
     /// Bloqueio por senha, o mesmo em todas as contas do app.
     pub lock: Arc<crate::lock::AppLock>,
+    /// Código das conversas trancadas, o mesmo em todas as contas do app.
+    pub chat_lock: Arc<crate::chat_lock::ChatLock>,
+    /// Pasta "Trancadas" desta conta: o período desbloqueado do app em que foi aberta (`folder_open`). Só na memória.
+    pub folder: std::sync::Mutex<Option<u64>>,
 }
 
 pub type Shared = Arc<AppState>;
+
+/// Comentário do SSE: a página e o desktop o ignoram.
+pub const LOCKED_MARK: &str = ": trancada\n";
 
 /// Cliente do WhatsApp: o `inbox-wa` (sessão em `data_dir/wa-rust`); com WA_DISABLED=1, `DisabledWa`
 /// (as ações falham com o aviso de "iniciando").
@@ -69,10 +76,17 @@ pub fn data_media_dir(data_dir: &std::path::Path) -> PathBuf {
 }
 
 impl AppState {
+    /// Ponto único de saída dos eventos: o de conversa trancada não sai com a pasta fechada e, com ela aberta, vai
+    /// marcado para `http::events` não o entregar ao MCP.
     pub fn broadcast(&self, event: &str, data: &impl Serialize) {
-        if let Ok(body) = serde_json::to_string(data) {
-            let _ = self.events.send(Arc::from(format!("event: {event}\ndata: {body}\n\n")));
-        }
+        let (Ok(value), Ok(body)) = (serde_json::to_value(data), serde_json::to_string(data)) else { return };
+        let mark = match self.about_locked(&value) {
+            false => "",
+            // O aviso de que ela saiu da vista é o único que passa com a pasta fechada.
+            true if event == "chat-hidden" || self.folder_open() => LOCKED_MARK,
+            true => return,
+        };
+        let _ = self.events.send(Arc::from(format!("{mark}event: {event}\ndata: {body}\n\n")));
     }
 
     /// Estado como a tela recebe (`wa?.state ?? bootingState`; desligado com WA_DISABLED=1).

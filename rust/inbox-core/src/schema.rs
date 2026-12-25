@@ -1,4 +1,4 @@
-//! Esquema do banco, idêntico ao de `server/db.ts`: o mesmo `inbox.db` serve ao app antigo e ao novo.
+//! Esquema do banco, o de `server/db.ts` mais as trancadas: o mesmo `inbox.db` serve ao app antigo e ao novo.
 
 pub const SCHEMA: &str = r#"
 pragma journal_mode = wal;
@@ -145,6 +145,11 @@ create table if not exists receipts (
   played_at integer,
   primary key (chat_jid, message_id, participant)
 );
+-- Fora de `chats` para a tranca continuar valendo depois de apagar a conversa ou zerar tudo.
+create table if not exists locked_chats (jid text primary key);
+-- Os LIDs do contato contam: linhas antigas (exemplos, uso de IA) podem ter ficado neles.
+create view if not exists locked_jids as
+  select jid from locked_chats union all select lid from lid_map where pn in (select jid from locked_chats);
 "#;
 
 pub const SEARCH_SCHEMA: &str = r#"
@@ -189,6 +194,9 @@ pub const COLUMNS: &[(&str, &str, &str)] = &[
     ("labels", "wa_id", "text"),
 ];
 
+/// Condição das consultas que atravessam conversas: mensagens de conversa trancada não saem em nenhuma delas.
+pub const NOT_LOCKED: &str = "chat_jid not in (select jid from locked_jids)";
+
 pub const CHAT_SELECT: &str = "select c.jid, c.saved_name, c.push_name, c.last_at, c.last_text, c.last_from_me, c.unread, c.status, c.label, c.label_source,
   c.ai_label, c.ai_confidence, c.ai_needs_reply, c.ai_urgent, c.ai_at, c.ai_error, c.note, c.ai_priority, c.ai_reason,
   c.pinned_at, c.archived, c.muted_until, c.snoozed_until, c.auto_transcribe, c.marked_unread, c.ephemeral,
@@ -202,7 +210,7 @@ pub const CHAT_SELECT: &str = "select c.jid, c.saved_name, c.push_name, c.last_a
   (select group_concat(label, char(31)) from chat_labels l where l.chat_jid = c.jid) as extra_labels,
   (select json_object('text', d.text, 'hasMedia', d.media_body is not null, 'source', d.source, 'createdAt', d.created_at)
      from drafts d where d.chat_jid = c.jid) as pending_draft,
-  c.auto_translate, c.translate_lang
+  c.auto_translate, c.translate_lang, exists (select 1 from locked_jids k where k.jid = c.jid)
   from chats c";
 
 /// Colunas da mensagem para a tela (sem `raw`, que só serve ao retry).
@@ -212,7 +220,7 @@ pub const CHAT_SELECT: &str = "select c.jid, c.saved_name, c.push_name, c.last_a
 pub const CHAT_BASE_SELECT: &str = "select c.jid, c.saved_name, c.push_name, c.last_at, c.last_text, c.last_from_me, c.unread, c.status, c.label, c.label_source,
   c.ai_label, c.ai_confidence, c.ai_needs_reply, c.ai_urgent, c.ai_at, c.ai_error, c.note, c.ai_priority, c.ai_reason,
   c.pinned_at, c.archived, c.muted_until, c.snoozed_until, c.auto_transcribe, c.marked_unread, c.ephemeral,
-  null, null, 0, 0, 0, null, null, c.auto_translate, c.translate_lang
+  null, null, 0, 0, 0, null, null, c.auto_translate, c.translate_lang, exists (select 1 from locked_jids k where k.jid = c.jid)
   from chats c";
 
 pub const MESSAGE_COLUMNS: &str = "chat_jid, id, participant, from_me, at, text, kind, media, quoted, deleted_at, ack, edited_at, contacts, extra, starred, forwarded";

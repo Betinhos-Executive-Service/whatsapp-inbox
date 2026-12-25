@@ -1307,6 +1307,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                   <a className={buttonClassName({ variant: "ghost" })} href="/api/backup" download>
                     <Download size={16} aria-hidden /> <span className="bt-button__label">Baixar backup</span>
                   </a>
+                  {hasLock && <p className="hint">Conversas trancadas só entram no backup com a pasta Trancadas aberta.</p>}
                 </div>
               )}
             </section>

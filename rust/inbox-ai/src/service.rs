@@ -167,6 +167,7 @@ impl Ai {
     /// A escolha da conversa vale mais que a global.
     pub fn should_auto_transcribe(&self, chat: &Chat) -> bool {
         self.groq_key().is_some()
+            && self.refuse_locked(&chat.jid).is_ok()
             && match chat.auto_transcribe.as_deref() {
                 Some(v) if !v.is_empty() => v == "on",
                 _ => self.auto_transcribe_all(),
@@ -397,7 +398,17 @@ impl Ai {
         out
     }
 
+    /// Trancada nunca vai para a IA, nem com a pasta aberta. Conferido na hora de chamar: a classificação já agendada
+    /// quando a pessoa tranca também para aqui.
+    fn refuse_locked(&self, jid: &str) -> Result<()> {
+        if self.store.is_locked(jid)? {
+            bail!("Conversa trancada não usa IA.");
+        }
+        Ok(())
+    }
+
     async fn chat_or_throw(&self, jid: &str, who: Provider) -> Result<(Chat, Vec<Message>)> {
+        self.refuse_locked(jid)?;
         let chat = self.store.get_chat(jid)?.ok_or_else(|| anyhow!("Conversa não encontrada."))?;
         // Cada IA recebe a sua janela de mensagens (Configurações › IA).
         let window = if who == Provider::Claude { self.claude_options().context_messages } else { self.deepseek_options().context_messages };
@@ -413,6 +424,7 @@ impl Ai {
     /// Classifica a conversa agora (fila de uma por vez). Substitui `classify` de `app.ts`.
     pub async fn classify(&self, jid: &str) -> Result<Option<Chat>> {
         let _turn = self.queue.lock().await;
+        self.refuse_locked(jid)?;
         let which = self.classifier();
         let key = self.classifier_key();
         if !self.host.prefs().use_ai_classify {
@@ -459,7 +471,7 @@ impl Ai {
 
     /// Espera a pessoa terminar de mandar mensagens antes de classificar (uma chamada por rajada).
     pub fn schedule_classify(self: &Arc<Self>, jid: &str) {
-        if self.classifier_key().is_none() || !self.auto_classify() || !self.host.prefs().use_ai_classify {
+        if self.classifier_key().is_none() || !self.auto_classify() || !self.host.prefs().use_ai_classify || self.refuse_locked(jid).is_err() {
             return;
         }
         let mut pending = self.pending.lock().unwrap();
@@ -525,6 +537,7 @@ impl Ai {
         if !force {
             return Ok(cached);
         }
+        self.refuse_locked(jid)?;
         if !self.host.prefs().use_persona {
             bail!("O perfil por IA está desligado em Configurações › Geral › Funções.");
         }
@@ -568,6 +581,7 @@ impl Ai {
         if let Some(cached) = groq::cached_transcript(&dir, jid, id).await {
             return Ok(cached);
         }
+        self.refuse_locked(jid)?;
         let Some(key) = self.groq_key() else { bail!("Configure a chave da Groq em Configurações › IA para transcrever áudios.") };
         let (body, mimetype) = self.host.read_media(jid, id).await?;
         if !mimetype.starts_with("audio/") {
@@ -599,6 +613,7 @@ impl Ai {
         {
             return Ok(summary);
         }
+        self.refuse_locked(jid)?;
         let transcript = self.transcribe(jid, id).await?;
         if trim(&transcript).is_empty() {
             bail!("O áudio não tem fala reconhecida para resumir.");
@@ -676,6 +691,7 @@ impl Ai {
 
     /// Roda o prompt na IA do rascunho e devolve o JSON bruto (uso registrado como "traduzir").
     async fn run_translate(&self, jid: &str, prompt: &Prompt) -> Result<String> {
+        self.refuse_locked(jid)?;
         let p = self.provider();
         self.tracked(p, UsageKind::Traduzir, jid, None, || async {
             if p == Provider::Claude {
@@ -717,7 +733,7 @@ impl Ai {
 
     /// Tradução automática da recebida (a fila em `events.rs` chama uma por vez); falha só vai para o log.
     pub async fn auto_translate(&self, chat: &Chat, message: &Message, ai: bool) {
-        if !ai || !self.should_auto_translate(chat) || !self.ai_ready() {
+        if !ai || !self.should_auto_translate(chat) || !self.ai_ready() || self.refuse_locked(&chat.jid).is_err() {
             return;
         }
         if let Err(e) = self.translate_incoming(&chat.jid, message, true).await {

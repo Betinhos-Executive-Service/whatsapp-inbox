@@ -125,7 +125,11 @@ if (!process.env.SEM_ESPERA) {
   await heading.waitFor({ timeout: 80_000 });
   ok(`B3: usando por 70 s não bloqueia; parado bloqueia em ${Math.round((Date.now() - idle) / 1000)} s (1 min + até 5 s)`);
 } else {
+  // Sem conversa aberta, como no caminho completo: em 375 px ela cobriria a lista.
+  await p.reload();
+  await p.locator(".chat-item").first().waitFor();
   await p.keyboard.press("Control+Shift+L");
+  await heading.waitFor();
 }
 
 assert.equal(await p.locator(".lock button").count(), 1, "a tela de bloqueio só tem o Desbloquear");

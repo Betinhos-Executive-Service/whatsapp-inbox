@@ -12,12 +12,13 @@ use crate::routes::Ctx;
 use crate::schemas as sc;
 
 /// `GET /api/calls`: o que a interface usa para decidir se mostra Ligar e a faixa.
-pub fn info(app: &Shared) -> Value {
+pub fn info(ctx: &Ctx) -> Value {
+    let app = &ctx.app;
     if !supported(app) {
         return json!({ "supported": false, "current": Value::Null, "devices": [], "device": Value::Null });
     }
     let (devices, device) = app.wa.call_devices();
-    json!({ "supported": true, "current": app.wa.current_call(), "devices": devices, "device": device })
+    json!({ "supported": true, "current": app.wa.current_call().and_then(|c| app.call_view(&c, ctx.locked_hidden())), "devices": devices, "device": device })
 }
 
 fn supported(app: &Shared) -> bool {
@@ -111,7 +112,7 @@ async fn run(ctx: &mut Ctx, id: &str, verb: &str) -> ApiResult {
             eprintln!("[chamadas] recusa sem mensagem enviada: {e}");
         }
     }
-    json(&call)
+    json(&app.call_view(&call, ctx.locked_hidden()))
 }
 
 /// `POST /api/calls/device`.

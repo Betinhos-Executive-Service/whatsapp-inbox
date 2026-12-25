@@ -11,6 +11,7 @@ const SHOWN = 6;
 
 /** Prévia já buscada por conversa; vale enquanto a última mensagem não mudar. */
 const cache = new Map<string, { lastAt: number; list: Message[] }>();
+export const forgetPreview = (jid: string) => void cache.delete(jid);
 
 /**
  * Últimas mensagens de uma conversa, sem abri-la: só lê do banco local,

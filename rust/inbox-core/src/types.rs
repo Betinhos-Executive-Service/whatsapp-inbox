@@ -82,6 +82,9 @@ pub struct Chat {
     pub ephemeral: Option<i64>,
     pub pins: Vec<PinnedRef>,
     pub pending_draft: Option<PendingDraftSummary>,
+    /// Trancada com código: só sai de `list_locked_chats` e das leituras por jid. Ausente no JSON quando falsa.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]

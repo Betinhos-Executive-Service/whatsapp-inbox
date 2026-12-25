@@ -149,7 +149,11 @@ fn on_event(app: &Shared, incoming: &mut Incoming, event: WaEvent) {
         WaEvent::Update(u) => app.broadcast("update", &*u),
         WaEvent::Remove(r) => app.broadcast("remove", &*r),
         WaEvent::Presence(p) => app.broadcast("presence", &p),
-        WaEvent::Call(c) => app.broadcast("call", &*c),
+        WaEvent::Call(c) => {
+            if let Some(view) = app.call_view(&c, !app.folder_open()) {
+                app.broadcast("call", &view);
+            }
+        }
         WaEvent::Reload => app.broadcast("reload", &Value::Null),
         WaEvent::Delivery(d) => app.delivery.record(&d, now_ms()),
         WaEvent::Diag(line) => dlog::append_rotated(&app.conn_log, &format!("{}  {line}", dlog::stamp(now_ms()))),
