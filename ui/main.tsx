@@ -102,6 +102,7 @@ import { exitAttrs, Exit } from "./exit.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
 import { animate, BUBBLE_IN, flipMoves, freshTail, MOTION, motionOff, OPEN_IN, openingCascade, openingGate, POP_IN, STATUS_IN, SWAP_IN, TICK_IN, useLinger, usePulse } from "./motion.ts";
 import { RollingCount } from "./rolling-count.tsx";
+import { TabIndicator } from "./tab-indicator.tsx";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
 import { WaInline, WaLive, WaText } from "./wa-format.tsx";
 import { firstLink, toggleWa } from "./wa-text.ts";
@@ -141,6 +142,13 @@ const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "resolvida", label: "Resolvidas", icon: <CheckCircle2 size={16} aria-hidden /> },
   { id: "todas", label: "Todas", icon: <Inbox size={16} aria-hidden /> },
 ];
+/** Conteúdo de uma aba de status; repetido na camada recortada do destaque (ui/tab-indicator.tsx). */
+const statusTab = (t: (typeof TABS)[number], count: number) => (
+  <>
+    <span className="segmented__icon">{t.icon}</span>
+    <span className="segmented__label">{t.label}</span> <span className="segmented__count">{count}</span>
+  </>
+);
 const STATUS_META: Record<Status, { label: string; icon: ReactNode }> = {
   aberta: { label: "Aberta", icon: <CircleDot size={16} aria-hidden /> },
   aguardando: { label: "Aguardando", icon: <Clock size={16} aria-hidden /> },
@@ -379,8 +387,9 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
   const showDraft = !!draft && !selected;
   // Anexos deixados nesta conversa (ao trocar de conversa com a bandeja cheia).
   const pendingFiles = useTrayCount(chat.jid);
-  // O número de não lidas quica quando muda numa linha já montada (montar a linha não anima).
-  const countEl = usePulse<HTMLSpanElement>(chat.unread, [{ transform: "scale(.6)" }, { transform: "none" }], MOTION.detail);
+  // Não lidas: o número rola e o selo quica quando muda numa linha já montada (montar a linha não anima).
+  const unreadText = chat.unread > 99 ? "99+" : chat.unread;
+  const countEl = usePulse<HTMLSpanElement>(unreadText, [{ transform: "scale(.6)" }, { transform: "none" }], MOTION.detail);
   // O alfinete quica quando a conversa acaba de ser fixada.
   const pinEl = usePulse<SVGSVGElement>(!!chat.pinnedAt, POP_IN, MOTION.detail);
   return (
@@ -436,9 +445,7 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
               </span>
             )}
             {chat.unread > 0 ? (
-              <span ref={countEl} className="count" aria-label={`${chat.unread} não lidas`}>
-                {chat.unread > 99 ? "99+" : chat.unread}
-              </span>
+              <RollingCount ref={countEl} className="count" label={`${chat.unread} não lidas`} value={unreadText} />
             ) : (
               chat.markedUnread && <span className="count count--dot" role="img" aria-label="Marcada como não lida" />
             )}
@@ -839,10 +846,16 @@ function ChatList(props: {
                 setShowArchived(false);
               }}
             >
-              <span className="segmented__icon">{t.icon}</span>
-              <span className="segmented__label">{t.label}</span> <span className="segmented__count">{counts[t.id]}</span>
+              {statusTab(t, counts[t.id])}
             </button>
           ))}
+          <TabIndicator active={showArchived ? null : tab}>
+            {TABS.map((t) => (
+              <span key={t.id} className="segmented__item">
+                {statusTab(t, counts[t.id])}
+              </span>
+            ))}
+          </TabIndicator>
         </div>
         <div className="list-pane__filters">
         <Select

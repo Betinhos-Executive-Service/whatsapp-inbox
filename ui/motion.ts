@@ -168,6 +168,36 @@ export function flipMoves(
   return moves;
 }
 
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Onde uma caixa aparece na tela com o `transform` em curso (matriz 2D, origem no canto superior esquerdo). */
+export function transformedBox(box: Box, m: { a: number; d: number; e: number; f: number }): Box {
+  return { x: box.x + m.e, y: box.y + m.f, width: box.width * m.a, height: box.height * m.d };
+}
+
+/**
+ * FLIP do indicador de aba: o `transform` (origem 0 0) que faz a caixa `to`, onde ele já está no layout,
+ * aparecer sobre `from`. Devolve null quando as duas coincidem.
+ */
+export function slideFrom(from: Box, to: Box): string | null {
+  const dx = from.x - to.x;
+  const dy = from.y - to.y;
+  const sx = to.width ? from.width / to.width : 1;
+  const sy = to.height ? from.height / to.height : 1;
+  if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(from.width - to.width) < 0.5 && Math.abs(from.height - to.height) < 0.5) return null;
+  return `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`;
+}
+
+/** `clip-path` que recorta, numa camada do tamanho `area`, o retângulo `box` com os cantos em `radius`. */
+export function clipTo(box: Box, area: { width: number; height: number }, radius: string): string {
+  return `inset(${box.y}px ${area.width - box.x - box.width}px ${area.height - box.y - box.height}px ${box.x}px round ${radius})`;
+}
+
 /**
  * Saída animada para quem fecha a si mesmo (modal, painel, menu): `close()` liga `closing`
  * (o componente põe `data-closing` e o CSS toca a saída) e chama `onClose` depois de `ms`.

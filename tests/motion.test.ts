@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import { MOTION, RAPID_SWITCH, STAGGER, animate, flipMoves, freshTail, motionOff, openingCascade, openingGate, spring, substitute } from "../ui/motion.ts";
+import { MOTION, RAPID_SWITCH, STAGGER, animate, clipTo, flipMoves, freshTail, motionOff, openingCascade, openingGate, slideFrom, spring, substitute, transformedBox } from "../ui/motion.ts";
 
 const g = globalThis as Record<string, unknown>;
 const fakeDom = (motion: string, osReduced = false) => {
@@ -145,6 +145,24 @@ test("flipMoves: troca de filtro ou busca (muitas entradas e saídas) não anima
   const view = { top: 0, bottom: 600 };
   assert.deepEqual(flipMoves(tops(["a", "b", "c", "d", "e"]), tops(["e", "x", "y", "z", "w"]), view, 60), []);
   assert.deepEqual(flipMoves(tops(["a", "b", "c"]), tops(["n", "a", "b", "c"]), view, 60).length, 3, "uma conversa nova empurra as outras");
+});
+
+test("slideFrom: o primeiro quadro do indicador cai sobre a aba anterior, mesmo no meio de um deslize", () => {
+  const a = { x: 4, y: 4, width: 80, height: 32 };
+  const b = { x: 200, y: 4, width: 100, height: 32 };
+  assert.equal(slideFrom(a, b), "translate(-196px, 0px) scale(0.8, 1)");
+  assert.equal(slideFrom(b, a), "translate(196px, 0px) scale(1.25, 1)");
+  assert.equal(slideFrom(a, { ...a, x: 4.3 }), null, "já está no lugar");
+  // Meio do caminho de a para b: metade do deslocamento e da escala que faltavam.
+  const half = transformedBox(b, { a: 0.9, d: 1, e: -98, f: 0 });
+  assert.deepEqual(half, { x: 102, y: 4, width: 90, height: 32 });
+  const c = { x: 310, y: 44, width: 45, height: 32 };
+  assert.equal(slideFrom(half, c), "translate(-208px, -40px) scale(2, 1)", "sai de onde está, não da aba");
+});
+
+test("clipTo: recorta, na camada dos rótulos, o retângulo do destaque", () => {
+  assert.equal(clipTo({ x: 4, y: 4, width: 80, height: 32 }, { width: 318, height: 40 }, "6px"), "inset(4px 234px 4px 4px round 6px)");
+  assert.equal(clipTo({ x: 300, y: 0, width: 40, height: 30 }, { width: 318, height: 30 }, "0px"), "inset(0px -22px 0px 300px round 0px)", "aba além da largura visível (rolagem)");
 });
 
 const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "");

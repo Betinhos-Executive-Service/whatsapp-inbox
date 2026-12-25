@@ -241,7 +241,18 @@ ul, ol { margin: 0; padding: 0; }
   transition: background-color var(--bt-duration-fast) ease, color var(--bt-duration-fast) ease, transform var(--bt-duration-fast) var(--bt-ease-out);
 }
 .segmented__item:active { transform: scale(.97); }
-.segmented__item[aria-selected='true'], .segmented__item[aria-checked='true'] { background-color: var(--bt-color-brand); color: var(--bt-color-white); }
+.segmented__item[aria-selected='true'], .segmented__item[aria-checked='true'], .segmented > .tab-indicator, .segmented > .tab-indicator__labels { background-color: var(--bt-color-brand); color: var(--bt-color-white); }
+.segmented > .tab-indicator { border-radius: var(--bt-radius-sm); }
+/* Com o destaque deslizando (abas da lista e das Configurações), a cor do texto anda na mesma mola que
+ * ele: mais rápida que o destaque, o rótulo de destino ficava branco sobre branco no meio do caminho. */
+[data-indicator] > [role='tab'] { transition: color var(--bt-motion-fast) var(--bt-spring-fast), background-color var(--bt-duration-fast) ease, transform var(--bt-duration-fast) var(--bt-ease-out); }
+/* No Clássico a cor de escolhida (branca) não se lê fora do destaque, nem a das outras dentro dele: nas abas
+ * da lista vale a camada de rótulos recortada no destaque (ui/tab-indicator.tsx), que faz o papel dele, e
+ * as abas de verdade ficam todas com a cor de não escolhida. Nos outros estilos a camada não aparece. */
+:root[data-style='classic'] [data-indicator] > .tab-indicator__labels { display: block; }
+:root[data-style='classic'] [data-indicator]:has(> .tab-indicator__labels) > .tab-indicator { visibility: hidden; }
+:root[data-style='classic'] [data-indicator]:has(> .tab-indicator__labels) > [role='tab'] { transition: background-color var(--bt-duration-fast) ease, color var(--bt-duration-fast) ease, transform var(--bt-duration-fast) var(--bt-ease-out); }
+:root[data-style='classic'] [data-indicator]:has(> .tab-indicator__labels) > [role='tab'][aria-selected='true'] { color: var(--bt-color-text-secondary); }
 .segmented__icon { display: none; }
 .segmented__count { font-variant-numeric: tabular-nums; opacity: .8; }
 .list-pane .segmented__item { flex: 1 1 auto; padding: 0 var(--bt-space-1-5); }
@@ -694,7 +705,8 @@ ul, ol { margin: 0; padding: 0; }
   font-size: var(--bt-font-size-13); font-weight: var(--bt-font-weight-extrabold); text-align: left;
   cursor: pointer; transition: color var(--bt-duration-fast) ease, background-color var(--bt-duration-fast) ease;
 }
-.settings-tabs__item[aria-selected='true'] { color: var(--bt-color-action); background-color: var(--bt-color-action-soft); }
+.settings-tabs__item[aria-selected='true'], .settings-tabs > .tab-indicator { color: var(--bt-color-action); background-color: var(--bt-color-action-soft); }
+.settings-tabs > .tab-indicator { border-radius: var(--bt-radius-md); }
 .settings-tabs__item:focus-visible { box-shadow: inset 0 0 0 2px var(--bt-focus-border); }
 @media (hover: hover) and (pointer: fine) {
   .settings-tabs__item:not([aria-selected='true']):hover { color: var(--bt-color-brand); background-color: var(--bt-color-surface-soft); }
@@ -1443,7 +1455,9 @@ body.is-resizing iframe, body.is-resizing video { pointer-events: none; }
   --bt-shadow-toast: 0px 12px 35px 0px rgba(0, 0, 0, 0.5);
 }
 :root[data-theme='dark'] .segmented__item[aria-selected='true'],
-:root[data-theme='dark'] .segmented__item[aria-checked='true'] { background-color: var(--bt-accent-solid, #2159d2); color: var(--bt-color-white); }
+:root[data-theme='dark'] .segmented__item[aria-checked='true'],
+:root[data-theme='dark'] .segmented > .tab-indicator,
+:root[data-theme='dark'] .segmented > .tab-indicator__labels { background-color: var(--bt-accent-solid, #2159d2); color: var(--bt-color-white); }
 /* Texto escuro sobre os tons claros de ação e perigo do tema escuro. */
 :root[data-theme='dark'] .count,
 :root[data-theme='dark'] .audio__play,
@@ -1874,7 +1888,9 @@ a.profile-doc { color: inherit; text-decoration: none; }
 /* Seletores com a cor escolhida no item ativo (o padrão azul segue navy no claro). */
 :root[data-accent]:not([data-accent='blue']) .bt-segmented__item.is-active,
 :root[data-accent]:not([data-accent='blue']) .segmented__item[aria-selected='true'],
-:root[data-accent]:not([data-accent='blue']) .segmented__item[aria-checked='true'] { background-color: var(--bt-accent-solid); color: var(--bt-color-white); }
+:root[data-accent]:not([data-accent='blue']) .segmented__item[aria-checked='true'],
+:root[data-accent]:not([data-accent='blue']) .segmented > .tab-indicator,
+:root[data-accent]:not([data-accent='blue']) .segmented > .tab-indicator__labels { background-color: var(--bt-accent-solid); color: var(--bt-color-white); }
 :root[data-accent]:not([data-accent='blue']) .bt-button--primary { background-color: var(--bt-accent-solid); color: var(--bt-color-white); }
 @media (hover: hover) and (pointer: fine) {
   :root[data-accent]:not([data-accent='blue']) .bt-button--primary:hover:not(:disabled) { background-color: var(--bt-button-primary-background-hover); }

@@ -8,6 +8,8 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Motor sem `linear()` (WebKitGTK antigo): cubic-bezier com quique no tempo percebido (os números entre parênteses), sem a cauda da mola.
 - Conversa: balão novo nasce do canto dele (22 px, escala .7, desfoque de 6 px só nele) e os anteriores sobem com `move`; abrir faz cascata dos 8 balões visíveis mais próximos do fim, do mais novo para o mais antigo, sem desfoque. Abrir outra conversa em menos de 600 ms não anima. No Minimalista os meus balões crescem da esquerda, onde o texto está.
 - Contador que muda na tela rola (`ui/rolling-count.tsx`); tique se revela da esquerda para a direita (`TICK_IN`); status do cabeçalho troca subindo (`STATUS_IN`).
+- Abas da lista e das Configurações: um destaque único desliza até a escolhida (`ui/tab-indicator.tsx`, ficha `fast`; a cor do texto anda junto; nas abas da lista no Clássico, em vez disso, uma cópia dos rótulos na cor de escolhida é recortada com `clip-path` no retângulo do destaque, para a letra ter contraste em todo quadro). Só a troca desliza: aparecer, mudar de tamanho ou de estilo reposiciona na hora. Aba nova: `<TabIndicator />` como último filho do `tablist` e o visual em `.tab-indicator` de cada estilo.
+- Na lista, o número de não lidas rola e o selo quica (`detail`); a linha que sobe desliza com `move`.
 - `exit` e `fade`: 170 ms, curva `--bt-ease-out`. Toda saída usa `exit`: mais curta que a entrada e sem quique. Cascata: 38 ms entre itens, 45 ms entre balões.
 - Só `transform`, `opacity`, `clip-path` e `filter`; desfoque só em coisa pequena (balão, ícone, texto de status, item de menu), nunca em painel, modal ou imagem.
 - Hover, pressionar e troca de cor seguem os tokens `--bt-duration-*` do Design System.

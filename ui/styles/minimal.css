@@ -75,13 +75,16 @@
 :root[data-style='minimal'] .segmented__item[aria-selected='true'],
 :root[data-style='minimal'] .segmented__item[aria-checked='true'],
 :root[data-style='minimal'][data-accent] .segmented__item[aria-selected='true'],
-:root[data-style='minimal'][data-accent] .segmented__item[aria-checked='true'] {
+:root[data-style='minimal'][data-accent] .segmented__item[aria-checked='true'],
+:root[data-style='minimal'] .segmented > .tab-indicator,
+:root[data-style='minimal'][data-accent] .segmented > .tab-indicator {
   background: transparent; color: var(--mn-ink); font-weight: 700; border-bottom-color: var(--mn-ink);
 }
 @media (hover: hover) and (pointer: fine) {
   :root[data-style='minimal'] .segmented__item:not([aria-selected='true']):not([aria-checked='true']):hover { background: transparent; color: var(--mn-ink); }
 }
 :root[data-style='minimal'] .segmented__item:active { transform: none; }
+:root[data-style='minimal'] .segmented > .tab-indicator { border-radius: 0; border-bottom: 2px solid var(--mn-ink); }
 :root[data-style='minimal'] .segmented--status { border-bottom: 0; }
 :root[data-style='minimal'] .segmented--status .segmented__item { margin-bottom: 0; padding-bottom: 4px; min-height: 26px; }
 
@@ -238,8 +241,10 @@
 
 /* Configurações */
 :root[data-style='minimal'] .settings-tabs { background: #fff; padding: 12px 0; gap: 0; }
-:root[data-style='minimal'] .settings-tabs__item { border-radius: 0; border-left: 2px solid transparent; font-weight: 500; }
-:root[data-style='minimal'] .settings-tabs__item[aria-selected='true'] { background: #f7f7f7; color: var(--mn-ink); font-weight: 700; border-left-color: var(--mn-ink); }
+:root[data-style='minimal'] .settings-tabs__item,
+:root[data-style='minimal'] .settings-tabs > .tab-indicator { border-radius: 0; border-left: 2px solid transparent; font-weight: 500; }
+:root[data-style='minimal'] .settings-tabs__item[aria-selected='true'],
+:root[data-style='minimal'] .settings-tabs > .tab-indicator { background: #f7f7f7; color: var(--mn-ink); font-weight: 700; border-left-color: var(--mn-ink); }
 :root[data-style='minimal'] .settings-layout > .drawer__body { background: #fff; }
 :root[data-style='minimal'] .drawer__body .surface,
 :root[data-style='minimal'] .drawer__body section.surface { border: 0; border-bottom: 1px solid var(--mn-line); border-radius: 0; padding-inline: 0; }

@@ -1,4 +1,5 @@
 import { MOTION, SWAP_IN, useLinger, usePulse } from "./motion.ts";
+import { TabIndicator } from "./tab-indicator.tsx";
 import { exitAttrs } from "./exit.tsx";
 import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -575,7 +576,13 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   const translateCfg = state.translate ?? NO_TRANSLATE;
   // Fechou: o painel fica na tela só até a saída terminar, sem receber clique nem tecla.
   const [shown, closing] = useLinger(open);
-  const [tab, setTab] = useState<Tab>("geral");
+  const [tab, setTab] = useState<Tab>(initialTab ?? "geral");
+  // Reaberta: a aba pedida vale já no primeiro desenho, senão o destaque deslizaria da aba antiga.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setTab(initialTab ?? "geral");
+  }
   // O conteúdo da aba entra subindo de leve ao trocar de aba (abrir as Configurações já anima a gaveta).
   const tabBody = usePulse<HTMLDivElement>(tab, SWAP_IN, MOTION.fast);
   const [labels, setLabels] = useState<Label[]>(state.labels);
@@ -610,7 +617,6 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
   // Abre sempre a partir do estado salvo.
   useEffect(() => {
     if (!open) return;
-    setTab(initialTab ?? "geral");
     setLabels(state.labels);
     setPrefs(state.prefs);
     api.ai().then((a) => {
@@ -793,6 +799,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
               {t.label}
             </button>
           ))}
+          <TabIndicator active={tab} />
         </div>
 
         <div ref={tabBody} className="drawer__body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>

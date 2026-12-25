@@ -159,14 +159,17 @@
 }
 html:root[data-style='glass'][data-style] .segmented__item[aria-selected='true'],
 html:root[data-style='glass'][data-style] .segmented__item[aria-checked='true'],
-html:root[data-style='glass'][data-style] .bt-segmented__item.is-active {
+html:root[data-style='glass'][data-style] .bt-segmented__item.is-active,
+html:root[data-style='glass'][data-style] .segmented > .tab-indicator {
   background: #fff; color: #11182c; box-shadow: 0 1px 4px rgba(20, 30, 70, .16), 0 0 0 .5px rgba(20, 30, 70, .05);
 }
 html:root[data-style='glass'][data-theme='dark'] .segmented__item[aria-selected='true'],
 html:root[data-style='glass'][data-theme='dark'] .segmented__item[aria-checked='true'],
-html:root[data-style='glass'][data-theme='dark'] .bt-segmented__item.is-active {
+html:root[data-style='glass'][data-theme='dark'] .bt-segmented__item.is-active,
+html:root[data-style='glass'][data-theme='dark'] .segmented > .tab-indicator {
   background: rgba(255, 255, 255, .2); color: #fff; box-shadow: 0 1px 4px rgba(0, 0, 14, .35), inset 0 0 0 1px rgba(255, 255, 255, .12);
 }
+:root[data-style='glass'] .segmented > .tab-indicator { border-radius: 10px; }
 @media (hover: hover) and (pointer: fine) {
   :root[data-style='glass'] .segmented__item:not([aria-selected='true']):not([aria-checked='true']):hover,
   :root[data-style='glass'] .bt-segmented__item:hover:not(.is-active):not(:disabled) {

@@ -655,26 +655,94 @@ await scene(p, "4b reabrir a conversa longa (quadros só relatados)", async (che
   await esperaFicha(p, "fast");
 }, { info: true, principal: true });
 
+// Topo de cada linha na tela (já com o deslize em curso).
+const linhas = (p) => p.evaluate(() => Object.fromEntries([...document.querySelectorAll(".chat-list > .chat-row")].map((r) => [r.dataset.dropJid, r.getBoundingClientRect().top])));
+// Entrega a mensagem com os deslizes em curso quase parados e mede cada linha antes e logo depois do
+// desenho: se a nova animação parte de onde a linha estava, ninguém salta.
+const chegaNoMeio = (p, data) => p.evaluate((data) => new Promise((done) => {
+  const rows = () => [...document.querySelectorAll(".chat-list > .chat-row")];
+  const tops = () => Object.fromEntries(rows().map((r) => [r.dataset.dropJid, r.getBoundingClientRect().top]));
+  const correndo = rows().flatMap((r) => r.getAnimations());
+  for (const a of correndo) a.updatePlaybackRate(0.001);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const ordem = () => rows().map((r) => r.dataset.dropJid).join();
+    const antes = tops();
+    const era = ordem();
+    const observer = new MutationObserver(() => {
+      if (ordem() === era) return;
+      observer.disconnect();
+      const depois = tops();
+      const salto = Math.max(0, ...Object.keys(antes).filter((k) => k in depois).map((k) => Math.abs(depois[k] - antes[k])));
+      for (const a of correndo) a.updatePlaybackRate(1);
+      done({ salto: +salto.toFixed(1), correndo: correndo.length });
+    });
+    observer.observe(document.querySelector(".chat-list"), { childList: true });
+    window.__sse.message(data);
+  }));
+}), data);
+
 await scene(p, "5 mensagem em outra conversa", async (check) => {
   const chats = await p.evaluate(() => fetch("/api/chats").then((x) => x.json()));
   const names = () => p.locator(".chat-list .chat-item__name").evaluateAll((els) => els.map((e) => e.textContent));
   const before = await names();
   const target = chats.find((c) => c.name === before[4]) ?? chats.find((c) => c.name === before.at(-1));
+  const outra = chats.find((c) => c.name === before[5]) ?? chats.find((c) => c.name === before[3]);
+  const linha = `.chat-row[data-drop-jid="${target.jid}"]`;
+  const selo = `${linha} .count`;
+  const texto = () => p.locator(`${selo} .rolling-count__value:not(.rolling-count__value--old)`).textContent();
+  const naLista = async () => (await anims(p, ".chat-list"));
+  // Só as linhas `li.chat-row` (as transições de hover de background-color e opacity em app.css são antigas e legítimas).
+  const rowAnims = async () => (await naLista()).filter((x) => x.el.startsWith("li.chat-row"));
+  const selos = async () => (await naLista()).filter((x) => x.el === "span.rolling-count");
+  const numeros = async () => (await naLista()).filter((x) => x.el === "span.rolling-count__value");
+
+  // 0 → 1 numa linha já montada: o selo entra com quique, sem rolar.
+  await p.evaluate((c) => window.__sse.chat(c), { ...target, unread: 0, markedUnread: false });
+  await esperaFicha(p, "detail");
+  await p.evaluate((c) => window.__sse.chat(c), { ...target, unread: 1 });
+  await p.waitForTimeout(40);
+  const entra = await selos();
+  check(entra.length === 1 && entra[0].props.includes("transform") && usa(entra[0], "detail") && !(await numeros()).length, "o selo que aparece entra com quique (ficha detail), sem rolar", entra);
+  await esperaFicha(p, "detail");
+
   const m = message(target.jid, `LIST-${seq}`, "Bom dia, tudo certo para amanhã?");
-  await p.evaluate(({ m, chat }) => window.__sse.message({ message: m, chat }), { m, chat: { ...target, lastAt: m.at, lastText: m.text, lastFromMe: false, unread: (target.unread ?? 0) + 1 } });
-  await p.waitForTimeout(80);
+  await p.evaluate(({ m, chat }) => window.__sse.message({ message: m, chat }), { m, chat: { ...target, lastAt: m.at, lastText: m.text, lastFromMe: false, unread: 2 } });
+  await p.waitForTimeout(60);
   const after = await names();
   check(after.indexOf(target.name) < before.indexOf(target.name), "a conversa subiu na lista", { de: before.indexOf(target.name), para: after.indexOf(target.name) });
-  // Só as linhas `li.chat-row` (as transições de hover de background-color e opacity em app.css são antigas e legítimas).
-  const rowAnims = async () => (await anims(p, ".chat-list")).filter((x) => x.el.startsWith("li.chat-row"));
   const a = await rowAnims();
   check(a.some((x) => x.props.includes("transform")), "as linhas deslizam até o lugar novo", a);
   check(a.every((x) => x.props.every((k) => ALLOWED.includes(k))), "só transform, opacity, clip-path e filter", a);
-  const count = (await anims(p, ".chat-list")).filter((x) => x.el.startsWith("span.count"));
-  check(count.some((x) => x.props.includes("transform") && usa(x, "detail")), "o contador de não lidas quica ao mudar (ficha detail)", count);
   check(a.every((x) => usa(x, "move")), "as linhas deslizam com a ficha move", a);
-  await esperaFicha(p, "move");
-  check((await rowAnims()).length === 0, "nenhuma animação sobrando");
+  const n = await numeros();
+  check(n.length === 2 && n.every((x) => x.props.join() === "transform" && usa(x, "detail")), "o contador rola de 1 para 2 (antigo e novo, ficha detail)", n);
+  check((await texto()) === "2" && (await p.locator(`${selo} .rolling-count__value--old`).textContent()) === "1", "sai o 1 e entra o 2");
+  const q = await selos();
+  check(q.length === 1 && usa(q[0], "detail"), "o selo quica junto (ficha detail)", q);
+
+  // Segunda mensagem, em outra conversa, no meio do deslize.
+  const m2 = message(outra.jid, `LIST-${seq}`, "E o comprovante, chegou?");
+  const meio = await chegaNoMeio(p, { message: m2, chat: { ...outra, lastAt: m2.at, lastText: m2.text, lastFromMe: false, unread: 1 } });
+  check(meio.correndo > 0 && meio.salto <= 1.5, "segunda mensagem no meio do deslize: cada linha continua de onde estava", meio);
+  const a2 = await rowAnims();
+  check(a2.length > 0 && a2.every((x) => usa(x, "move")), "e segue com a ficha move", a2);
+  await esperaFicha(p, "detail");
+  check((await rowAnims()).length === 0 && (await numeros()).length === 0 && (await selos()).length === 0, "nenhuma animação sobrando", await naLista());
+  check((await p.locator(`${selo} .rolling-count__value--old`).count()) === 0, "o número antigo saiu do DOM");
+
+  // 99 → "99+" rola; de 100 para 101 o texto é o mesmo e nada anima.
+  await p.evaluate((c) => window.__sse.chat(c), { ...target, lastAt: m.at, unread: 99 });
+  await esperaFicha(p, "detail");
+  await p.evaluate((c) => window.__sse.chat(c), { ...target, lastAt: m.at, unread: 100 });
+  await p.waitForFunction((s) => document.querySelector(s)?.textContent.startsWith("99+"), selo);
+  check((await texto()) === "99+" && (await numeros()).length === 2, "de 99 para 99+ rola");
+  await esperaFicha(p, "detail");
+  await p.evaluate((c) => window.__sse.chat(c), { ...target, lastAt: m.at, unread: 101 });
+  await p.waitForTimeout(40);
+  check((await texto()) === "99+" && !(await numeros()).length && !(await selos()).length, "de 100 para 101 nada anima");
+  await p.evaluate((c) => window.__sse.chat(c), { ...target, lastAt: m.at, unread: 0 });
+  await p.waitForTimeout(60);
+  check((await p.locator(selo).count()) === 0, "contador zerado: o selo some");
 }, { principal: true });
 
 await scene(p, "5b trocar de aba e buscar não anima a lista", async (check) => {
@@ -691,6 +759,170 @@ await scene(p, "5b trocar de aba e buscar não anima a lista", async (check) => 
   await watch();
   check(seen.length === 0, "nenhuma linha anima ao trocar de aba ou buscar", seen.slice(0, 5));
 });
+
+// ---------- abas (C11) ----------
+const LISTA = ".list-pane__status-tabs";
+const CONFIG = ".settings-tabs";
+const retangulos = (p, list) => p.evaluate((list) => {
+  const caixa = (el) => { if (!el || getComputedStyle(el).display === "none") return null; const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+  const ind = document.querySelector(`${list} > .tab-indicator`);
+  const tab = document.querySelector(`${list} > [role=tab][aria-selected=true]`);
+  // Camada de rótulos (abas da lista no Clássico): o retângulo que o recorte deixa ver.
+  const camada = document.querySelector(`${list} > .tab-indicator__labels`);
+  let recorte = null;
+  if (camada && getComputedStyle(camada).display !== "none") {
+    const [t, r = t, b = t, l = r] = getComputedStyle(camada).clipPath.split("round")[0].match(/-?[\d.]+(?=px)/g).map(Number);
+    const base = camada.getBoundingClientRect();
+    recorte = { x: base.x + l, y: base.y + t, w: base.width - l - r, h: base.height - t - b };
+  }
+  return { recorte, estilo: ind?.getAttribute("style"), lista: caixa(ind?.parentElement), rolagem: [ind?.parentElement.scrollLeft, ind?.parentElement.scrollTop], indicador: caixa(ind), aba: caixa(tab), transform: ind && getComputedStyle(ind).transform, anims: ind?.getAnimations().length };
+}, list);
+// O deslize acabou (em máquina lenta ele começa depois do clique; a ficha sozinha não basta).
+const assenta = async (p, list) => { await esperaFicha(p, "fast"); await esperaAnims(p, list); };
+const parado = (r) => !!r.indicador && !!r.aba && near(r.indicador, r.aba, 1) && r.transform === "none" && r.anims === 0 && (!r.recorte || near(r.recorte, r.aba, 1));
+// Clica na aba e lê o destaque no primeiro quadro do deslize (adiantando a animação e devolvendo).
+const trocaAba = (p, list, nome) => p.evaluate(({ list, nome }) => new Promise((done) => {
+  const ind = document.querySelector(`${list} > .tab-indicator`);
+  const caixa = () => { const r = ind.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+  const antes = caixa();
+  const tab = [...document.querySelectorAll(`${list} > [role=tab]`)].find((t) => t.textContent.includes(nome));
+  tab.click();
+  requestAnimationFrame(() => {
+    const a = ind.getAnimations()[0];
+    if (!a) return done({ antes, primeiro: null, props: [], fichas: [], ficam: document.getAnimations().length });
+    const agora = a.currentTime;
+    a.currentTime = 0;
+    const primeiro = caixa();
+    a.currentTime = agora;
+    done({ antes, primeiro, props: window.__props(a), fichas: window.__fichas(a) });
+  });
+}), { list, nome });
+// Clica em outra aba com o deslize em curso (quase parado, para medir) e compara antes e logo depois.
+const trocaNoMeio = (p, list, nome) => p.evaluate(({ list, nome }) => new Promise((done) => {
+  const ind = document.querySelector(`${list} > .tab-indicator`);
+  const caixa = () => { const r = ind.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+  const a = ind.getAnimations()[0];
+  if (!a) return done(null);
+  a.pause();
+  a.currentTime = 50;
+  a.updatePlaybackRate(0.001);
+  a.play();
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const antes = caixa();
+    [...document.querySelectorAll(`${list} > [role=tab]`)].find((t) => t.textContent.includes(nome)).click();
+    queueMicrotask(() => done({ antes, depois: caixa() }));
+  }));
+}), { list, nome });
+
+async function confereTroca(p, check, list, onde, [de, meio, fim]) {
+  // Cada estilo abre numa aba: começa sempre na primeira do roteiro.
+  await p.locator(`${list} [role=tab]`, { hasText: de }).click();
+  await assenta(p, list);
+  check(parado(await retangulos(p, list)), `${onde}: o destaque está sobre a aba escolhida`, await retangulos(p, list));
+  const t = await trocaAba(p, list, meio);
+  check(t.primeiro && near(t.primeiro, t.antes, 1), `${onde}: o primeiro quadro coincide com a aba anterior`, t);
+  check(t.props.join() === "transform" && usa(t, "fast"), `${onde}: desliza só com transform, ficha fast`, t);
+  await assenta(p, list);
+  check(parado(await retangulos(p, list)), `${onde}: no fim coincide com a aba escolhida, sem transform sobrando`, await retangulos(p, list));
+  await trocaAba(p, list, fim);
+  const m = await trocaNoMeio(p, list, de);
+  check(m && near(m.antes, m.depois, 1.5) && !near(m.antes, (await retangulos(p, list)).aba, 4), `${onde}: clicar em outra aba no meio do deslize não salta`, m);
+  await assenta(p, list);
+  check(parado(await retangulos(p, list)), `${onde}: e termina na última escolhida`, await retangulos(p, list));
+}
+
+// Camada de rótulos das abas da lista: visível só no Clássico, com o recorte em cima do destaque. Lê três
+// quadros do mesmo deslize adiantando as duas animações juntas.
+const recortes = (p, nome) => p.evaluate(({ list, nome }) => new Promise((done) => {
+  const ind = document.querySelector(`${list} > .tab-indicator`);
+  const camada = document.querySelector(`${list} > .tab-indicator__labels`);
+  [...document.querySelectorAll(`${list} > [role=tab]`)].find((t) => t.textContent.includes(nome)).click();
+  requestAnimationFrame(() => {
+    const anims = [ind, camada].map((el) => el.getAnimations()[0]);
+    if (anims.some((a) => !a)) return done({ quadros: [], visivel: getComputedStyle(camada).display !== "none" });
+    for (const a of anims) a.pause();
+    const quadros = [30, 80, 140, 200].map((ms) => {
+      for (const a of anims) a.currentTime = ms;
+      // O navegador abrevia `inset()` como um `margin`: expande antes de ler.
+      const [t, r = t, , l = r] = getComputedStyle(camada).clipPath.split("round")[0].match(/-?[\d.]+(?=px)/g).map(Number);
+      const base = camada.getBoundingClientRect();
+      const i = ind.getBoundingClientRect();
+      return { ms, esquerda: +(base.x + l - i.x).toFixed(2), direita: +(base.right - r - i.right).toFixed(2), topo: +(base.y + t - i.y).toFixed(2), x: +i.x.toFixed(1) };
+    });
+    for (const a of anims) a.play();
+    done({ quadros, visivel: getComputedStyle(camada).display !== "none", fichas: window.__fichas(anims[1]), props: window.__props(anims[1]) });
+  });
+}), { list: LISTA, nome });
+
+await scene(p, "11 abas: o destaque desliza (lista e Configurações)", async (check) => {
+  await p.evaluate(() => window.__mark("abas da lista"));
+  await confereTroca(p, check, LISTA, "lista", ["Abertas", "Todas", "Aguardando"]);
+
+  await p.evaluate(() => window.__mark("recorte dos rótulos"));
+  await p.locator(`${LISTA} [role=tab]`, { hasText: "Abertas" }).click();
+  await assenta(p, LISTA);
+  if (uiStyle === "classic") {
+    const r = await recortes(p, "Resolvidas");
+    const xs = new Set(r.quadros.map((q) => q.x));
+    check(r.visivel && r.quadros.length >= 3 && xs.size >= 3 && r.quadros.every((q) => Math.abs(q.esquerda) <= 1 && Math.abs(q.direita) <= 1 && Math.abs(q.topo) <= 1), "o recorte dos rótulos coincide com o destaque durante o deslize", r);
+    check(r.props?.join() === "clipPath" && usa(r, "fast"), "o recorte anima com a ficha fast", r);
+  } else {
+    check((await p.locator(`${LISTA} > .tab-indicator__labels`).evaluate((el) => getComputedStyle(el).display)) === "none", "a camada de rótulos não aparece neste estilo");
+  }
+  await assenta(p, LISTA);
+  await p.evaluate(() => window.__mark("largura da lista"));
+  const largura = await p.evaluate(() => { const s = document.documentElement.style; const v = s.getPropertyValue("--inbox-list-w"); s.setProperty("--inbox-list-w", "520px"); return v; });
+  await p.waitForTimeout(80);
+  check(parado(await retangulos(p, LISTA)), "lista mais larga (rótulos voltam): reposiciona sem animar", await retangulos(p, LISTA));
+  await p.evaluate((v) => document.documentElement.style.setProperty("--inbox-list-w", v), largura);
+  await p.waitForTimeout(80);
+  check(parado(await retangulos(p, LISTA)), "lista estreita de novo: reposiciona sem animar", await retangulos(p, LISTA));
+
+  // O seed não tem arquivada: finge uma só na tela.
+  const arquivada = (await p.evaluate(() => fetch("/api/chats").then((x) => x.json()))).at(-1);
+  await p.evaluate((c) => window.__sse.chat(c), { ...arquivada, archived: true });
+  await p.locator(".archived-toggle").click();
+  const fora = await retangulos(p, LISTA);
+  check(!fora.indicador && !fora.aba, "Arquivadas: nenhuma aba escolhida, sem destaque", fora);
+  await p.locator(`${LISTA} [role=tab]`).nth(0).click();
+  await p.waitForTimeout(20);
+  check(parado(await retangulos(p, LISTA)), "voltando das Arquivadas o destaque aparece no lugar, sem deslizar", await retangulos(p, LISTA));
+  await p.evaluate((c) => window.__sse.chat(c), arquivada);
+
+  await p.getByLabel("Abrir configurações").click();
+  await p.waitForSelector(".drawer__panel--settings");
+  await settle(p, ".drawer");
+  await p.evaluate(() => window.__mark("abas das Configurações"));
+  const nomes = await p.locator(`${CONFIG} [role=tab]`).allInnerTexts();
+  await confereTroca(p, check, CONFIG, "Configurações", [nomes[0].trim(), nomes.at(-1).trim(), "Aparência"]);
+  // Trocar de estilo só muda espaçamentos (os tamanhos das abas ficam): o destaque acompanha.
+  for (const estilo of [uiStyle === "minimal" ? "classic" : "minimal", uiStyle]) {
+    await p.evaluate((s) => { document.documentElement.dataset.style = s; }, estilo);
+    await p.waitForTimeout(100);
+    check(parado(await retangulos(p, CONFIG)), `estilo trocado com as Configurações abertas (${estilo}): reposiciona sem animar`, await retangulos(p, CONFIG));
+  }
+  await p.evaluate(() => window.__mark("tela estreita"));
+  await p.setViewportSize({ width: 600, height: 800 });
+  await p.waitForTimeout(100);
+  check(parado(await retangulos(p, CONFIG)), "Configurações em tela estreita (abas em linha): reposiciona sem animar", await retangulos(p, CONFIG));
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.waitForTimeout(100);
+  check(parado(await retangulos(p, CONFIG)), "de volta à tela larga: reposiciona sem animar", await retangulos(p, CONFIG));
+  await p.keyboard.press("Escape");
+  await esperaFicha(p, "exit");
+
+  // Aberta direto numa aba que não é a primeira (botão de IA sem chave): o destaque já nasce nela.
+  await p.locator(".composer button:has(.lucide-wand-sparkles)").click();
+  await p.waitForSelector(".drawer__panel--settings");
+  await p.waitForTimeout(30);
+  const direto = await retangulos(p, CONFIG);
+  const escolhida = await p.locator(`${CONFIG} [aria-selected=true]`).innerText();
+  check(escolhida.trim() !== nomes[0].trim() && direto.anims === 0 && direto.transform === "none", "aberta direto em outra aba: nada desliza", { escolhida, ...direto });
+  await settle(p, ".drawer");
+  check(parado(await retangulos(p, CONFIG)), "aberta direto em outra aba: o destaque coincide com ela", await retangulos(p, CONFIG));
+  await p.keyboard.press("Escape");
+  await esperaFicha(p, "exit");
+}, { principal: true });
 
 // Abrir a conversa fica fora da medida (é a cena 4): aqui os quadros são só do visualizador.
 await openWithMedia(p, "Carlos");
@@ -1128,6 +1360,13 @@ for (const how of ["sistema", "app"]) {
     await p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:update", { detail: m })), { ...r, reactions: [{ emoji: "👍", fromMe: false, name: "Mariana" }] });
     await watch();
     check((await p.locator(".reaction").count()) >= 1, "a reação aparece mesmo sem animação");
+    check((await p.locator(`.chat-row[data-drop-jid="${target.jid}"] .count`).textContent()) === "1", "o contador da lista mostra o número na hora");
+    // Abas: o destaque troca na hora.
+    await p.locator(".list-pane__status-tabs [role=tab]").nth(3).click();
+    await p.waitForTimeout(20);
+    check(parado(await retangulos(p, LISTA)), "lista: o destaque troca na hora", await retangulos(p, LISTA));
+    await p.locator(".list-pane__status-tabs [role=tab]").nth(0).click();
+    await watch();
     check(seen.length === 0, "nenhuma animação roda (mensagem, lista, botão de enviar e reação)", seen.slice(0, 5));
     check(await atBottom(p), "a conversa termina rolada no fim");
     // Rolada para cima: o contador troca o número na hora.
@@ -1158,6 +1397,7 @@ for (const how of ["sistema", "app"]) {
     for (let i = 0; i < 4; i++) { settings.push(...(await anims(p, ".drawer"))); await p.waitForTimeout(40); }
     await p.getByRole("tab", { name: "Aparência" }).click();
     for (let i = 0; i < 3; i++) { settings.push(...(await anims(p, ".drawer"))); await p.waitForTimeout(40); }
+    check(parado(await retangulos(p, CONFIG)), "configurações: o destaque troca na hora", await retangulos(p, CONFIG));
     await watchExit(p, ".drawer");
     await p.keyboard.press("Escape");
     const sOut = await exitResult(p);
