@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import { MOTION, STAGGER, animate, flipMoves, freshTail, motionOff, spring, substitute } from "../ui/motion.ts";
+import { MOTION, RAPID_SWITCH, STAGGER, animate, flipMoves, freshTail, motionOff, openingCascade, openingGate, spring, substitute } from "../ui/motion.ts";
 
 const g = globalThis as Record<string, unknown>;
 const fakeDom = (motion: string, osReduced = false) => {
@@ -91,6 +91,28 @@ test("freshTail: só o que chegou no fim da conversa aberta", () => {
   assert.deepEqual(freshTail(["a", "b"], ["b"]), [], "mensagem removida não anima");
   assert.deepEqual(freshTail(["a"], ["a", "1", "2", "3", "4", "5"]), [], "carga grande de uma vez não anima");
   assert.deepEqual(freshTail(["a", "b"], ["a", "c", "b", "d"]), ["d"], "mensagem encaixada no meio (horário corrigido) não anima");
+});
+
+test("openingGate: sequência rápida de conversas não anima, contando as que não animaram", () => {
+  const calm = openingGate();
+  assert.equal(calm(0), true, "a primeira conversa anima");
+  assert.equal(calm(RAPID_SWITCH - 1), false);
+  assert.equal(calm(RAPID_SWITCH + 300), false, "conta da abertura anterior, mesmo a que não animou");
+  assert.equal(calm(2 * RAPID_SWITCH + 300), true, "parou de trocar: anima de novo");
+});
+
+test("openingCascade: os 8 visíveis mais próximos do fim, do mais novo para o mais antigo", () => {
+  const rows = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ top: from + i * 50, bottom: from + i * 50 + 50 }));
+  const view = { top: 0, bottom: 1000 };
+  const step = STAGGER.bubble;
+  assert.deepEqual(openingCascade([], view), [], "conversa vazia");
+  assert.deepEqual(openingCascade(rows(3), view), [{ index: 2, delay: 0 }, { index: 1, delay: step }, { index: 0, delay: 2 * step }]);
+  const long = openingCascade(rows(40, -1000), view);
+  assert.deepEqual(long.map((x) => x.index), [39, 38, 37, 36, 35, 34, 33, 32]);
+  assert.equal(long.at(-1)!.delay, 7 * step);
+  assert.deepEqual(openingCascade(rows(4, -125), view).map((x) => x.index), [3, 2], "fora da janela, acima, não entra (a cortada entra)");
+  // Aberta nas não lidas: o fim está abaixo da janela; a cascata começa na última linha visível.
+  assert.deepEqual(openingCascade(rows(30), { top: 0, bottom: 480 })[0], { index: 9, delay: 0 });
 });
 
 test("flipMoves: desliza só o que mudou de lugar e está à vista", () => {

@@ -17,12 +17,12 @@ Uma linha por cenário. O ID nunca muda nem é reaproveitado; cenário que sai v
 
 | ID | Cenário (ação → resultado) | Estado | Prova |
 |---|---|---|---|
-| C1 | Enviar mensagem → o balão sai do canto do campo com mola e quique (escala .7, 22 px, desfoque que some), as anteriores sobem com mola, o tique se desenha e a conversa termina no fim | pendente | — |
-| C2 | Receber com a conversa no fim → igual ao C1 pela esquerda; "digitando…" troca com subida e desfoque | pendente | — |
-| C3 | Receber rolado para cima → nada se move na conversa; o botão "ir ao fim" entra com mola e o contador troca o número rolando | pendente | — |
-| C4 | Abrir conversa → os balões visíveis entram em cascata (45 ms entre eles, no máximo 8); trocas em sequência rápida, carregar anteriores e ressincronizar não animam | pendente | — |
+| C1 | Enviar mensagem → o balão sai do canto do campo com mola e quique (escala .7, 22 px, desfoque que some), as anteriores sobem com mola, o tique se desenha e a conversa termina no fim | passou | 24/12/2026: cena 1 do roteiro nos 3 estilos (balão de escala .7 e 22 px com desfoque só nele, ficha `bubble`, anteriores com `move`, tique revelado, termina no fim); print `t3-prints/tira.png` |
+| C2 | Receber com a conversa no fim → igual ao C1 pela esquerda; "digitando…" troca com subida e desfoque | passou | 24/12/2026: cena 2 do roteiro nos 3 estilos (balão pela esquerda; status do cabeçalho troca com subida e desfoque, ficha `fast`) |
+| C3 | Receber rolado para cima → nada se move na conversa; o botão "ir ao fim" entra com mola e o contador troca o número rolando | passou | 24/12/2026: cena 3 do roteiro (nenhuma linha anima; botão entra com `fast`; contador rola de 1 para 2) |
+| C4 | Abrir conversa → os balões visíveis entram em cascata (45 ms entre eles, no máximo 8); trocas em sequência rápida, carregar anteriores e ressincronizar não animam | passou | 24/12/2026: cenas 4 e 4b nos 3 estilos (cascata dos 8 mais próximos do fim, passo de 45 ms; troca em menos de 600 ms e carregar anteriores sem animação); testes `openingGate` e `openingCascade` |
 | C5 | Mensagem em outra conversa → a linha desliza com mola até a nova posição; o contador troca o número rolando e quica | pendente | — |
-| C6 | Rajada (10 mensagens em 1 s) → sem fila nem salto; cada chegada continua de onde a anterior estava; termina no fim | pendente | — |
+| C6 | Rajada (10 mensagens em 1 s) → sem fila nem salto; cada chegada continua de onde a anterior estava; termina no fim | passou | 24/12/2026: cena 6 do roteiro e 20 de 20 rodadas da rajada sem falha (roteiro auxiliar; antes 2 falhas em 15) |
 | C7 | Abrir imagem → voa da miniatura com mola; fechar volta para a miniatura mais rápido e sem quique; fechar no meio do voo volta de onde está. Zoom, arrasto, setas e copiar seguem iguais | pendente | — |
 | C8 | Menu da mensagem, menu da conversa, seletor de reação, seletor de emoji e respostas rápidas → crescem do ponto de origem (clique ou botão) com mola, itens em cascata; saída em 170 ms sem quique | pendente | — |
 | C9 | Modal, Configurações, Contatos, Notas e Perfil → entram com mola e quique, conteúdo em cascata; fechar no meio volta de onde está; durante a saída não recebem clique; o foco volta para onde estava | pendente | — |

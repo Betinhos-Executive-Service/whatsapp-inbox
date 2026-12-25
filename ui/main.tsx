@@ -100,7 +100,8 @@ import { UpdateDialog } from "./update.tsx";
 import { ForwardDialog } from "./forward.tsx";
 import { exitAttrs, Exit } from "./exit.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
-import { animate, flipMoves, freshTail, MOTION, motionOff, POP_IN, SWAP_IN, useLinger, usePulse } from "./motion.ts";
+import { animate, BUBBLE_IN, flipMoves, freshTail, MOTION, motionOff, OPEN_IN, openingCascade, openingGate, POP_IN, STATUS_IN, SWAP_IN, TICK_IN, useLinger, usePulse } from "./motion.ts";
+import { RollingCount } from "./rolling-count.tsx";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
 import { WaInline, WaLive, WaText } from "./wa-format.tsx";
 import { firstLink, toggleWa } from "./wa-text.ts";
@@ -1444,6 +1445,9 @@ function useAttending() {
   return attending;
 }
 
+/** Uma só para o app: compara a hora em que cada conversa foi aberta. */
+const calmOpening = openingGate();
+
 function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, notify, onChat, onOpen, quickReplies, onSetupAi, sendTyping, focus, privateReply, onPrivateReply, onContact, incoming, onIncoming }: {
   /** Arquivos soltos sobre esta conversa na lista: entram na bandeja de anexos. */
   incoming: IncomingFiles | null;
@@ -1708,7 +1712,24 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   const tailAnims = useRef<Animation[]>([]);
   const ackPops = useRef(new Map<string, number>());
   const opened = useRef(false);
+  // Conta da abertura (o clique), não de quando as mensagens chegam. A ref evita contar duas vezes no StrictMode.
+  const calm = useRef<boolean | null>(null);
+  useLayoutEffect(() => {
+    calm.current ??= calmOpening(performance.now());
+  }, []);
   useEffect(() => () => tailAnims.current.forEach((a) => a.cancel()), []);
+  /**
+   * Altura do conteúdo sem contar a animação: linha deslocada por `transform` aumenta o `scrollHeight`. Numa
+   * rajada isso somava mais de 120 px, a conversa parecia rolada para cima e parava antes do fim.
+   */
+  const contentHeight = (el: HTMLElement) => {
+    if (!tailAnims.current.some((a) => a.playState === "running")) return el.scrollHeight;
+    const last = [...el.querySelectorAll<HTMLElement>(".message-row")].at(-1);
+    if (!last) return el.scrollHeight;
+    const top = last.offsetTop - (last.offsetParent === el ? 0 : el.offsetTop);
+    return Math.max(el.clientHeight, top + last.offsetHeight + parseFloat(getComputedStyle(el).paddingBottom));
+  };
+  const belowView = (el: HTMLElement) => contentHeight(el) - el.scrollTop - el.clientHeight;
 
   /** Recarrega a lista em volta de uma mensagem antiga (busca, citação) e rola até ela. */
   const openAround = useCallback(
@@ -1832,7 +1853,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       const m = (e as CustomEvent<Message>).detail;
       if (m.chatJid !== chat.jid) return;
       const el = scroller.current;
-      stickToBottom.current = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+      stickToBottom.current = !el || belowView(el) < 120;
       if (!stickToBottom.current && !m.fromMe) setNewBelow((n) => n + 1);
       liveTail.current = performance.now();
       const late = m.fromMe ? claimed.current.get(m.id) : undefined;
@@ -1843,6 +1864,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         if (i < 0) return insertByTime(list, m);
         if (late) outbox.current.delete(late);
         else claimed.current.set(m.id, list[i].id);
+        // De "enviando" direto para enviada ou além: o tique aparece agora.
+        if ((m.ack ?? 0) > 1) ackPops.current.set(m.id, performance.now());
         return list.map((x, j) => (j === i ? m : x));
       });
     };
@@ -1899,7 +1922,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       api.messages(chat.jid).then(
         (fresh) => {
           const el = scroller.current;
-          stickToBottom.current = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+          stickToBottom.current = !el || belowView(el) < 120;
           if (fresh.length >= 80) setHasMore(true);
           setMessages((list) => {
             if (!list) return list;
@@ -1924,6 +1947,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     const live = performance.now() - liveTail.current < 1000;
     liveTail.current = 0;
     let stuck = false;
+    // Abrir numa mensagem achada pela busca já rola até ela e a destaca: sem cascata por cima.
+    const focused = pendingFocus.current !== null;
     if (pendingFocus.current) {
       const id = pendingFocus.current;
       pendingFocus.current = null;
@@ -1938,18 +1963,20 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       el.scrollTop = el.scrollHeight - keepOffset.current;
       keepOffset.current = null;
     } else if (stickToBottom.current) {
-      el.scrollTop = el.scrollHeight;
+      // Fim do conteúdo, com 1 px de folga para o arredondamento (o navegador limita).
+      el.scrollTop = contentHeight(el) - el.clientHeight + 1;
       stuck = true;
     }
     const ids = messages.map((m) => m.id);
-    const grew = el.scrollHeight - shownHeight.current;
+    const height = contentHeight(el);
+    const grew = height - shownHeight.current;
     const fresh = live && stuck ? freshTail(shownIds.current, ids) : [];
     shownIds.current = ids;
-    shownHeight.current = el.scrollHeight;
+    shownHeight.current = height;
+    followSwap(el);
     if (!opened.current) {
-      // Abrir a conversa: o conjunto entra junto, uma vez; nenhum balão anima sozinho.
       opened.current = true;
-      animate(el, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], MOTION.fast);
+      if (calm.current && !focused) cascadeIn(el);
     } else if (fresh.length) {
       enterTail(el, fresh, grew);
     }
@@ -1957,10 +1984,34 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     for (const [id, at] of ackPops.current) {
       if (performance.now() - at > 1000) continue;
       const ack = el.querySelector(`[data-message-id="${CSS.escape(id)}"] .bubble__ack`);
-      animate(ack, [{ transform: "scale(.6)" }, { transform: "none" }], MOTION.detail);
+      animate(ack, TICK_IN, MOTION.detail);
     }
     ackPops.current.clear();
   }, [messages]);
+
+  /** Abrir a conversa: os balões à vista entram em cascata, do mais novo para o mais antigo. */
+  const cascadeIn = (el: HTMLElement) => {
+    if (motionOff()) return;
+    const rows = [...el.querySelectorAll<HTMLElement>(".message-row")];
+    const boxes = rows.map((row) => row.getBoundingClientRect());
+    for (const { index, delay } of openingCascade(boxes, el.getBoundingClientRect())) {
+      animate(rows[index]!.querySelector(".bubble-wrap, .notice"), OPEN_IN, { ...MOTION.panel, delay, fill: "backwards" });
+    }
+  };
+
+  /** A mensagem real entrou no lugar da provisória (outro elemento): a entrada em curso segue nela, de onde estava. */
+  const followSwap = (el: HTMLElement) => {
+    for (const a of tailAnims.current) {
+      const effect = a.effect as KeyframeEffect;
+      const target = effect.target as HTMLElement;
+      if (target.isConnected || a.playState !== "running") continue;
+      const localId = target.closest<HTMLElement>(".message-row")?.dataset.messageId;
+      const realId = [...claimed.current].find(([, local]) => local === localId)?.[0];
+      const row = realId ? el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(realId)}"]`) : null;
+      const next = target.matches(".message-row") ? row : row?.querySelector(".bubble");
+      if (next) effect.target = next;
+    }
+  };
 
   /** Balão novo no fim: cresce do canto dele e as linhas visíveis sobem deslizando o que a lista cresceu. */
   const enterTail = (el: HTMLElement, fresh: string[], grew: number) => {
@@ -1968,25 +2019,36 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     const top = el.getBoundingClientRect().top;
     // Chegou com a subida anterior em andamento: parte de onde as linhas estão agora, sem salto nem fila.
     let carry = 0;
-    const last = tailAnims.current.find((a) => a.playState === "running" && a.effect instanceof KeyframeEffect && (a.effect.target as HTMLElement | null)?.classList.contains("message-row"));
-    const lastTarget = last && ((last.effect as KeyframeEffect).target as HTMLElement | null);
-    if (lastTarget?.isConnected) carry = new DOMMatrixReadOnly(getComputedStyle(lastTarget).transform).m42;
-    tailAnims.current.forEach((a) => a.cancel());
-    tailAnims.current = [];
-    const h = Math.min(160, Math.max(0, grew) + carry);
+    const targetOf = (a: Animation) => (a.effect as KeyframeEffect).target as HTMLElement;
+    const running = tailAnims.current.filter((a) => a.playState === "running" && targetOf(a).isConnected);
+    const sliding = running.filter((a) => targetOf(a).matches(".message-row"));
+    if (sliding[0]) {
+      // Montar a mensagem segura este script por alguns quadros, mas a animação segue na tela: o relógio dela
+      // aqui está atrasado. Sem acertar, a subida voltaria atrás a cada chegada e a rajada acumularia.
+      const start = sliding[0].startTime;
+      if (typeof start === "number") sliding[0].currentTime = performance.now() - start;
+      carry = new DOMMatrixReadOnly(getComputedStyle(targetOf(sliding[0])).transform).m42;
+    }
+    sliding.forEach((a) => a.cancel());
+    // O balão que ainda está nascendo termina a entrada dele; só a subida recomeça.
+    tailAnims.current = running.filter((a) => !sliding.includes(a));
+    // Numa rajada, a mola `move` recomeçaria devagar a cada chegada e a conversa ficaria para trás: retoma com `fast`.
+    const slide = Math.abs(carry) > 1 ? MOTION.fast : MOTION.move;
+    // Mensagem alta sobe no máximo 160 px; o que faltava da subida anterior entra inteiro, para não saltar.
+    const h = Math.min(el.clientHeight, Math.min(160, Math.max(0, grew)) + carry);
     const freshSet = new Set(fresh);
     for (let i = rows.length - 1, n = 0; i >= 0 && n < 25; i--, n++) {
       const row = rows[i]!;
       if (row.getBoundingClientRect().bottom < top - h) break;
       if (h > 0) {
-        const a = animate(row, [{ transform: `translateY(${h}px)` }, { transform: "none" }], MOTION.move);
+        const a = animate(row, [{ transform: `translateY(${h}px)` }, { transform: "none" }], slide);
         if (a) tailAnims.current.push(a);
       }
       const id = row.dataset.messageId;
       if (!id || !freshSet.has(id)) continue;
       const bubble = row.querySelector<HTMLElement>(".bubble");
       // Cresce do canto de baixo do lado dele (transform-origin em motion.css).
-      const a = animate(bubble, [{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }], MOTION.bubble);
+      const a = animate(bubble, BUBBLE_IN, MOTION.bubble);
       if (a) tailAnims.current.push(a);
     }
   };
@@ -2072,6 +2134,18 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     if (presence.state === "unavailable" && presence.lastSeen) return { text: lastSeenLabel(presence.lastSeen), live: false };
     return null;
   }, [presence, chat.isGroup]);
+  // O status do cabeçalho entra subindo quando troca. O primeiro que se sabe ("online", "visto por último") faz
+  // parte de abrir a conversa e aparece parado; "digitando…" é sempre novidade.
+  const whoEl = useRef<HTMLSpanElement>(null);
+  const shownStatus = useRef<string | null>(null);
+  const typing = presence?.state === "composing" || presence?.state === "recording";
+  useLayoutEffect(() => {
+    const before = shownStatus.current;
+    const text = presenceText?.text ?? null;
+    shownStatus.current = text;
+    if (text === before || (before === null && !typing)) return;
+    whoEl.current?.querySelectorAll(".hint").forEach((hint) => animate(hint, STATUS_IN, MOTION.fast));
+  }, [presenceText, typing]);
 
   const jumpToEnd = async () => {
     setNewBelow(0);
@@ -2926,7 +3000,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
             }
           >
             <Avatar jid={chat.jid} name={chat.name} />
-            <span className="chat-pane__name">
+            <span className="chat-pane__name" ref={whoEl}>
               <span key={chat.name} className="heading-card name-swap" role="heading" aria-level={2}>
                 {chat.name}
               </span>
@@ -3042,8 +3116,9 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         // Só acompanha o fim quem já está lá: votar, reagir ou favoritar lá em cima não pode rolar a conversa.
         onScroll={(e) => {
           const el = e.currentTarget;
-          stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-          setAwayFromBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 300 || !atLatest.current);
+          const below = belowView(el);
+          stickToBottom.current = below < 120;
+          setAwayFromBottom(below > 300 || !atLatest.current);
           if (stickToBottom.current && atLatest.current) setNewBelow(0);
           // Perto do topo, já busca as anteriores (o botão "Carregar mensagens anteriores" fica de reserva).
           if (el.scrollTop < 600 && hasMore && messages !== null) void loadMore();
@@ -3105,7 +3180,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
               onClick={() => void jumpToEnd()}
             >
               <ChevronDown size={20} aria-hidden />
-              {newBelow > 0 && <span key={newBelow} className="count">{newBelow > 99 ? "99+" : newBelow}</span>}
+              {newBelow > 0 && <RollingCount value={newBelow > 99 ? "99+" : newBelow} className="count" />}
             </button>
           </div>
         )}

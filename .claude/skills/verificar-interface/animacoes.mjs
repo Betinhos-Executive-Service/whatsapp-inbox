@@ -107,6 +107,7 @@ function initScript(MOTION) {
   const written = (easing) => new KeyframeEffect(null, null, { easing }).getTiming().easing;
   // Script leva a curva nas opções; no CSS a `animation-timing-function` fica nos quadros.
   const curve = (a) => { const e = a.effect.getTiming().easing; return e !== "linear" ? e : (a.effect.getKeyframes()[0]?.easing ?? e); };
+  window.__props = (a) => [...new Set((a.effect.getKeyframes?.() ?? []).flatMap((k) => Object.keys(k)))].filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k));
   window.__fichas = (a) => Object.entries(MOTION).filter(([, f]) => Math.round(Number(a.effect.getTiming().duration)) === f.duration && curve(a) === written(f.easing)).map(([n]) => n);
   // Animações em curso, fora as que giram sem fim (spinner) e as zeradas por "Reduzir animações".
   window.__anims = (selector) => document.getAnimations().flatMap((a) => {
@@ -329,9 +330,69 @@ async function closeViewer(p, extra = false) {
 
 const near = (a, b, tol) => Math.abs(a.x - b.x) <= tol && Math.abs(a.y - b.y) <= tol && Math.abs(a.w - b.w) <= tol && Math.abs(a.h - b.h) <= tol;
 
-const receive = (p, jid, text) => p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:message", { detail: m })), message(jid, `IN-${seq}`, text));
+/** Mensagem recebida que o servidor fingido também guarda: sem isso ela some na releitura ao reabrir a conversa. */
+const recebida = (p, jid, text) => { const m = message(jid, `IN-${seq}`, text); p.sent.push(m); return m; };
+const receive = (p, jid, text) => p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:message", { detail: m })), recebida(p, jid, text));
 const anims = (p, selector) => p.evaluate((s) => window.__anims(s), selector ?? null);
 const atBottom = (p) => p.evaluate(() => { const el = document.querySelector(".messages"); return el.scrollHeight - el.scrollTop - el.clientHeight < 2; });
+
+const ALLOWED = ["transform", "opacity", "clipPath", "filter"];
+
+/**
+ * `flagra(p, sel, texto?)`: espera começar uma animação em `sel` (dentro da mensagem com `texto`, se houver) e devolve,
+ * para cada elemento animado, a ficha, o atraso e como ele está no começo, no meio e no fim da animação. Os três instantes são lidos
+ * adiantando a animação e devolvendo: não dependem de quantos quadros a máquina dá. Lista vazia: nada animou em `ms`.
+ */
+const flagra = (p, sel, texto = null, ms = 2500) => p.evaluate(({ sel, texto, ms }) => new Promise((done) => {
+  const t0 = performance.now();
+  const step = () => {
+    const els = [...document.querySelectorAll(sel)].filter((el) => !texto || el.closest(".message-row")?.textContent.includes(texto));
+    const found = els.flatMap((el) => el.getAnimations().filter((a) => a.playState === "running" && Number(a.effect.getTiming().duration) > 1).slice(0, 1).map((a) => {
+      const { duration, delay } = a.effect.getTiming();
+      const agora = a.currentTime;
+      const em = (t) => {
+        a.currentTime = delay + t;
+        const cs = getComputedStyle(el);
+        const m = new DOMMatrixReadOnly(cs.transform);
+        return { escala: +m.a.toFixed(3), y: +m.f.toFixed(1), opacidade: +cs.opacity, desfoque: Number(cs.filter.match(/blur\(([\d.]+)px/)?.[1] ?? 0), clip: cs.clipPath };
+      };
+      const r = { texto: el.textContent.slice(0, 60), classe: String(el.getAttribute("class")), fichas: window.__fichas(a), atraso: delay, altura: el.offsetHeight, props: window.__props(a), de: em(0), meio: em(duration / 2), ate: em(duration - 0.01) };
+      a.currentTime = agora;
+      const [ox] = getComputedStyle(el).transformOrigin.split(" ").map(parseFloat);
+      return { ...r, lado: ox < 1 ? "esquerda" : Math.abs(ox - el.offsetWidth) < 1 ? "direita" : "meio" };
+    }));
+    if (found.length || performance.now() - t0 > ms) return done(found);
+    requestAnimationFrame(step);
+  };
+  step();
+}), { sel, texto, ms });
+const presence = (p, jid, state) => p.evaluate((d) => window.dispatchEvent(new CustomEvent("inbox:presence", { detail: d })), { jid, state, lastSeen: null });
+/** Confere a entrada do balão com `texto` pelo `lado` pedido: ponto de partida, desfoque só nele e subida das anteriores. */
+async function confereBalao(p, check, texto, lado) {
+  const [b] = await flagra(p, ".messages .bubble", texto);
+  check(usa(b, "bubble"), "o balão novo usa a ficha bubble", b);
+  check(b && Math.abs(b.de.escala - 0.7) < 0.01 && Math.abs(b.de.y - 22) < 0.5 && b.de.opacidade === 0, "o balão nasce em escala .7, 22 px abaixo e transparente", b?.de);
+  check(b && b.de.desfoque === 6 && b.meio.desfoque === 0 && b.meio.opacidade === 1, "o desfoque de 6 px some antes da metade", b);
+  check(b?.lado === lado, `o balão cresce do canto da ${lado}`, b?.lado);
+  const a = await anims(p, ".messages");
+  const rows = a.filter((x) => x.el === "div.message-row");
+  check(rows.length > 1 && rows.every((x) => usa(x, "move") && x.props.join() === "transform"), "as anteriores sobem com a ficha move, sem desfoque", rows.slice(0, 3));
+  check(a.every((x) => x.props.every((k) => ALLOWED.includes(k))), "só transform, opacity, clip-path e filter", a);
+}
+/** Balões da cascata de abertura, do último para o primeiro da tela. */
+const abertura = async (p, ms) => (await flagra(p, ".messages :is(.bubble-wrap, .notice)", null, ms)).reverse();
+const confereAbertura = (check, c) => {
+  check(c.length > 1 && c.length <= 8, "abrir: cascata em no máximo 8 balões", c.length);
+  check(c.every((x, i) => x.atraso === i * STAGGER.bubble), "abrir: do mais novo para o mais antigo, um passo STAGGER.bubble cada", c.map((x) => x.atraso));
+  check(c.every((x) => usa(x, "panel") && Math.abs(x.de.escala - 0.9) < 0.01 && Math.abs(x.de.y - 16) < 0.5 && x.de.opacidade === 0), "abrir: cada um de 16 px e escala .9, ficha panel", c[0]);
+  check(c.every((x) => !x.props.includes("filter")), "abrir: sem desfoque", c[0]?.props);
+};
+/** Acompanha a tela por `ms` e devolve o que animou nas mensagens (linha, balão ou aviso). */
+async function vigiaMensagens(p, ms) {
+  const seen = [];
+  for (const end = Date.now() + ms; Date.now() < end; await p.waitForTimeout(25)) seen.push(...(await anims(p, ".message-row")).filter((x) => !/transition|color|opacity|box-shadow/.test(x.nome)));
+  return seen;
+}
 
 // `info: true`: os quadros são só relatados (montar uma conversa longa custa um quadro maior e não é animação).
 // `principal: true`: roda também nos estilos Minimalista e Vidro.
@@ -399,7 +460,6 @@ const watchExit = (p, sel) => p.evaluate((sel) => {
   });
 }, sel);
 const exitResult = (p) => p.evaluate(() => window.__exit);
-const ALLOWED = ["transform", "opacity", "clipPath"];
 // Saiu no tempo da ficha `exit`: nem antes (sumiu de uma vez) nem muito depois.
 const saiuNaFicha = (ms) => ms !== null && ms >= MOTION.exit.duration - FRAME_MAX && ms <= MOTION.exit.duration + FOLGA;
 
@@ -417,7 +477,7 @@ async function exitChecks(p, check, nome, sel, how, { below, focus } = {}) {
   const r = await exitResult(p);
   check(r.closing, `${nome}: continua no DOM com data-closing durante a saída`, r);
   check(r.anims > 0 && (r.props.includes("opacity") || r.props.includes("transform")), `${nome}: animação de opacity/transform em curso`, r);
-  check(r.props.every((k) => ALLOWED.includes(k)), `${nome}: só transform, opacity e clip-path`, r.props);
+  check(r.props.every((k) => ALLOWED.includes(k)), `${nome}: só transform, opacity, clip-path e filter`, r.props);
   check(r.foraDaFicha.length === 0, `${nome}: a saída é a ficha exit (duração e curva)`, r.foraDaFicha.slice(0, 3));
   check(saiuNaFicha(r.dur), `${nome}: sai do DOM no tempo da ficha exit, com folga (e não some de uma vez)`, r.dur);
   check(r.hit && !r.hit.dentro, `${nome}: o clique no meio do painel não o alcança durante a saída`, r.hit);
@@ -441,70 +501,158 @@ let p = await open("animacoes");
 let jid = await openChat(p, "Mariana");
 await esperaFicha(p, "bubble");
 
+// No Minimalista todas as mensagens ficam à esquerda, as minhas também.
+const meuLado = uiStyle === "minimal" ? "esquerda" : "direita";
+
 await scene(p, "2 receber no fim", async (check) => {
+  const status = ".chat-pane__name .hint";
+  await presence(p, jid, "available");
+  check((await flagra(p, status, null, 150)).length === 0, "o primeiro status depois de abrir aparece parado");
+  await presence(p, jid, "composing");
+  const [s] = await flagra(p, status);
+  check(s?.texto === "digitando…" && usa(s, "fast") && s.de.y === 6 && s.de.desfoque === 4 && s.ate.desfoque === 0, "digitando… entra subindo 6 px, com desfoque que some (ficha fast)", s);
+  await esperaFicha(p, "fast");
+  await presence(p, jid, "composing");
+  check((await flagra(p, status, null, 150)).length === 0, "aviso repetido de digitando não anima de novo");
+  await presence(p, jid, "available");
+  check((await flagra(p, status))[0]?.texto === "online", "a volta para online também troca animada");
   await receive(p, jid, "Perfeito, pode confirmar o carro para as 07:30.");
-  await p.waitForTimeout(80);
-  const a = await anims(p, ".messages");
-  check(a.some((x) => /bubble|message-row/.test(x.el)), "o balão novo entra animado", a);
-  check(a.some((x) => /^div\.bubble$/.test(x.el) && usa(x, "bubble")), "o balão novo usa a ficha bubble", a);
-  check(a.every((x) => x.props.every((k) => ["transform", "opacity", "clipPath"].includes(k))), "só transform, opacity e clip-path", a);
+  await confereBalao(p, check, "pode confirmar o carro para as 07:30", "esquerda");
   await esperaFicha(p, "bubble");
   check(await atBottom(p), "a conversa termina rolada no fim");
   check((await anims(p, ".messages")).length === 0, "nenhuma animação sobrando");
 }, { principal: true });
 
 await scene(p, "1 enviar", async (check) => {
-  await p.locator("textarea").first().fill("Confirmado! Motorista e placa seguem até as 18h.");
+  const texto = "Motorista e placa seguem";
+  await p.locator("textarea").first().fill(`Confirmado! ${texto} até as 18h.`);
   await p.keyboard.press("Enter");
-  await p.waitForTimeout(80);
-  const a = await anims(p, ".messages");
-  check(a.some((x) => /bubble|message-row/.test(x.el)), "o balão enviado entra animado", a);
-  // Depois da ficha do balão, a entrada acabou e a confirmação (350 ms de rede simulada) já chegou.
-  await p.waitForTimeout(MOTION.bubble.duration);
-  // A confirmação troca o balão provisório pelo real: não pode animar de novo.
-  check(!(await anims(p, ".messages")).some((x) => /^div\.(bubble|message-row|bubble-wrap|message-line)$/.test(x.el) && x.ms > MOTION.fade.duration), "a confirmação do envio não repete a entrada");
+  await confereBalao(p, check, texto, meuLado);
+  // A confirmação troca o balão provisório pelo real no meio da entrada: ela segue de onde estava.
+  const troca = await p.evaluate(({ texto, max }) => new Promise((done) => {
+    const t0 = performance.now();
+    const step = () => {
+      const row = [...document.querySelectorAll(".message-row[data-message-id^='REAL-']")].find((r) => r.textContent.includes(texto));
+      if (row) return done({ passou: performance.now() - t0, em: row.querySelector(".bubble").getAnimations().map((a) => Math.round(a.currentTime)) });
+      if (performance.now() - t0 > max) return done(null);
+      requestAnimationFrame(step);
+    };
+    step();
+  }), { texto, max: 3000 });
+  check(troca && (troca.em.length === 1 ? troca.em[0] > 150 : troca.passou > MOTION.bubble.duration - FOLGA), "a confirmação do envio não corta nem repete a entrada", troca);
+  const [t] = await flagra(p, ".bubble__ack", texto);
+  check(usa(t, "detail") && t.props.includes("clipPath") && t.de.clip.includes("100%") && !t.ate.clip.includes("100%"), "o tique se revela da esquerda para a direita (ficha detail)", t);
+  check(t?.de.escala === 0.5 && t.ate.escala === 1, "o tique cresce com quique", t);
   await p.waitForTimeout(1500);
   check(await atBottom(p), "a conversa termina rolada no fim");
-  check((await p.locator(".bubble", { hasText: "Motorista e placa" }).count()) === 1, "um balão só, sem duplicar");
+  check((await p.locator(".bubble", { hasText: texto }).count()) === 1, "um balão só, sem duplicar");
+  await esperaAnims(p, ".messages");
 }, { principal: true });
 
 await scene(p, "6 rajada de 10 mensagens em 1 s", async (check) => {
-  for (let i = 1; i <= 10; i++) { await receive(p, jid, `Mensagem em sequência ${i}`); await p.waitForTimeout(100); }
+  // A cada chegada, onde uma linha antiga está na tela logo antes e logo depois de a mensagem entrar. Montar leva
+  // alguns quadros e a subida anterior segue nesse meio tempo: a linha pode ter andado até o que faltava dela, não mais.
+  const chegadas = [];
+  let botao = 0;
+  for (let i = 1; i <= 10; i++) {
+    chegadas.push(await p.evaluate((m) => new Promise((done) => {
+      const rows = document.querySelectorAll(".message-row");
+      const row = rows[rows.length - 1];
+      const [a] = row.getAnimations();
+      if (a && typeof a.startTime === "number") a.currentTime = performance.now() - a.startTime;
+      const antes = row.getBoundingClientRect().top;
+      const faltava = new DOMMatrixReadOnly(getComputedStyle(row).transform).m42;
+      const o = new MutationObserver(() => { if (document.querySelector(`[data-message-id="${m.id}"]`)) { o.disconnect(); done({ andou: Math.round(antes - row.getBoundingClientRect().top), faltava: Math.round(faltava) }); } });
+      o.observe(document.querySelector(".messages"), { childList: true });
+      window.dispatchEvent(new CustomEvent("inbox:message", { detail: m }));
+    }), recebida(p, jid, `Mensagem em sequência ${i}`)));
+    botao += await p.locator(".jump-end").count();
+    await p.waitForTimeout(100);
+  }
   await esperaFicha(p, "bubble");
-  check(await atBottom(p), "a conversa termina rolada no fim");
+  check(chegadas.every((c) => c.andou >= -3 && c.andou <= Math.max(0, c.faltava) + 3), "nenhum salto: cada chegada parte de onde a anterior estava", chegadas);
+  const falta = await p.locator(".messages").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  check(falta < 2, "a conversa termina rolada no fim", falta);
+  check(botao === 0, "o botão de ir ao fim não aparece durante a rajada");
   check((await anims(p, ".messages")).length === 0, "nenhuma animação sobrando");
   check((await p.locator(".bubble", { hasText: "Mensagem em sequência" }).count()) === 10, "as 10 mensagens na tela");
 });
 
 await scene(p, "3 receber com a conversa rolada para cima", async (check) => {
   await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 1200; });
-  await esperaFicha(p, "fast"); // o botão "ir ao fim" entra
+  const [botao] = await flagra(p, ".jump-end");
+  check(usa(botao, "fast") && botao.de.opacidade === 0, "o botão de ir ao fim entra com a ficha fast", botao);
+  await esperaFicha(p, "fast");
   const before = await p.locator(".messages").evaluate((el) => el.scrollTop);
+  const largura = () => p.locator(".jump-end").evaluate((el) => el.offsetWidth);
+  const antes = await largura();
   await receive(p, jid, "Só mais uma coisa: ele prefere água sem gás.");
-  await p.waitForTimeout(80);
-  check(!(await anims(p, ".messages")).some((x) => /^div\.(bubble|message-row|bubble-wrap|message-line)$/.test(x.el)), "nenhum balão anima fora da vista", await anims(p, ".messages"));
-  await esperaFicha(p, "move");
+  const parado = await vigiaMensagens(p, 150);
+  check(parado.length === 0, "nenhuma linha nem balão anima", parado.slice(0, 5));
+  await esperaFicha(p, "detail");
+  const contador = () => p.locator(".jump-end .count").textContent().catch(() => "");
+  check((await contador()).trim() === "1", "o botão de ir ao fim mostra 1 nova", await contador());
+  await receive(p, jid, "E que o carro tenha espaço para três malas.");
+  const roda = await flagra(p, ".jump-end .rolling-count__value");
+  const novo = roda.find((x) => x.texto === "2");
+  const velho = roda.find((x) => x.texto === "1");
+  check(roda.length === 2 && usa(novo, "detail") && novo.de.y === novo.altura && novo.ate.y === 0, "o 2 entra por baixo do recorte (ficha detail)", roda);
+  check(usa(velho, "detail") && velho.de.y === 0 && Math.abs(velho.ate.y + velho.altura) < 0.5, "o 1 sobe e sai junto, na mesma mola", velho);
+  check((await p.locator(".jump-end .count").evaluate((el) => getComputedStyle(el).overflow)) === "hidden", "a troca acontece dentro do recorte do selo");
+  check((await largura()) === antes, "o botão não muda de largura");
+  await esperaFicha(p, "detail");
+  check((await contador()).trim() === "2", "só o número novo fica", await contador());
   check((await p.locator(".messages").evaluate((el) => el.scrollTop)) === before, "a posição de leitura não se move");
-  check((await p.locator(".jump-end .count").textContent().catch(() => "")).trim() === "1", "o botão de ir ao fim mostra 1 nova");
   await p.locator(".jump-end").click();
   await esperaFicha(p, "move");
 });
 
 await scene(p, "4 abrir outra conversa", async (check) => {
   await openChat(p, "Carlos");
-  await p.waitForTimeout(60);
-  const a = await anims(p, ".messages");
-  check(!a.some((x) => /^div\.(bubble|bubble-wrap|message-line)$/.test(x.el)), "nenhuma entrada por balão ao abrir", a);
+  confereAbertura(check, await abertura(p));
+  await esperaFicha(p, "panel", 8);
+  check((await anims(p, ".messages")).length === 0, "nenhuma animação sobrando");
+  // Sequência rápida: a primeira ainda anima, a segunda (menos de 600 ms depois) não.
+  // Só pessoas: sem WhatsApp, abrir um grupo falha ao ler os participantes. Mariana é a da cena seguinte.
+  const nomes = (await p.evaluate(() => fetch("/api/chats").then((x) => x.json()))).filter((c) => !c.isGroup && !/^(Mariana|Carlos)/.test(c.name)).map((c) => c.name);
+  const rapida = await p.evaluate((nomes) => new Promise((done) => {
+    const vivos = () => document.querySelectorAll(".message-row").length && [...document.querySelectorAll(".message-row, .message-row *")].flatMap((el) => el.getAnimations()).filter((a) => !(a instanceof CSSTransition) && a.playState === "running").length;
+    const itens = [...document.querySelectorAll(".chat-item")].filter((x) => nomes.includes(x.querySelector(".chat-item__name").textContent));
+    const alvo = itens[1];
+    itens[0].click();
+    setTimeout(() => {
+      const nome = alvo.querySelector(".chat-item__name").textContent;
+      alvo.click();
+      const t0 = performance.now();
+      let max = 0, viu = false;
+      const step = () => {
+        if (document.querySelector(".chat-pane__name .heading-card")?.textContent === nome) { const n = vivos(); viu ||= document.querySelectorAll(".message-row").length > 0; max = Math.max(max, n); }
+        if (performance.now() - t0 < 500) requestAnimationFrame(step); else done({ max, viu, nome });
+      };
+      requestAnimationFrame(step);
+    }, 200);
+  }), nomes);
+  check(rapida.viu && rapida.max === 0, "abrir outra em menos de 600 ms não anima nada", rapida);
   await esperaFicha(p, "bubble");
 }, { principal: true });
 
 await scene(p, "4b reabrir a conversa longa (quadros só relatados)", async (check) => {
   jid = await openChat(p, "Mariana");
-  await p.waitForTimeout(60);
-  const a = await anims(p, ".messages");
-  check(!a.some((x) => /^div\.(bubble|bubble-wrap|message-line)$/.test(x.el)), "nenhuma entrada por balão ao abrir", a);
-  await esperaFicha(p, "bubble");
+  confereAbertura(check, await abertura(p));
+  await esperaFicha(p, "panel", 8);
   check(await atBottom(p), "a conversa abre rolada no fim");
+  // Ressincronizar e carregar anteriores não animam.
+  await p.evaluate(() => window.dispatchEvent(new CustomEvent("inbox:resync")));
+  const sinc = await vigiaMensagens(p, 300);
+  check(sinc.length === 0, "ressincronizar não anima", sinc.slice(0, 3));
+  const linhas = await p.locator(".message-row").count();
+  await p.locator(".messages").evaluate((el) => { el.scrollTop = 300; });
+  const mais = await vigiaMensagens(p, 700);
+  const depois = await p.locator(".message-row").count();
+  check(depois > linhas, "carregou mensagens anteriores", { linhas, depois });
+  check(mais.length === 0, "carregar anteriores não anima", mais.slice(0, 3));
+  await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await esperaFicha(p, "fast");
 }, { info: true, principal: true });
 
 await scene(p, "5 mensagem em outra conversa", async (check) => {
@@ -521,7 +669,7 @@ await scene(p, "5 mensagem em outra conversa", async (check) => {
   const rowAnims = async () => (await anims(p, ".chat-list")).filter((x) => x.el.startsWith("li.chat-row"));
   const a = await rowAnims();
   check(a.some((x) => x.props.includes("transform")), "as linhas deslizam até o lugar novo", a);
-  check(a.every((x) => x.props.every((k) => ["transform", "opacity", "clipPath"].includes(k))), "só transform, opacity e clip-path", a);
+  check(a.every((x) => x.props.every((k) => ALLOWED.includes(k))), "só transform, opacity, clip-path e filter", a);
   const count = (await anims(p, ".chat-list")).filter((x) => x.el.startsWith("span.count"));
   check(count.some((x) => x.props.includes("transform") && usa(x, "detail")), "o contador de não lidas quica ao mudar (ficha detail)", count);
   check(a.every((x) => usa(x, "move")), "as linhas deslizam com a ficha move", a);
@@ -582,7 +730,7 @@ await scene(p, "7 abrir e fechar imagem", async (check) => {
   await p.evaluate(() => window.__mark("fechar a imagem do álbum"));
   const ca = await closeViewer(p);
   check(saiuNaFicha(ca.dur), "álbum: fecha no tempo da ficha exit, com folga", ca.dur);
-  check(seen.every((x) => x.props.every((k) => ["transform", "opacity", "clipPath"].includes(k))), "só transform, opacity e clip-path", [...new Set(seen.map((x) => `${x.el}:${x.props}`))]);
+  check(seen.every((x) => x.props.every((k) => ALLOWED.includes(k))), "só transform, opacity, clip-path e filter", [...new Set(seen.map((x) => `${x.el}:${x.props}`))]);
   check(await p.evaluate(() => [...document.querySelectorAll("img[data-media-id]")].every((i) => getComputedStyle(i).visibility !== "hidden" && getComputedStyle(i).opacity === "1")), "nenhuma miniatura presa invisível");
 }, { principal: true });
 
@@ -792,7 +940,7 @@ await scene(p, "9 microinterações · enviar e microfone", async (check) => {
   const a = script(await anims(p, ".composer"));
   check(a.some((x) => /^button/.test(x.el) && x.props.includes("transform")), "primeira letra: o botão Enviar entra com quique", a);
   check(a.some((x) => /^button/.test(x.el) && usa(x, "detail")), "o botão Enviar usa a ficha detail", a);
-  check(a.every((x) => x.props.every((k) => ALLOWED.includes(k))), "só transform, opacity e clip-path", a);
+  check(a.every((x) => x.props.every((k) => ALLOWED.includes(k))), "só transform, opacity, clip-path e filter", a);
   check((await p.locator(".composer button[type=submit]").count()) === 1 && (await p.locator(".composer__mic").count()) === 0, "um botão só no fim (enviar no lugar do microfone)");
   const q = await quique();
   check(q.passou.escala > 0.005, "o botão Enviar passa do tamanho final e volta", q);
@@ -982,6 +1130,17 @@ for (const how of ["sistema", "app"]) {
     check((await p.locator(".reaction").count()) >= 1, "a reação aparece mesmo sem animação");
     check(seen.length === 0, "nenhuma animação roda (mensagem, lista, botão de enviar e reação)", seen.slice(0, 5));
     check(await atBottom(p), "a conversa termina rolada no fim");
+    // Rolada para cima: o contador troca o número na hora.
+    await presence(p, jid, "composing");
+    await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 1200; });
+    await p.waitForSelector(".jump-end");
+    for (const n of ["1", "2"]) {
+      await receive(p, jid, `Nova ${n} com animações reduzidas.`);
+      await p.waitForTimeout(40);
+      check((await p.locator(".jump-end .count").textContent()) === n, `contador mostra ${n} na hora`, await p.locator(".jump-end .count").textContent());
+    }
+    await watch();
+    check(seen.length === 0, "nenhuma animação no status nem no contador", seen.slice(0, 5));
     // Visualizador: abre e fecha sem animação nenhuma, e fecha na hora.
     await openWithMedia(p, "Carlos");
     await p.locator('img[data-media-id="IMG-PAISAGEM"]').click();

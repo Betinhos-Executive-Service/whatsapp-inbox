@@ -5,12 +5,12 @@
 - Fora do escopo: layout, cor, texto, sons, componentes do Design System (`ui/ds/`), popup de atualização e instalador
 - Nível: 2 (várias telas, questão de gosto)
 - Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 3 (conversa) · sozinho
+- Próximo passo: tarefa 4 (lista e abas) · sozinho
 - Branch e PR: claude/determined-allen-9iqzvx (da `main`) · ainda não
 - Protótipo: C · Expressiva, escolhida em 24/12/2026 (`prototipos/tres-direcoes.html`, que guarda as três para comparação)
 - Go: 24/12/2026 19:58 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 24/12/2026 20:51
+- Atualizado: 24/12/2026 21:36
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -33,7 +33,7 @@ Hoje: entrada 260 ms e saída 190 ms com curva fixa; mola (~9% de passagem) só 
 |---|---|---|---|---|---|
 | 1 | Base: `spring()` e tabela de fichas em `ui/motion.ts`; fichas e vocabulário único de keyframes em `ui/styles/motion.css`; números soltos de `ui/*.tsx` e `ui/app.css` passam a usar fichas; `tests/motion.test.ts`; seção "Movimento" no `DESIGN.md` · prova: `node --test tests/motion.test.ts tests/estilos-escopo.test.ts` e typecheck (tela: emil-design-eng) | - | C13, C16, C17 | Sonnet | 24/12/2026 · 16 testes de movimento e 354 da suíte ok; roteiro: 15 cenas ok, 6 conferências presas a tempos antigos (tarefa 2) |
 | 2 | Roteiro de prova: `animacoes.mjs` aceita a linguagem nova e ganha cenas (cascata ao abrir, origem do menu, pilha de avisos, indicador de aba, bandeja e gravação) e passada nos 3 estilos; job `animacoes` do `pr.yml` · prova: roteiro roda no código da tarefa 1 e só falham as cenas ainda não construídas | 1 | C14, C15 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos na VM (Clássico 21 cenas, Minimalista e Vidro 11 cenas principais cada); job do CI só prova depois do push |
-| 3 | Conversa: balão de enviar e receber, subida das anteriores, rajada, tique que se desenha, "digitando…", cascata ao abrir com trava de sequência rápida, botão "ir ao fim" (`ui/main.tsx`) · prova: cenas 1, 2, 3, 4, 6 do roteiro (tela: emil-design-eng) | 1, 2 | C1, C2, C3, C4, C6 | Opus | |
+| 3 | Conversa: balão de enviar e receber, subida das anteriores, rajada, tique que se desenha, "digitando…", cascata ao abrir com trava de sequência rápida, botão "ir ao fim" (`ui/main.tsx`) · prova: cenas 1, 2, 3, 4, 6 do roteiro (tela: emil-design-eng) | 1, 2 | C1, C2, C3, C4, C6 | Opus | 24/12/2026 · roteiro verde nos 3 estilos; rajada 20 de 20 rodadas sem falha (antes 2 falhas em 15); 356 testes ok |
 | 4 | Lista e abas: deslize com mola, contador que rola, alfinete; indicador deslizante nas abas da lista e das Configurações (`ui/main.tsx`, `ui/settings.tsx`) · prova: cenas 5, 5b e a nova de abas (tela: emil-design-eng) | 1, 2 | C5, C11 | Sonnet | |
 | 5 | Menus e seletores: origem no clique ou no botão, cascata dos itens, seletor de reação e de emoji, respostas rápidas (`ui/message-menu.tsx`, `ui/organize.tsx`, `ui/emoji.tsx`, `ui/quick.tsx`) · prova: cena 8 (menus) e a nova de origem (tela: emil-design-eng) | 1, 2 | C8 | Sonnet | |
 | 6 | Modais, painéis e avisos: entrada com mola e cascata, interrupção, saídas; pilha de avisos (`ui/dialogs.tsx`, `ui/settings.tsx`, `ui/contacts.tsx`, `ui/notes.tsx`, `ui/profile.tsx`, `ui/exit.tsx`, `Toasts`) · prova: cena 8 (painéis), a nova de avisos e `envio-falhas.mjs` (tela: emil-design-eng) | 1, 2 | C9, C10 | Sonnet | |
@@ -54,10 +54,16 @@ Achados da tarefa 2:
 - Tarefa 5: clicar fora do menu da mensagem em cima de outra conversa troca de conversa e o menu some sem animação de saída.
 - Roteiro: `ESTILO=classico|minimal|glass`; ajudantes `usa`, `esperaFicha`, `esperaAnims`, `cascata`, `vigiaQuique` e `scene(..., { principal: true })` para a cena rodar também nos outros dois estilos.
 
+Achados da tarefa 3:
+- Causa do defeito da rajada: linha deslocada por `transform` aumenta o `scrollHeight`; com a subida anterior em andamento a distância até o fim passava de 120 px e a conversa deixava de acompanhar. Agora a altura é medida pelo layout (`contentHeight`, `belowView` em `ui/main.tsx`). O cálculo antigo é o mesmo da `main` (lá as animações mais curtas tornam o caso mais raro: inferência, não reproduzido).
+- Tarefa 4: contador da lista usa `<RollingCount value={...} className="count" />` de `ui/rolling-count.tsx`; sem `key` com o valor (remontar perde a rolagem); não aceita `ref`, então o quique do selo (`usePulse` em `countEl`) vai num elemento em volta.
+- Decisões: cascata do mais novo para o mais antigo (o protótipo ia de cima para baixo); desfoque do balão dura até ele chegar ao lugar (~180 ms; no protótipo sumia atrás do campo); no Minimalista os meus balões crescem da esquerda; abrir pela busca não faz cascata; o primeiro "online" depois de abrir aparece parado.
+
 ## Pendências e fora de escopo
 - Nível "Suave" (direção B) como preferência ao lado de "Reduzir animações": só se a Expressiva cansar no uso real. As fichas ficam numa tabela, então é trocar a tabela; exigiria preferência nova nos dois servidores (Node e Rust).
 - Prova no app instalado (Windows, WebView2) e no AppImage (WebKitGTK): com o Renan, pelo instalador do PR.
 - Sem o MCP de referências na VM: as direções do protótipo saíram das regras da skill `emil-design-eng`.
+- Conversa, sem animação por regra antiga do `freshTail` (não mexida): mensagem recebida enquanto uma minha ainda está "enviando", e a primeira mensagem de uma conversa vazia. Tique de álbum não se revela ao mudar (visto no código, não testado). Selo de 9 para 10 alarga ~5 px de uma vez.
 
 ## Retro
 -

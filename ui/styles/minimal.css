@@ -148,6 +148,8 @@
 :root[data-style='minimal'] .message-line,
 :root[data-style='minimal'] .message-row--me .message-line { justify-content: flex-start; gap: 6px; }
 :root[data-style='minimal'] .message-row--me .message-actions { order: 0; }
+/* As minhas mensagens também ficam à esquerda aqui: crescem desse lado, não da borda direita vazia. */
+:root[data-style='minimal'] .message-row--me :is(.bubble-wrap, .bubble) { transform-origin: 0 100%; }
 :root[data-style='minimal'] .avatar--author { display: none; }
 :root[data-style='minimal'] .bubble-wrap { max-width: 100%; flex: 1 1 auto; align-items: stretch; }
 :root[data-style='minimal'] .bubble,

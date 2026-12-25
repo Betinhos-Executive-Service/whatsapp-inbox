@@ -68,6 +68,15 @@
 .jump-end .count { animation: motion-bounce var(--bt-motion-detail) var(--bt-spring-detail); }
 .bubble { transform-origin: 0 100%; }
 .bubble--me { transform-origin: 100% 100%; }
+/* Na cascata de abertura quem se move é o conjunto balão + reações, a partir do mesmo canto. */
+.bubble-wrap { transform-origin: 0 100%; }
+.message-row--me .bubble-wrap { transform-origin: 100% 100%; }
+
+/* ===== Contador que rola (ui/rolling-count.tsx) ===== */
+/* O selo recorta. Cada número ocupa a altura toda dele, então sair 100% é sair do recorte. */
+.rolling-count { position: relative; overflow: hidden; }
+.rolling-count__value { display: grid; place-items: center; height: 100%; }
+.rolling-count__value--old { position: absolute; inset: 0; }
 
 /* ===== Lista ===== */
 /* O deslize das linhas e o quique do contador são feitos por script (ui/motion.ts); a linha que

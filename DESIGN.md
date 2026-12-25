@@ -6,6 +6,8 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Direção "C · Expressiva": molas (`spring(ms, quique)`) com quique na entrada. Sem número solto: o CSS usa as variáveis, o script usa `MOTION`; os dois lados mudam juntos (há teste).
 - `fast` (220, .18): menus, seletores e barras pequenas. `panel` (360, .24): modais, gavetas e painéis. `move` (420, .22): o que se desloca (lista, conversa, imagem). `bubble` (440, .38): balão novo. `detail` (460, .45): reação, contador, enviar, tique.
 - Motor sem `linear()` (WebKitGTK antigo): cubic-bezier com quique no tempo percebido (os números entre parênteses), sem a cauda da mola.
+- Conversa: balão novo nasce do canto dele (22 px, escala .7, desfoque de 6 px só nele) e os anteriores sobem com `move`; abrir faz cascata dos 8 balões visíveis mais próximos do fim, do mais novo para o mais antigo, sem desfoque. Abrir outra conversa em menos de 600 ms não anima. No Minimalista os meus balões crescem da esquerda, onde o texto está.
+- Contador que muda na tela rola (`ui/rolling-count.tsx`); tique se revela da esquerda para a direita (`TICK_IN`); status do cabeçalho troca subindo (`STATUS_IN`).
 - `exit` e `fade`: 170 ms, curva `--bt-ease-out`. Toda saída usa `exit`: mais curta que a entrada e sem quique. Cascata: 38 ms entre itens, 45 ms entre balões.
 - Só `transform`, `opacity`, `clip-path` e `filter`; desfoque só em coisa pequena (balão, ícone, texto de status, item de menu), nunca em painel, modal ou imagem.
 - Hover, pressionar e troca de cor seguem os tokens `--bt-duration-*` do Design System.

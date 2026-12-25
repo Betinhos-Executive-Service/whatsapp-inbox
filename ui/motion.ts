@@ -105,6 +105,33 @@ export function freshTail(prev: readonly string[], next: readonly string[], max 
   return fresh.length > max ? [] : fresh;
 }
 
+/** Abrir outra conversa antes disto, em ms, é passagem (setas do teclado, cliques seguidos): não anima. */
+export const RAPID_SWITCH = 600;
+
+/** Trava da abertura: recebe a hora de cada conversa aberta e diz se ela anima. Conta até as que não animaram. */
+export function openingGate(gap = RAPID_SWITCH): (now: number) => boolean {
+  let last = -Infinity;
+  return (now) => {
+    const calm = now - last >= gap;
+    last = now;
+    return calm;
+  };
+}
+
+/**
+ * Cascata ao abrir a conversa: as `max` linhas visíveis mais próximas do fim, da mais nova para a mais
+ * antiga. A última, que se lê primeiro, começa na hora. `rows` vem na ordem da tela.
+ */
+export function openingCascade(rows: readonly { top: number; bottom: number }[], view: { top: number; bottom: number }, max = 8): { index: number; delay: number }[] {
+  const out: { index: number; delay: number }[] = [];
+  for (let index = rows.length - 1; index >= 0 && out.length < max; index--) {
+    const row = rows[index]!;
+    if (row.bottom <= view.top) break;
+    if (row.top < view.bottom) out.push({ index, delay: out.length * STAGGER.bubble });
+  }
+  return out;
+}
+
 export interface Move {
   key: string;
   /** Quanto a linha estava acima (negativo) ou abaixo (positivo) de onde está agora, em px. */
@@ -190,6 +217,22 @@ export function useLinger<T>(value: T | null | undefined | false, ms: number = M
 
 /** Entrada curta de quem troca de conteúdo no mesmo lugar (aba, selo, botão). */
 export const SWAP_IN: Keyframe[] = [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }];
+/** Texto de status que troca no mesmo lugar ("online" → "digitando…"). */
+export const STATUS_IN: Keyframe[] = [{ opacity: 0, transform: "translateY(6px)", filter: "blur(4px)" }, { opacity: 1, transform: "none", filter: "blur(0)" }];
+/** Balão novo no fim da conversa: nasce do canto dele. O desfoque dura até ele chegar ao lugar:
+ * nos primeiros ~100 ms o balão ainda está saindo de trás do campo e ninguém o veria. */
+export const BUBBLE_IN: Keyframe[] = [
+  { opacity: 0, transform: "translateY(22px) scale(.7)", filter: "blur(6px)" },
+  { opacity: 1, offset: 0.45 },
+  { opacity: 1, transform: "none", filter: "blur(0)" },
+];
+/** Balão da cascata ao abrir a conversa: sem desfoque, porque são vários de uma vez. */
+export const OPEN_IN: Keyframe[] = [{ opacity: 0, transform: "translateY(16px) scale(.9)" }, { opacity: 1, transform: "none" }];
+/** Tique que se desenha da esquerda para a direita. A folga de 4 px não corta o quique. */
+export const TICK_IN: Keyframe[] = [
+  { clipPath: "inset(-4px 100% -4px -4px)", transform: "scale(.5)" },
+  { clipPath: "inset(-4px -4px -4px -4px)", transform: "none" },
+];
 /** Quique de detalhe pequeno que acabou de aparecer (reação, estrela, alfinete, botão de enviar). */
 export const POP_IN: Keyframe[] = [{ opacity: 0, transform: "scale(.4)" }, { opacity: 1, offset: 0.4 }, { transform: "none" }];
 
