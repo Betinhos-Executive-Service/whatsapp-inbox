@@ -91,6 +91,9 @@ export function animate(el: Target, keyframes: Keyframe[] | PropertyIndexedKeyfr
   }
 }
 
+/** Imagem que demora mais que isto para ter tamanho entra sem crescer da miniatura (não espera a rede). */
+export const VIEWER_READY_WAIT = 150;
+
 /** Pilha de avisos: quanto cada nível atrás desce, encolhe e apaga; a partir de `visible` some. */
 export const TOAST_STACK = { peek: 9, shrink: 0.06, fade: 0.18, visible: 3 } as const;
 

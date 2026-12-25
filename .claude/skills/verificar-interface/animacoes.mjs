@@ -17,6 +17,7 @@
 // em print comum; serve para o PR). Não confere nada: use junto com --so-medir.
 // LENTO=<n>: cada página roda com a CPU <n> vezes mais lenta (CDP), para ver o roteiro numa máquina fraca. As
 // conferências que só medem tempo real passam a ser relatadas, sem reprovar (as de comportamento continuam valendo).
+// Cena com quadro acima de 100 ms (navegador parado): essas conferências de tempo real também são só relatadas.
 // Regra para conferência nova: não ler depois de uma espera fixa. Arme a leitura antes da ação (`__quando`) e leia
 // movimento pela curva da animação (`__curva`), que não depende de quantos quadros a máquina dá.
 // Gera <saída>/animacoes.webm, <saída>/reduzido.webm, <saída>/reduzido-app.webm, <saída>/animacoes.json
@@ -24,7 +25,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
-import { MOTION, STAGGER } from "../../../ui/motion.ts";
+import { MOTION, STAGGER, VIEWER_READY_WAIT } from "../../../ui/motion.ts";
 
 const require = createRequire(`${process.env.PLAYWRIGHT_CORE}/node_modules/`);
 const { chromium } = require("playwright-core");
@@ -38,6 +39,8 @@ mkdirSync(out, { recursive: true });
 const FRAME_MAX = 50;
 const FRAME_P95 = 20;
 const framesStrict = process.env.QUADROS !== "relatar";
+// Cena com quadro acima disto: o navegador ficou parado, e prazo de tempo real medido nela não diz nada do app.
+const TRAVADO = 2 * FRAME_MAX;
 // Folga sobre a ficha: ida e volta do Playwright mais alguns quadros.
 const FOLGA = 130;
 const LENTO = Number(process.env.LENTO) || 0;
@@ -322,10 +325,10 @@ const ate = async (fn, ms = 5000) => {
 };
 /** Espera o elemento sair do DOM (teto folgado); quem confere que saiu é o `check` seguinte. */
 const sumiu = (p, sel) => p.waitForSelector(sel, { state: "detached", timeout: 10_000 }).catch(() => undefined);
-/** Conferência que só mede tempo real: com LENTO ela é relatada e não reprova. */
+/** Conferência que só mede tempo real: com LENTO, ou em cena com quadro acima de TRAVADO, é relatada e não reprova. */
 const noPrazo = (check, ok, text, extra) => {
   if (LENTO && !ok) console.log(`         fora do prazo (só relatado com LENTO): ${text} (${JSON.stringify(extra)?.slice(0, 200)})`);
-  check(!!LENTO || ok, text, extra);
+  check(!!LENTO || ok, text, extra, true);
 };
 /** Junta, a cada quadro e a cada mutação, o que anima em `sel` (entradas CSS; com `todas`, qualquer animação). Leia com `viu`. */
 const vigiaNada = (p, sel, todas = false) => p.evaluate(({ sel, todas }) => {
@@ -501,7 +504,7 @@ async function recompoe(p) {
 async function scene(p, name, fn, { info = false, principal = false } = {}) {
   if (!full && !principal) return;
   const checks = [];
-  const check = (ok, text, extra) => { checks.push({ ok: !!ok, text, ...(extra === undefined ? {} : { extra }) }); if (!ok) failed++; };
+  const check = (ok, text, extra, prazo = false) => { checks.push({ ok: !!ok, text, ...(extra === undefined ? {} : { extra }), ...(prazo ? { prazo } : {}) }); if (!ok) failed++; };
   // `check.aoSair(fn)`: o que a cena muda (rota, tamanho da janela, estilo) volta no fim, mesmo se ela quebrar.
   const desfazer = [];
   check.aoSair = (f) => desfazer.push(f);
@@ -520,6 +523,13 @@ async function scene(p, name, fn, { info = false, principal = false } = {}) {
   const sample = await p.evaluate(() => window.__framesStop());
   const frames = sample.list.sort((a, b) => a - b);
   const stat = { n: frames.length, max: Math.round(frames.at(-1) ?? 0), p95: Math.round(frames[Math.floor(frames.length * 0.95)] ?? 0), ...(sample.lentos.length ? { lentos: sample.lentos } : {}) };
+  if (stat.max > TRAVADO) {
+    for (const c of checks.filter((c) => c.prazo && !c.ok)) {
+      Object.assign(c, { ok: true, relatado: true });
+      failed--;
+      console.log(`         fora do prazo (só relatado: quadro de ${stat.max} ms na cena): ${c.text} (${JSON.stringify(c.extra)?.slice(0, 200)})`);
+    }
+  }
   if (!p.reduced && !info && framesStrict) {
     check(stat.max <= FRAME_MAX, `nenhum quadro acima de ${FRAME_MAX} ms`, stat.max);
     check(stat.p95 <= FRAME_P95, `95% dos quadros em até ${FRAME_P95} ms`, stat.p95);
@@ -1136,8 +1146,19 @@ await scene(p, "7 abrir e fechar imagem", async (check) => {
   await p.evaluate(() => window.__mark("abrir a imagem"));
   const seen = [];
   const watch = async () => { for (let i = 0; i < 6; i++) { seen.push(...(await anims(p, ".viewer-shell"))); await p.waitForTimeout(40); } };
-  // Paisagem: cresce da miniatura.
-  const o = await openViewer(p, "IMG-PAISAGEM");
+  // Paisagem: cresce da miniatura. Imagem que passa de VIEWER_READY_WAIT entra sem voo (plano B do app): com a
+  // máquina parada no clique não há voo para medir, e a cena abre de novo (até 3 vezes). Sem voo com a imagem a
+  // tempo continua reprovando.
+  let o;
+  for (let vez = 1; ; vez++) {
+    o = await openViewer(p, "IMG-PAISAGEM");
+    const semVoo = o.frames[0]?.t > VIEWER_READY_WAIT && !(o.curva[0] && near(o.curva[0], o.thumb, 4));
+    if (!semVoo || vez === 3) break;
+    console.log(`         a imagem levou ${Math.round(o.frames[0].t)} ms para aparecer (o voo vale até ${VIEWER_READY_WAIT} ms): abre de novo`);
+    await esperaAnims(p, ".viewer-shell .zoomable");
+    await closeViewer(p);
+    await esperaFicha(p, "exit");
+  }
   seen.push(...o.anims);
   const first = o.curva[0];
   check(first?.anim && first.props.includes("transform"), "logo após o clique a imagem grande anima transform", first);
