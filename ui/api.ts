@@ -248,6 +248,8 @@ export type Connection = {
   syncing?: boolean;
   /** Mensagens da fila offline recebidas até agora (ausente em servidor antigo). */
   received?: number;
+  /** O código de pareamento por número deixou de valer por aviso do WhatsApp. */
+  pairError?: string;
 };
 export type Prefs = {
   notifyEnabled: boolean;
@@ -445,5 +447,9 @@ export const api = {
     request<AppState>("PUT", "/api/settings", s),
   logout: () => request<AppState>("POST", "/api/logout", {}),
   reconnect: () => request<AppState>("POST", "/api/reconnect", {}),
+  /** Conectar por número (só o servidor Rust): 404 no Node/Electron. */
+  pairSupported: () => request<{ supported: boolean }>("GET", "/api/pair-code"),
+  pairCode: (phone: string) => request<{ code: string; expiresIn: number }>("POST", "/api/pair-code", { phone }),
+  cancelPairCode: () => request<null>("DELETE", "/api/pair-code", {}),
   reset: (reconnect: boolean) => request<AppState>("POST", "/api/reset", { reconnect }),
 };

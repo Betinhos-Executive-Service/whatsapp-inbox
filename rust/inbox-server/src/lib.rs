@@ -23,6 +23,7 @@ pub mod mcp;
 pub mod mcp_server;
 mod media;
 pub use media::KNOWN_EXT;
+mod pair;
 mod photos;
 pub mod prefs;
 pub mod routes;

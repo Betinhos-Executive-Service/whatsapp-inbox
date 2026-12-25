@@ -58,6 +58,7 @@ import { ChatItemMenu, drafts, isMuted, useDraft, isSnoozed, MessageHits, Shortc
 import { Avatar, refreshAvatars } from "./avatar.tsx";
 import { mergeChats } from "./chat-list.ts";
 import { CALL_EVENT, CallAccessProvider, CallBar, CallButton, useCalls } from "./call.tsx";
+import { PhonePairing, usePairing, type PairingController } from "./pair.tsx";
 import { createSyncDone, createSyncEnd, syncBadge } from "./sync-badge.ts";
 import { AiQuickPicker } from "./ai-quick.tsx";
 import { Button, Menu, SearchBox, Select } from "./ds/index.ts";
@@ -421,7 +422,7 @@ function ConnectionHelp({ connection, online, onReconnect }: { connection: Conne
   );
 }
 
-function ConnectScreen({ connection, onSkip }: { connection: Connection; onSkip: () => void }) {
+function ConnectScreen({ connection, pairing, onSkip }: { connection: Connection; pairing: PairingController; onSkip: () => void }) {
   return (
     <div className="connect">
       <div className="surface connect__card">
@@ -429,21 +430,35 @@ function ConnectScreen({ connection, onSkip }: { connection: Connection; onSkip:
           <Smartphone size={24} aria-hidden />
         </div>
         <h2 className="heading-detail">Conecte seu WhatsApp</h2>
-        <ol className="connect__steps">
-          <li>Abra o WhatsApp no celular.</li>
-          <li>Toque em Mais opções ou Configurações e depois em Aparelhos conectados.</li>
-          <li>Toque em Conectar aparelho e aponte a câmera para o código.</li>
-        </ol>
-        {connection.qr ? (
-          <img className="connect__qr" src={connection.qr} alt="Código QR para conectar o WhatsApp" width={280} height={280} />
+        {pairing.step === "qr" ? (
+          <>
+            <ol className="connect__steps">
+              <li>Abra o WhatsApp no celular.</li>
+              <li>Toque em Mais opções ou Configurações e depois em Aparelhos conectados.</li>
+              <li>Toque em Conectar aparelho e aponte a câmera para o código.</li>
+            </ol>
+            {connection.qr ? (
+              <img className="connect__qr" src={connection.qr} alt="Código QR para conectar o WhatsApp" width={280} height={280} />
+            ) : (
+              <div className="connect__qr connect__qr--loading" aria-busy="true">
+                <LoaderCircle className="spin" size={24} aria-hidden />
+                <span>Gerando código…</span>
+              </div>
+            )}
+            {connection.error && <p className="hint hint--warning">{connection.error}</p>}
+            <p className="hint">O código muda a cada poucos segundos. Ele aparece aqui sozinho.</p>
+            {pairing.supported && (
+              <Button variant="secondary" onClick={pairing.open}>
+                Conectar com número de telefone
+              </Button>
+            )}
+          </>
         ) : (
-          <div className="connect__qr connect__qr--loading" aria-busy="true">
-            <LoaderCircle className="spin" size={24} aria-hidden />
-            <span>Gerando código…</span>
-          </div>
+          <>
+            <PhonePairing pairing={pairing} />
+            {connection.error && <p className="hint hint--warning">{connection.error}</p>}
+          </>
         )}
-        {connection.error && <p className="hint hint--warning">{connection.error}</p>}
-        <p className="hint">O código muda a cada poucos segundos. Ele aparece aqui sozinho.</p>
         <Button variant="ghost" onClick={onSkip}>
           Ver conversas salvas
         </Button>
@@ -3903,9 +3918,12 @@ function App() {
   const labels = useMemo(() => state?.labels.map((l) => l.name) ?? [], [state]);
   const current = selected ? (shown.get(selected) ?? null) : null;
   const connection: Connection = state?.connection ?? { status: "iniciando", qr: null, me: null, error: null };
-  const showConnect = connection.status === "qr" && !skipConnect;
   const connected = online && connection.status === "conectado";
   const calls = useCalls();
+  const pairing = usePairing(connection);
+  // Os QRs acabam e a conexão reabre a cada poucos minutos: isso não pode tirar o formulário do número da tela.
+  const typingPhone = pairing.step === "phone" && (connection.status === "reconectando" || connection.status === "iniciando");
+  const showConnect = (connection.status === "qr" || typingPhone) && !skipConnect;
   const inCall = calls.call !== null;
   // Erro ao ligar sem chamada na tela (409/503/500): a faixa não existe, então vai para o aviso do app.
   useEffect(() => {
@@ -4126,7 +4144,7 @@ function App() {
     <div className={`app${calls.supported && calls.call ? " app--call" : ""}`} data-view={current ? "chat" : "list"} onDragOver={onAppDragOver} onDrop={onAppDrop}>
       <CallBar ctl={calls} onOpenChat={openChat} />
       {showConnect ? (
-        <ConnectScreen connection={connection} onSkip={() => setSkipConnect(true)} />
+        <ConnectScreen connection={connection} pairing={pairing} onSkip={() => setSkipConnect(true)} />
       ) : (
         <>
           <ChatList

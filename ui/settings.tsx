@@ -765,7 +765,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
     setLoggingOut(true);
     try {
       const next = kind === "logout" ? await api.logout() : await api.reset(true);
-      onSaved(next, kind === "logout" ? "WhatsApp desconectado. Leia o QR com o número que quer usar." : "Conversas apagadas. Leia o QR para trazer o histórico de novo.");
+      onSaved(next, kind === "logout" ? "WhatsApp desconectado. Conecte o número que quer usar." : "Conversas apagadas. Conecte de novo para trazer o histórico.");
       onClose();
     } catch (e) {
       notify("error", (e as Error).message);
@@ -1279,8 +1279,8 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                 <div className="alert alert--danger stack" role="alert">
                   <p>
                     {confirm === "logout"
-                      ? "Desconectar este número? Depois leia o QR com o número que quer usar. Se for outro número, as conversas atuais são apagadas deste computador."
-                      : "Apagar todas as conversas deste computador e ler o QR de novo? O histórico do número conectado volta pelo WhatsApp. Etiquetas e configurações ficam."}
+                      ? "Desconectar este número? Depois conecte o número que quer usar. Se for outro número, as conversas atuais são apagadas deste computador."
+                      : "Apagar todas as conversas deste computador e conectar de novo? O histórico do número conectado volta pelo WhatsApp. Etiquetas e configurações ficam."}
                   </p>
                   <div className="cluster">
                     <Button variant="secondary" onClick={() => setConfirm(null)} disabled={loggingOut}>

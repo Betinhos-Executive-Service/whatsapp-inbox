@@ -20,11 +20,13 @@ use inbox_core::types::{Chat, Message, QuickReply};
 use inbox_core::wa::{
     ConnectionState, ConnectionStatus, ContactCard, DeliveryEntry, GroupInfo, GroupPermissions, GroupProfile, GroupSetting, GroupWho, LabelsFound, MediaRef, OutgoingFile,
     Participant, ParticipantAction, ParticipantResult, Place, PresenceEvent, PresenceState, Profile, RemoveEvent, ReuploadedMedia,
-    SendOptions, TypingState, WA_NOT_CONNECTED_ERROR, WAKE_REASON, WaClient, WaEvent, event_channel,
+    SendOptions, TypingState, PairCode, PairFailure, WA_NOT_CONNECTED_ERROR, WAKE_REASON, WaClient, WaEvent, event_channel,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, broadcast, oneshot};
 use whatsapp_rust::bot::Bot;
+use whatsapp_rust::pair_code::{PairCodeError, PairCodeOptions, PairCodeRejection, PairError};
+use whatsapp_rust::wacore::pair_code::PairCodeUtils;
 use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::wacore::iq::contacts::SetProfilePictureSpec;
 use whatsapp_rust::wacore::iq::groups::GroupParticipantOptions;
@@ -247,6 +249,12 @@ struct Inner {
     abandoned: Mutex<HashMap<String, Abandoned>>,
     /// Grupos já diagnosticados depois de uma recusa do servidor: no máximo um diagnóstico a cada 10 min por grupo.
     probed: Mutex<HashMap<String, Instant>>,
+    /// Um pedido de código por vez.
+    pairing: tokio::sync::Mutex<()>,
+    /// Até quando (ms) o último código pode ser digitado; 0 sem código.
+    pair_until: AtomicI64,
+    /// Os QRs acabaram e a biblioteca manteve a conexão por causa do código: reconectar é por nossa conta.
+    qr_exhausted: AtomicBool,
     wake: Notify,
 }
 
@@ -313,6 +321,9 @@ impl WhatsApp {
             acks: Mutex::default(),
             abandoned: Mutex::default(),
             probed: Mutex::default(),
+            pairing: tokio::sync::Mutex::new(()),
+            pair_until: AtomicI64::new(0),
+            qr_exhausted: AtomicBool::new(false),
             wake: Notify::new(),
         };
         WhatsApp(Arc::new(inner))
@@ -375,6 +386,7 @@ impl Inner {
             self.set_state(|s| {
                 s.status = if retries > 0 { ConnectionStatus::Reconectando } else { ConnectionStatus::Iniciando };
                 s.qr = None;
+                s.pair_error = None;
                 if !banned {
                     s.error = None;
                 }
@@ -449,6 +461,29 @@ impl Inner {
         Ok(())
     }
 
+    /// Espera o código vencer (com folga de 1 min para a confirmação a caminho) e reconecta para ter QR novo.
+    async fn renew_qr_after_code(self: Arc<Self>, conn: u64) {
+        loop {
+            let wait = self.pair_until.load(Ordering::SeqCst) + 60_000 - now_ms();
+            if wait <= 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(wait as u64)).await;
+        }
+        self.renew_qr(conn).await;
+    }
+
+    async fn renew_qr(&self, conn: u64) {
+        let waiting = self.same_conn(conn) && self.state().status == ConnectionStatus::Qr;
+        if waiting
+            && self.qr_exhausted.swap(false, Ordering::SeqCst)
+            && let Some(c) = self.client()
+        {
+            // Sem a janela fora do ar do `reconnect`: a pessoa está esperando o QR.
+            c.reconnect_immediately().await;
+        }
+    }
+
     /// Próxima tentativa em 1 s, 2 s, 4 s... (até 30 s); "Reconectar agora" corta a espera.
     async fn retry_later(&self, error: Option<String>) {
         let retries = self.retries.fetch_add(1, Ordering::SeqCst) + 1;
@@ -507,6 +542,7 @@ impl Inner {
         self.set_state(|s| {
             s.status = ConnectionStatus::Conectado;
             s.qr = None;
+            s.pair_error = None;
             s.error = None;
             s.me = me;
             s.syncing = Some(true);
@@ -713,6 +749,14 @@ impl Inner {
     }
 }
 
+/// Recusa do WhatsApp ao pedido de código, no texto que a tela mostra.
+fn refusal(r: PairCodeRejection) -> PairFailure {
+    match r {
+        PairCodeRejection::FeatureNotAvailable => PairFailure::NotAllowed,
+        _ => PairFailure::Refused,
+    }
+}
+
 // ---- eventos
 impl Inner {
     fn on_event(self: &Arc<Self>, ev: &Event, conn: u64) {
@@ -726,13 +770,28 @@ impl Inner {
             Event::Connected(_) => self.on_connected(conn),
             Event::Disconnected(d) => self.on_disconnected(&d.reason),
             Event::PairingQrCode(q) => {
+                self.qr_exhausted.store(false, Ordering::SeqCst);
                 let qr = qr_data_url(&q.code)?;
                 self.set_state(|s| {
                     s.status = ConnectionStatus::Qr;
                     s.qr = Some(qr);
                 });
             }
-            Event::PairSuccess(_) => self.core.diag("QR lido; abrindo a sessão"),
+            Event::PairSuccess(_) => self.core.diag("aparelho pareado; abrindo a sessão"),
+            // Sem o código nem o número no log.
+            Event::PairingCodeError(e) => {
+                self.core.diag(format!("pareamento por número falhou: {:?}", e.rejection));
+                let text = e.rejection.map_or(PairFailure::NoAnswer, refusal).to_string();
+                self.set_state(|s| s.pair_error = Some(text));
+            }
+            Event::PairingCodeRefresh(_) => self.set_state(|s| s.pair_error = Some("O WhatsApp pediu um código novo.".into())),
+            Event::PairingQrCodesExhausted(x) if !x.disconnected => {
+                self.core.diag("os QRs expiraram; a conexão fica aberta por causa do código por número");
+                self.qr_exhausted.store(true, Ordering::SeqCst);
+                self.set_state(|s| s.qr = None);
+                let me = self.clone();
+                self.spawn(async move { me.renew_qr_after_code(conn).await });
+            }
             Event::PairingQrCodesExhausted(_) => {
                 self.core.diag("os QRs expiraram sem leitura; gerando novos");
                 if let Some(c) = self.client() {
@@ -1679,6 +1738,41 @@ impl WaClient for WhatsApp {
         Ok(())
     }
 
+    async fn pair_with_phone(&self, phone: &str) -> Result<PairCode> {
+        let inner = &self.0;
+        let _one = inner.pairing.try_lock().map_err(|_| PairFailure::Busy)?;
+        match inner.state().status {
+            ConnectionStatus::Conectado => return Err(PairFailure::AlreadyConnected.into()),
+            ConnectionStatus::Qr => {}
+            _ => return Err(PairFailure::NotReady.into()),
+        }
+        let client = inner.client().ok_or(PairFailure::NotReady)?;
+        // A biblioteca só aceita um código vivo por vez: "Gerar outro" retira o anterior.
+        client.cancel_pair_code().await;
+        inner.set_state(|s| s.pair_error = None);
+        let validity = PairCodeUtils::code_validity();
+        let started = Instant::now();
+        inner.pair_until.store(now_ms() + validity.as_millis() as i64, Ordering::SeqCst);
+        let options = PairCodeOptions { phone_number: phone.to_owned(), ..Default::default() };
+        let code = client.pair_with_code(options).await.map_err(|e| {
+            inner.pair_until.store(0, Ordering::SeqCst);
+            match &e {
+                PairError::PairCode(PairCodeError::Cancelled) => PairFailure::Cancelled,
+                _ => e.rejection().map_or(PairFailure::NoAnswer, refusal),
+            }
+        })?;
+        Ok(PairCode { code, expires_in: validity.saturating_sub(started.elapsed()).as_secs() })
+    }
+
+    async fn cancel_pairing(&self) {
+        let inner = &self.0;
+        let Some(client) = inner.client() else { return };
+        client.cancel_pair_code().await;
+        inner.pair_until.store(0, Ordering::SeqCst);
+        inner.set_state(|s| s.pair_error = None);
+        inner.renew_qr(inner.conn.load(Ordering::SeqCst)).await;
+    }
+
     async fn logout(&self) -> Result<()> {
         let inner = &self.0;
         inner.stopped.store(true, Ordering::SeqCst);
@@ -1715,7 +1809,13 @@ impl WaClient for WhatsApp {
         }
         inner.core.diag(reason.unwrap_or(WAKE_REASON));
         match inner.client() {
-            Some(c) => inner.spawn(async move { c.reconnect_immediately().await }),
+            Some(c) => {
+                // Reconectar descarta o código sem aviso da biblioteca: a tela precisa tirá-lo.
+                if inner.pair_until.swap(0, Ordering::SeqCst) > now_ms() && inner.state().status == ConnectionStatus::Qr {
+                    inner.set_state(|s| s.pair_error = Some("A conexão foi reaberta e o código deixou de valer.".into()));
+                }
+                inner.spawn(async move { c.reconnect_immediately().await });
+            }
             None => inner.wake.notify_one(),
         }
     }

@@ -39,3 +39,8 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Link em texto quebrável, selecionável com um clique, e abaixo Copiar (secundário, com texto; confirma "Copiado" por 1,5 s) e Redefinir (ghost, só admin, sempre com o diálogo de ação irreversível). Para admin a seção já nasce no lugar, com os botões desabilitados, para os interruptores não descerem sob o cursor.
 - Permissões são interruptores (efeito imediato, sem Salvar): mudam na hora e voltam sozinhos, com aviso, se o WhatsApp recusar. Durante o envio não esmaecem.
 - Quem não é admin vê os interruptores desabilitados e "Só admins podem mudar."; o link só aparece se o WhatsApp o entregar.
+
+## Conexão (QR ou número, `ui/pair.tsx`)
+- Mesmo cartão da tela do QR. "Conectar com número de telefone" é botão secundário abaixo do QR; só aparece se o servidor anuncia o recurso. No caminho por número, "Voltar ao QR" (ghost) fica sempre à vista.
+- Código em dois blocos (`ABCD-1234`), `--bt-font-size-34`, `--bt-font-family-mono`, caixa `--bt-color-surface-soft` de 72 px (a mesma altura enquanto gera, para nada pular). Embaixo, "Vale até HH:MM" (hora fixa, sem contagem regressiva). Código que deixou de valer sai da tela junto com o passo a passo: fica o aviso e "Gerar outro código" vira o botão principal.
+- O caminho por número entra só com opacidade, na ficha `fade` (`--bt-motion-fade`, `--bt-ease-out`); a volta ao QR é instantânea. Com animações reduzidas a entrada também é instantânea (regra global dos tokens).

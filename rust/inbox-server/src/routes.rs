@@ -535,6 +535,21 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         }
         return state_json(&app);
     }
+    if path == "/api/pair-code" {
+        // A tela só oferece "conectar com número" se esta rota existir (no Node, 404).
+        if get {
+            return json(&json!({ "supported": app.wa.enabled() }));
+        }
+        if post {
+            let v = ctx.body().await?;
+            let phone = v.get("phone").and_then(Value::as_str).unwrap_or_default();
+            return json(&crate::pair::request(app.wa.as_ref(), app.wa_disabled, phone).await?);
+        }
+        if m == "DELETE" {
+            app.wa.cancel_pairing().await;
+            return Ok(empty(204));
+        }
+    }
     if path == "/api/logout" && post {
         connected(&app)?;
         app.wa.logout().await?;
