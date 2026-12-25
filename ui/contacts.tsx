@@ -1,4 +1,5 @@
 import { useExit } from "./motion.ts";
+import { exitAttrs, useReturnFocus } from "./exit.tsx";
 import { ArrowLeft, Check, Copy, LoaderCircle, MessageSquareText, Pencil, Trash2, UserRound, UserRoundPen, UserRoundPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Chat, type ContactCard } from "./api.ts";
@@ -13,8 +14,6 @@ import { phoneDigits } from "./location.ts";
 /** Quem salvar ou editar: telefone com "+" e DDI quando conhecido; `savedName` abre em edição. */
 export type ContactTarget = { phone?: string; name?: string; savedName?: string | null };
 
-// Mesmo valor de `--bt-drawer-duration-enter` (a saída do painel dura o mesmo que a entrada).
-export const DRAWER_OUT = 220;
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Número só com dígitos para abrir conversa: o waid do WhatsApp ou o telefone do cartão. */
@@ -294,8 +293,9 @@ export function ContactsPanel({ paused, onClose, onOpen, onNewContact, onNewGrou
 }) {
   const { contacts, error, recent } = useContacts();
   const [query, setQuery] = useState("");
-  const [closing, close] = useExit(onClose, DRAWER_OUT);
+  const [closing, close] = useExit(onClose);
   const panel = useRef<HTMLElement>(null);
+  useReturnFocus(panel, closing);
   const sections = useMemo(() => contactSections(contacts ?? [], query), [contacts, query]);
   const number = phoneDigits(query);
   const closeRef = useRef(close);
@@ -319,91 +319,88 @@ export function ContactsPanel({ paused, onClose, onOpen, onNewContact, onNewGrou
   }, [paused]);
 
   return (
-    <aside
-      ref={panel}
-      className="contacts-panel"
-      data-closing={closing || undefined}
-      aria-label="Nova conversa"
-    >
-      <header className="contacts-panel__header">
-        <Button variant="ghost" size="compact" icon={<ArrowLeft size={18} aria-hidden />} aria-label="Voltar para as conversas" onClick={close} />
-        <h2 className="heading-card">Nova conversa</h2>
-      </header>
-      <div className="contacts-panel__search">
-        <SearchBox size="compact" aria-label="Buscar contato" placeholder="Nome ou número" value={query} onChange={setQuery} />
-      </div>
-      <div className="contacts-panel__list">
-        {!query.trim() && (
-          <div className="contacts-panel__actions">
-            <button type="button" className="contacts-panel__row" onClick={onNewGroup}>
+    <div className="contacts-slot">
+      <aside ref={panel} className="contacts-panel" {...exitAttrs(closing)} aria-label="Nova conversa">
+        <header className="contacts-panel__header">
+          <Button variant="ghost" size="compact" icon={<ArrowLeft size={18} aria-hidden />} aria-label="Voltar para as conversas" onClick={close} />
+          <h2 className="heading-card">Nova conversa</h2>
+        </header>
+        <div className="contacts-panel__search">
+          <SearchBox size="compact" aria-label="Buscar contato" placeholder="Nome ou número" value={query} onChange={setQuery} />
+        </div>
+        <div className="contacts-panel__list">
+          {!query.trim() && (
+            <div className="contacts-panel__actions">
+              <button type="button" className="contacts-panel__row" onClick={onNewGroup}>
+                <span className="avatar avatar--sm contacts-panel__icon" aria-hidden>
+                  <Users size={16} />
+                </span>
+                <span className="contacts-panel__name">Novo grupo</span>
+              </button>
+              <button type="button" className="contacts-panel__row" onClick={() => onNewContact({})}>
+                <span className="avatar avatar--sm contacts-panel__icon" aria-hidden>
+                  <UserRoundPlus size={16} />
+                </span>
+                <span className="contacts-panel__name">Novo contato</span>
+              </button>
+            </div>
+          )}
+          {error && (
+            <Alert tone="danger" role="alert">
+              Não foi possível carregar os contatos. {error}{" "}
+              <Button variant="ghost" size="compact" onClick={() => void refreshContacts().catch(() => undefined)}>
+                Tentar de novo
+              </Button>
+            </Alert>
+          )}
+          {contacts === null && !error && (
+            <p className="hint contacts-panel__empty">
+              <LoaderCircle className="spin" size={16} aria-hidden /> Carregando contatos…
+            </p>
+          )}
+          {number && !sections.length && (
+            <button type="button" className="contacts-panel__row" onClick={() => onOpen({ phone: query.trim().startsWith("+") ? query.trim() : `+${number}` })}>
               <span className="avatar avatar--sm contacts-panel__icon" aria-hidden>
-                <Users size={16} />
+                <MessageSquareText size={16} />
               </span>
-              <span className="contacts-panel__name">Novo grupo</span>
+              <span className="contacts-panel__name">Conversar com +{number}</span>
             </button>
-            <button type="button" className="contacts-panel__row" onClick={() => onNewContact({})}>
-              <span className="avatar avatar--sm contacts-panel__icon" aria-hidden>
-                <UserRoundPlus size={16} />
-              </span>
-              <span className="contacts-panel__name">Novo contato</span>
-            </button>
-          </div>
-        )}
-        {error && (
-          <Alert tone="danger" role="alert">
-            Não foi possível carregar os contatos. {error}{" "}
-            <Button variant="ghost" size="compact" onClick={() => void refreshContacts().catch(() => undefined)}>
-              Tentar de novo
-            </Button>
-          </Alert>
-        )}
-        {contacts === null && !error && (
-          <p className="hint contacts-panel__empty">
-            <LoaderCircle className="spin" size={16} aria-hidden /> Carregando contatos…
-          </p>
-        )}
-        {number && !sections.length && (
-          <button type="button" className="contacts-panel__row" onClick={() => onOpen({ phone: query.trim().startsWith("+") ? query.trim() : `+${number}` })}>
-            <span className="avatar avatar--sm contacts-panel__icon" aria-hidden>
-              <MessageSquareText size={16} />
-            </span>
-            <span className="contacts-panel__name">Conversar com +{number}</span>
-          </button>
-        )}
-        {contacts && query.trim() && !number && !sections.length && (
-          <p className="hint contacts-panel__empty">
-            Nenhum contato com <q>{query.trim()}</q>.
-          </p>
-        )}
-        {contacts && !query.trim() && !contacts.length && <p className="hint contacts-panel__empty">Nenhum contato salvo ainda.</p>}
-        {sections.map((s) => (
-          <section key={s.letter} aria-label={s.letter}>
-            <h3 className="contacts-panel__letter">{s.letter}</h3>
-            <ul className="contacts-panel__group">
-              {s.contacts.map((c) => (
-                <li key={c.jid} className={`contacts-panel__item${recent === c.jid ? " contact-saved" : ""}`}>
-                  <button type="button" className="contacts-panel__row" onClick={() => onOpen({ phone: `+${c.phone}` })}>
-                    <Avatar jid={c.jid} name={c.name} className="avatar--sm" />
-                    <span className="contacts-panel__text">
-                      <span className="contacts-panel__name">{c.name}</span>
-                      <span className="hint">+{c.phone}</span>
-                    </span>
-                  </button>
-                  <Button
-                    variant="ghost"
-                    size="compact"
-                    className="contacts-panel__edit"
-                    aria-label={`Editar ${c.name}`}
-                    title="Editar contato"
-                    icon={<Pencil size={14} aria-hidden />}
-                    onClick={() => onNewContact({ phone: `+${c.phone}`, name: c.name, savedName: c.name })}
-                  />
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
-      </div>
-    </aside>
+          )}
+          {contacts && query.trim() && !number && !sections.length && (
+            <p className="hint contacts-panel__empty">
+              Nenhum contato com <q>{query.trim()}</q>.
+            </p>
+          )}
+          {contacts && !query.trim() && !contacts.length && <p className="hint contacts-panel__empty">Nenhum contato salvo ainda.</p>}
+          {sections.map((s) => (
+            <section key={s.letter} aria-label={s.letter}>
+              <h3 className="contacts-panel__letter">{s.letter}</h3>
+              <ul className="contacts-panel__group">
+                {s.contacts.map((c) => (
+                  <li key={c.jid} className={`contacts-panel__item${recent === c.jid ? " contact-saved" : ""}`}>
+                    <button type="button" className="contacts-panel__row" onClick={() => onOpen({ phone: `+${c.phone}` })}>
+                      <Avatar jid={c.jid} name={c.name} className="avatar--sm" />
+                      <span className="contacts-panel__text">
+                        <span className="contacts-panel__name">{c.name}</span>
+                        <span className="hint">+{c.phone}</span>
+                      </span>
+                    </button>
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      className="contacts-panel__edit"
+                      aria-label={`Editar ${c.name}`}
+                      title="Editar contato"
+                      icon={<Pencil size={14} aria-hidden />}
+                      onClick={() => onNewContact({ phone: `+${c.phone}`, name: c.name, savedName: c.name })}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      </aside>
+    </div>
   );
 }

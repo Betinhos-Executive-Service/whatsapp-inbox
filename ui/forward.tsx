@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Chat, type Message } from "./api.ts";
 import { initials, normalize } from "./format.ts";
 import { Alert, Button, SearchBox } from "./ds/index.ts";
-import { exitAttrs, useClosing, useReturnFocus } from "./exit.tsx";
+import { exitAttrs, useClosing, useLatch, useReturnFocus } from "./exit.tsx";
 
 /** Mesmo limite do WhatsApp para encaminhar de uma vez. */
 export const MAX_FORWARD = 5;
@@ -25,6 +25,8 @@ export function ChatPicker({ title, preview, max, filter, sendLabel, onClose, on
 }) {
   const [chats, setChats] = useState<Chat[] | null>(null);
   const [query, setQuery] = useState("");
+  // A cascata é só de quem abriu: depois que a busca filtra, lista e aviso de vazio trocam no lugar.
+  const settled = useLatch(!!query);
   const [picked, setPicked] = useState<Chat[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +91,7 @@ export function ChatPicker({ title, preview, max, filter, sendLabel, onClose, on
   return (
     <div className="modal" {...exitAttrs(closing)}>
       <div className="modal__overlay" onClick={() => !sending && onClose()} />
-      <div className="modal__panel surface forward-dialog" role="dialog" aria-modal="true" aria-labelledby="picker-title" ref={panel}>
+      <div className="modal__panel surface forward-dialog" role="dialog" aria-modal="true" aria-labelledby="picker-title" ref={panel} data-settled={settled}>
         <div className="forward-dialog__head">
           <h2 id="picker-title" className="heading-card">
             {title}

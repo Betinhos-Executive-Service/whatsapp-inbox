@@ -5,8 +5,8 @@ import { Alert, Button, SegmentedControl } from "./ds/index.ts";
 import { api, type Message } from "./api.ts";
 import { Avatar } from "./avatar.tsx";
 import { useCallAccess } from "./call.tsx";
-import { DRAWER_OUT } from "./contacts.tsx";
 import { callSummary, mergeCalls, type CallHistoryItem, type CallHistoryPage } from "./call-history-state.ts";
+import { exitAttrs, useReturnFocus } from "./exit.tsx";
 import { listTime } from "./format.ts";
 import { useExit } from "./motion.ts";
 
@@ -55,8 +55,9 @@ export function CallHistoryPanel({ onClose, onOpenAt }: { onClose: () => void; o
   const [page, setPage] = useState<CallHistoryPage | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [closing, close] = useExit(onClose, DRAWER_OUT);
+  const [closing, close] = useExit(onClose);
   const panel = useRef<HTMLElement>(null);
+  useReturnFocus(panel, closing);
   // Resposta de um filtro antigo não entra na lista do novo.
   const generation = useRef(0);
 
@@ -121,56 +122,58 @@ export function CallHistoryPanel({ onClose, onOpenAt }: { onClose: () => void; o
   }, []);
 
   return (
-    <aside
-      ref={panel}
-      className="contacts-panel"
-      data-closing={closing || undefined}
-      aria-label="Ligações"
-      // Esc só com o foco aqui: a conversa aberta ao lado usa a mesma tecla.
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !e.defaultPrevented) {
-          e.preventDefault();
-          close();
-        }
-      }}
-    >
-      <header className="contacts-panel__header">
-        <Button variant="ghost" size="compact" icon={<ArrowLeft size={18} aria-hidden />} aria-label="Voltar para as conversas" onClick={close} />
-        <h2 className="heading-card">Ligações</h2>
-      </header>
-      <div className="call-history__filter">
-        <SegmentedControl
-          aria-label="Filtrar ligações"
-          fullWidth
-          options={[{ value: "all", label: "Todas" }, { value: "missed", label: "Perdidas" }]}
-          value={missed ? "missed" : "all"}
-          onChange={(v) => setMissed(v === "missed")}
-        />
-      </div>
-      <div className="contacts-panel__list">
-        {error && (
-          <Alert tone="danger" role="alert">
-            Não foi possível carregar as ligações. {error}{" "}
-            <Button variant="ghost" size="compact" onClick={page ? more : load}>
-              Tentar de novo
+    <div className="contacts-slot">
+      <aside
+        ref={panel}
+        className="contacts-panel"
+        {...exitAttrs(closing)}
+        aria-label="Ligações"
+        // Esc só com o foco aqui: a conversa aberta ao lado usa a mesma tecla.
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.defaultPrevented) {
+            e.preventDefault();
+            close();
+          }
+        }}
+      >
+        <header className="contacts-panel__header">
+          <Button variant="ghost" size="compact" icon={<ArrowLeft size={18} aria-hidden />} aria-label="Voltar para as conversas" onClick={close} />
+          <h2 className="heading-card">Ligações</h2>
+        </header>
+        <div className="call-history__filter">
+          <SegmentedControl
+            aria-label="Filtrar ligações"
+            fullWidth
+            options={[{ value: "all", label: "Todas" }, { value: "missed", label: "Perdidas" }]}
+            value={missed ? "missed" : "all"}
+            onChange={(v) => setMissed(v === "missed")}
+          />
+        </div>
+        <div className="contacts-panel__list">
+          {error && (
+            <Alert tone="danger" role="alert">
+              Não foi possível carregar as ligações. {error}{" "}
+              <Button variant="ghost" size="compact" onClick={page ? more : load}>
+                Tentar de novo
+              </Button>
+            </Alert>
+          )}
+          {!page && !error && (
+            <p className="hint contacts-panel__empty">
+              <LoaderCircle className="spin" size={16} aria-hidden /> Carregando ligações…
+            </p>
+          )}
+          {page?.items.length === 0 && <p className="hint contacts-panel__empty call-history__empty">{missed ? "Nenhuma ligação perdida." : "Nenhuma ligação ainda."}</p>}
+          <ul className="contacts-panel__group">
+            {page?.items.map((item) => <Row key={`${item.chatJid}/${item.id}`} item={item} onOpen={onOpenAt} />)}
+          </ul>
+          {page?.next && (
+            <Button variant="ghost" fullWidth disabled={loadingMore} onClick={more}>
+              Mostrar mais
             </Button>
-          </Alert>
-        )}
-        {!page && !error && (
-          <p className="hint contacts-panel__empty">
-            <LoaderCircle className="spin" size={16} aria-hidden /> Carregando ligações…
-          </p>
-        )}
-        {page?.items.length === 0 && <p className="hint contacts-panel__empty call-history__empty">{missed ? "Nenhuma ligação perdida." : "Nenhuma ligação ainda."}</p>}
-        <ul className="contacts-panel__group">
-          {page?.items.map((item) => <Row key={`${item.chatJid}/${item.id}`} item={item} onOpen={onOpenAt} />)}
-        </ul>
-        {page?.next && (
-          <Button variant="ghost" fullWidth disabled={loadingMore} onClick={more}>
-            Mostrar mais
-          </Button>
-        )}
-      </div>
-    </aside>
+          )}
+        </div>
+      </aside>
+    </div>
   );
 }
