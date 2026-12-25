@@ -268,6 +268,14 @@ try {
   }
   await prefs(page, { uiStyle: "classic" });
 
+  // Lista alargada ao máximo numa janela de 1100 px: ela cede e a conversa fica com 360 px.
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.evaluate(() => document.documentElement.style.setProperty("--inbox-list-w", "520px"));
+  assert.ok((await box(page, ".chat-pane")).width >= 359, "conversa com pelo menos 360 px ao lado do painel");
+  await page.evaluate(() => document.documentElement.style.removeProperty("--inbox-list-w"));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await settled(page);
+
   // 4. ampliar, recolher, trocar de conversa, digitar
   await panel(page).getByRole("button", { name: "Ampliar" }).click();
   await settled(page);
@@ -279,6 +287,20 @@ try {
   await show(page, 801, 640, 360, 0);
   assert.ok(asks.at(-1).width > first.width * 1.5, `a largura pedida acompanha o painel (${asks.at(-1).width})`);
   await shot(page, "ampliado");
+  // Coberta pelo vídeo, mensagem nova não marca a conversa como lida; pedir a conversa (aqui por um resultado
+  // da busca, da mesma conversa) tira o painel da frente, e só aí ela é lida.
+  const reads = [];
+  page.on("request", (q) => q.method() === "POST" && q.url().endsWith("/read") && reads.push(q.url()));
+  await page.evaluate(async (j) => window.__sse.chat({ ...(await fetch("/api/chats").then((r) => r.json())).find((c) => c.jid === j), unread: 1 }), jid);
+  await frames(page, 20);
+  assert.deepEqual(reads, [], "coberta pelo vídeo, a conversa não é lida");
+  await page.locator("#chat-search").fill("Guarulhos");
+  await page.locator(".message-hit", { hasText: "Mariana" }).first().click();
+  await panel(page).getByRole("button", { name: "Ampliar" }).waitFor();
+  for (let i = 0; i < 100 && !reads.length; i++) await frames(page, 2);
+  assert.equal(reads.length, 1, "descoberta, a conversa é lida");
+  await page.locator("#chat-search").fill("");
+  await panel(page).getByRole("button", { name: "Ampliar" }).click();
   await page.keyboard.press("Escape");
   await panel(page).getByRole("button", { name: "Ampliar" }).waitFor();
   assert.equal(current.state, "active");
@@ -307,7 +329,7 @@ try {
   assert.equal(await field.inputValue(), "Já te mostro");
   assert.ok(await field.evaluate((el) => el === document.activeElement), "o foco não é roubado do campo");
   await field.fill("");
-  ok("4: Ampliar, Reduzir e Esc; Recolher → \"Ver vídeo\" → reabre; trocar de conversa mantém o painel e o foco no campo");
+  ok("4: Ampliar, Reduzir e Esc; coberta, a conversa não é lida e um resultado da busca a descobre; Recolher → \"Ver vídeo\" → reabre; trocar de conversa mantém o painel e o foco no campo");
 
   // 5. silenciar, apertar para falar, encerrar
   await panel(page).getByRole("button", { name: "Mudo", exact: true }).click();
@@ -434,6 +456,12 @@ try {
     assert.equal(focus[0], name);
     assert.notEqual(focus[1], "none", `foco visível em ${name}`);
   }
+  // Ctrl+K com o painel por cima da lista: ele vai para a faixa e a busca recebe o foco.
+  await page.keyboard.press("Control+k");
+  await strip(page).getByRole("button", { name: "Ver vídeo" }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.id === "chat-search");
+  await strip(page).getByRole("button", { name: "Ver vídeo" }).click();
+  await page.waitForFunction(() => document.activeElement?.textContent.includes("Recolher"));
   await panel(page).getByRole("button", { name: "Recolher" }).click();
   await strip(page).getByRole("button", { name: "Ver vídeo" }).waitFor();
   await noScroll(page, "375 recolhido");
@@ -444,7 +472,7 @@ try {
   await panel(page).getByRole("button", { name: "Recolher" }).click();
   assert.equal(await panel(page).count(), 0, "sem saída animada");
   await page.emulateMedia({ reducedMotion: null });
-  ok("9: 1000 e 375 px sem rolagem nem texto cortado, claro e escuro, Clássico e Vidro; foco visível e movimento reduzido");
+  ok("9: 1000 e 375 px sem rolagem nem texto cortado, claro e escuro, Clássico e Vidro; Ctrl+K recolhe e foca a busca; foco visível e movimento reduzido");
 
   // Borda: sem WebGL, o 2D desenha e gira do mesmo jeito.
   await page.close();

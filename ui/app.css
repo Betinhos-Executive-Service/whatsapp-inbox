@@ -2075,7 +2075,8 @@ body:has(.app--call) .toast { top: auto; bottom: 0; transform-origin: 50% 0; }
 }
 
 /* ---- vídeo recebido na chamada (ui/call-video.tsx) */
-.app--video-docked { grid-template-columns: var(--inbox-list-w, 360px) minmax(0, 1fr) 380px; grid-template-areas: "list chat video"; }
+/* A lista cede para a conversa não ficar com menos de 360 px ao lado do painel. */
+.app--video-docked { grid-template-columns: min(var(--inbox-list-w, 360px), calc(100vw - 740px)) minmax(0, 1fr) 380px; grid-template-areas: "list chat video"; }
 /* A faixa e o painel só convivem no tempo da saída dele. */
 .app--call.app--video-docked { grid-template-areas: "call call call" "list chat video"; }
 .call-video {
