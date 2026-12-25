@@ -1,5 +1,5 @@
 /* Editor de imagem: tela cheia sobre o mesmo véu navy do lightbox; barras em superfície clara. */
-.image-editor { position: fixed; inset: 0; z-index: var(--bt-z-index-drawer); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "bar" "stage" "tools"; background-color: rgba(0, 26, 61, .84); animation: fade var(--bt-duration-normal) var(--bt-ease-out); }
+.image-editor { position: fixed; inset: 0; z-index: var(--bt-z-index-drawer); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "bar" "stage" "tools"; background-color: rgba(0, 26, 61, .84); animation: motion-fade-in var(--bt-motion-fade) var(--bt-ease-out); }
 .image-editor__bar { grid-area: bar; display: flex; align-items: center; gap: var(--bt-space-2); padding: var(--bt-space-2) var(--bt-space-3); background-color: var(--bt-color-surface); border-bottom: var(--bt-border-width-default) solid var(--bt-color-border); }
 .image-editor__title { flex: 1; min-width: 0; font-weight: var(--bt-font-weight-extrabold); color: var(--bt-color-text-primary); }
 .image-editor__stage { grid-area: stage; display: grid; place-items: center; padding: var(--bt-space-4); overflow: hidden; }
