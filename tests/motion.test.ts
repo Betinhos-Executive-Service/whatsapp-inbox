@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import { MOTION, RAPID_SWITCH, STAGGER, animate, clipTo, flipMoves, freshTail, motionOff, openingCascade, openingGate, slideFrom, spring, substitute, transformedBox } from "../ui/motion.ts";
+import { MOTION, RAPID_SWITCH, STAGGER, animate, clipTo, flipMoves, freshTail, motionOff, openingCascade, openingGate, originIn, slideFrom, spring, substitute, transformedBox } from "../ui/motion.ts";
 
 const g = globalThis as Record<string, unknown>;
 const fakeDom = (motion: string, osReduced = false) => {
@@ -163,6 +163,15 @@ test("slideFrom: o primeiro quadro do indicador cai sobre a aba anterior, mesmo 
 test("clipTo: recorta, na camada dos rótulos, o retângulo do destaque", () => {
   assert.equal(clipTo({ x: 4, y: 4, width: 80, height: 32 }, { width: 318, height: 40 }, "6px"), "inset(4px 234px 4px 4px round 6px)");
   assert.equal(clipTo({ x: 300, y: 0, width: 40, height: 30 }, { width: 318, height: 30 }, "0px"), "inset(0px -22px 0px 300px round 0px)", "aba além da largura visível (rolagem)");
+});
+
+test("originIn: a origem do menu é o gatilho em coordenadas do painel, presa aos limites dele", () => {
+  const box = { x: 100, y: 200, width: 220, height: 300 };
+  assert.deepEqual(originIn({ x: 100, y: 200 }, box), { x: 0, y: 0 }, "abre no ponto do clique");
+  assert.deepEqual(originIn({ x: 150.4, y: 260.6 }, box), { x: 50, y: 61 });
+  assert.deepEqual(originIn({ x: 320, y: 500 }, box), { x: 220, y: 300 }, "virou para cima e para a esquerda");
+  assert.deepEqual(originIn({ x: 40, y: 540 }, box), { x: 0, y: 300 }, "gatilho fora do painel fica preso à borda");
+  assert.deepEqual(originIn({ x: 900, y: 10 }, box), { x: 220, y: 0 });
 });
 
 const strip = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "");

@@ -100,7 +100,7 @@ import { UpdateDialog } from "./update.tsx";
 import { ForwardDialog } from "./forward.tsx";
 import { exitAttrs, Exit } from "./exit.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
-import { animate, BUBBLE_IN, flipMoves, freshTail, MOTION, motionOff, OPEN_IN, openingCascade, openingGate, POP_IN, STATUS_IN, SWAP_IN, TICK_IN, useLinger, usePulse } from "./motion.ts";
+import { animate, BUBBLE_IN, flipMoves, freshTail, MOTION, motionOff, OPEN_IN, openingCascade, openingGate, POP_IN, STATUS_IN, SWAP_IN, TICK_IN, useLinger, usePulse, centerOf, type Point } from "./motion.ts";
 import { RollingCount } from "./rolling-count.tsx";
 import { TabIndicator } from "./tab-indicator.tsx";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
@@ -376,7 +376,7 @@ function displayPriority(chat: Chat): Priority | null {
 const STATUS_TONE: Record<Status, string> = { aberta: "action", aguardando: "warning", resolvida: "success" };
 
 /** Memo: chegada de mensagem numa conversa não redesenha as outras 200 da lista. */
-const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek, onPatch }: { chat: Chat; selected: boolean; onOpen: (jid: string) => void; onMenu: (jid: string, x: number, y: number) => void; onPeek: (jid: string | null, el?: HTMLElement) => void; onPatch: (jid: string, patch: ChatPatch) => void }) {
+const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek, onPatch }: { chat: Chat; selected: boolean; onOpen: (jid: string) => void; onMenu: (jid: string, x: number, y: number, from?: Point) => void; onPeek: (jid: string | null, el?: HTMLElement) => void; onPatch: (jid: string, patch: ChatPatch) => void }) {
   const reminderDue = chat.reminderAt !== null && chat.reminderAt <= Date.now();
   // Prioridade só por cor: faixa à esquerda (vermelha = alta, âmbar = média, nenhuma = baixa).
   const priority = displayPriority(chat);
@@ -410,10 +410,10 @@ const ChatItem = memo(function ChatItem({ chat, selected, onOpen, onMenu, onPeek
         onContextMenu={(e) => {
           e.preventDefault();
           onPeek(null);
-          // Pelo teclado (tecla Menu / Shift+F10) não há ponto do mouse: abre sob o item.
+          // Pelo teclado (tecla Menu / Shift+F10) não há ponto do mouse: abre sob o item e cresce dele.
           const box = e.currentTarget.getBoundingClientRect();
           const keyboard = e.clientX === 0 && e.clientY === 0;
-          onMenu(chat.jid, keyboard ? box.left + 8 : e.clientX, keyboard ? box.bottom : e.clientY);
+          onMenu(chat.jid, keyboard ? box.left + 8 : e.clientX, keyboard ? box.bottom : e.clientY, keyboard ? (centerOf(e.currentTarget) ?? undefined) : undefined);
         }}
       >
         <Avatar jid={chat.jid} name={chat.name} />
@@ -582,8 +582,8 @@ function ChatList(props: {
   const [tabChoice, setTab] = useState<Tab>("todas");
   // Com status ou etiquetas desligados nas configurações, o filtro correspondente fica neutro.
   const tab: Tab = props.useStatus ? tabChoice : "todas";
-  const [menu, setMenu] = useState<{ jid: string; x: number; y: number } | null>(null);
-  const openMenu = useCallback((jid: string, x: number, y: number) => setMenu({ jid, x, y }), []);
+  const [menu, setMenu] = useState<{ jid: string; x: number; y: number; from?: Point } | null>(null);
+  const openMenu = useCallback((jid: string, x: number, y: number, from?: Point) => setMenu({ jid, x, y, from }), []);
   const closeMenu = useCallback(() => setMenu(null), []);
   const menuChat = menu ? props.byJid.get(menu.jid) : undefined;
   // Prévia ao parar o mouse num item: só com mouse de verdade, e nunca da conversa já aberta.
@@ -990,7 +990,7 @@ function ChatList(props: {
       <Exit value={menu && menuChat ? menu : null}>
         {(m) => {
           const c = props.byJid.get(m.jid);
-          return c && <ChatItemMenu chat={c} x={m.x} y={m.y} onChange={(patch) => props.onPatch(m.jid, patch)} onClose={closeMenu} />;
+          return c && <ChatItemMenu chat={c} x={m.x} y={m.y} from={m.from} onChange={(patch) => props.onPatch(m.jid, patch)} onClose={closeMenu} />;
         }}
       </Exit>
       {fileDrag && !props.panel && (
@@ -1226,7 +1226,7 @@ const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, lo
   onRetry: (m: Message) => void;
   onDiscard: (m: Message) => void;
   /** Botão direito ou "Mais opções": abre o menu da mensagem nesse ponto. */
-  onMenu: (m: Message, x: number, y: number) => void;
+  onMenu: (m: Message, x: number, y: number, from?: Point) => void;
   /** Modo de seleção (várias mensagens): ids marcados; null = desligado. */
   selected: Set<string> | null;
   onToggleSelect: (m: Message) => void;
@@ -1309,10 +1309,10 @@ const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, lo
                 // não confirmada pelo servidor não tem ações (só tentar de novo ou descartar).
                 if (m.pending || window.getSelection()?.toString().trim()) return;
                 e.preventDefault();
-                // Pelo teclado (tecla Menu / Shift+F10) não há ponto do mouse: usa o balão.
+                // Pelo teclado (tecla Menu / Shift+F10) não há ponto do mouse: usa o balão e cresce do foco.
                 const box = (e.currentTarget.querySelector(".bubble") ?? e.currentTarget).getBoundingClientRect();
                 const keyboard = e.clientX === 0 && e.clientY === 0;
-                onMenu(m, keyboard ? box.left + 8 : e.clientX, keyboard ? box.bottom : e.clientY);
+                onMenu(m, keyboard ? box.left + 8 : e.clientX, keyboard ? box.bottom : e.clientY, keyboard ? (centerOf(e.target as Element) ?? undefined) : undefined);
               }}
             >
               {selected && (
@@ -1426,7 +1426,7 @@ const Messages = memo(function Messages({ messages, isGroup, hasMore, onMore, lo
                   title="Mais opções (ou clique com o botão direito)"
                   onClick={(e) => {
                     const r = e.currentTarget.getBoundingClientRect();
-                    onMenu(m, r.left, r.bottom + 4);
+                    onMenu(m, r.left, r.bottom + 4, centerOf(e.currentTarget) ?? undefined);
                   }}
                 >
                   <MoreVertical size={16} aria-hidden />
@@ -2750,9 +2750,9 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     [chat.jid, notify, onOpen],
   );
   const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
-  const openMenu = useCallback((message: Message, x: number, y: number) => {
+  const openMenu = useCallback((message: Message, x: number, y: number, from?: Point) => {
     warmCopy(message);
-    setMenuAt({ message, x, y });
+    setMenuAt({ message, x, y, from });
   }, []);
   const menuAlbum = useMemo(() => {
     const m = menuAt?.message;
@@ -3310,7 +3310,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         <label className="sr-only" htmlFor="composer-text">
           Mensagem
         </label>
-        {showQuick && <QuickReplyMenu items={quickItems} active={quickActive} onPick={pickQuick} onHover={setQuickActive} />}
+        <Exit value={showQuick}>{() => <QuickReplyMenu items={quickItems} active={quickActive} onPick={pickQuick} onHover={setQuickActive} />}</Exit>
         {showMention && <MentionMenu items={mentionItems} active={mentionActive} onPick={pickMention} onHover={setMentionActive} />}
         {showEmoji && <EmojiShortcutMenu items={emojiItems} active={emojiActive} onPick={pickEmoji} onHover={setEmojiActive} />}
         {editing && <EditBar key={editing.id} message={editing} onCancel={cancelEdit} />}

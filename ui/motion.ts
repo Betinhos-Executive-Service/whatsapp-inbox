@@ -245,6 +245,44 @@ export function useLinger<T>(value: T | null | undefined | false, ms: number = M
   return off ? [null, false] : [held, held !== null];
 }
 
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** `transform-origin` de um menu: o ponto da tela em coordenadas do painel, preso aos limites dele
+ * (painel que vira para cima ou para a esquerda continua crescendo do lado do gatilho). */
+export function originIn(point: Point, box: Box): Point {
+  const clamp = (v: number, max: number) => Math.round(Math.min(Math.max(v, 0), max));
+  return { x: clamp(point.x - box.x, box.width), y: clamp(point.y - box.y, box.height) };
+}
+
+export function centerOf(el: Element | null | undefined): Point | null {
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+}
+
+/** Faz o menu ou seletor crescer do ponto `from` (tela). Mede pelo layout (`offset*`), não por
+ * `getBoundingClientRect`: a entrada já começou e o painel está encolhido. */
+export function growFrom(panel: HTMLElement | null, from: Point | null): void {
+  if (!panel || !from) return;
+  const parent = panel.offsetParent as HTMLElement | null;
+  const base = parent?.getBoundingClientRect();
+  const origin = originIn(from, {
+    x: panel.offsetLeft + (parent && base ? base.x + parent.clientLeft - parent.scrollLeft : 0),
+    y: panel.offsetTop + (parent && base ? base.y + parent.clientTop - parent.scrollTop : 0),
+    width: panel.offsetWidth,
+    height: panel.offsetHeight,
+  });
+  panel.style.transformOrigin = `${origin.x}px ${origin.y}px`;
+}
+
+/** Para o seletor que é irmão do botão que o abre: cresce do centro dele. */
+export function growFromButton(panel: HTMLElement | null): void {
+  growFrom(panel, centerOf(panel?.parentElement?.querySelector(":scope > button")));
+}
+
 /** Entrada curta de quem troca de conteúdo no mesmo lugar (aba, selo, botão). */
 export const SWAP_IN: Keyframe[] = [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }];
 /** Texto de status que troca no mesmo lugar ("online" → "digitando…"). */

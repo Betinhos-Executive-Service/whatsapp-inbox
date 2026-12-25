@@ -1,4 +1,5 @@
-import { exitAttrs, useClosing } from "./exit.tsx";
+import { exitAttrs, useClosing, useMenuReturnFocus } from "./exit.tsx";
+import { growFrom, type Point } from "./motion.ts";
 import { Archive, ArchiveRestore, AudioLines, Bell, BellOff, Check, ChevronLeft, ChevronRight, Clock, Keyboard, Languages, Mail, MailOpen, MessageSquareText, Pin, PinOff, Tags, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { type Chat, type ChatPatch, type SearchHit } from "./api.ts";
@@ -96,7 +97,7 @@ const TRANSLATE = [
 ] as const;
 
 /** Clique direito numa conversa da lista: fixar, arquivar, silenciar, adiar e transcrever, sem abrir a conversa. Fecha com Esc, clique fora ou rolagem. */
-export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x: number; y: number; onChange: (patch: ChatPatch) => void; onClose: () => void }) {
+export function ChatItemMenu({ chat, x, y, from, onChange, onClose }: { chat: Chat; x: number; y: number; from?: Point; onChange: (patch: ChatPatch) => void; onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   const closing = useClosing();
   const [view, setView] = useState<View>("main");
@@ -105,12 +106,17 @@ export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x:
   const languages = translateCfg?.languages ?? {};
   const muted = isMuted(chat);
   const snoozed = isSnoozed(chat);
+  /** Depois de abrir um submenu, o conteúdo novo (e o "voltar") entra junto, sem cascata. */
+  const swapped = useRef(false);
+  if (view !== "main") swapped.current = true;
+  useMenuReturnFocus(panel, closing);
 
   // Cabe na tela: encosta na borda quando falta espaço. Refaz ao trocar de submenu.
   useLayoutEffect(() => {
     const el = panel.current;
     if (!el) return;
-    const { width, height } = el.getBoundingClientRect();
+    // `offset*`: a entrada encolhe o painel, e `getBoundingClientRect` mediria encolhido.
+    const { offsetWidth: width, offsetHeight: height } = el;
     const gap = 8;
     setPos({
       left: Math.max(gap, Math.min(x, window.innerWidth - width - gap)),
@@ -118,6 +124,8 @@ export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x:
     });
     el.querySelector<HTMLElement>("[role^=menuitem]")?.focus();
   }, [x, y, view]);
+
+  useLayoutEffect(() => growFrom(panel.current, from ?? { x, y }));
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => !panel.current?.contains(e.target as Node) && onClose();
@@ -176,6 +184,7 @@ export function ChatItemMenu({ chat, x, y, onChange, onClose }: { chat: Chat; x:
       role="menu"
       aria-label={`Organizar ${chat.name}`}
       style={pos}
+      data-swapped={swapped.current || undefined}
       onKeyDown={onKeyDown}
       {...exitAttrs(closing)}
       onContextMenu={(e) => e.preventDefault()}

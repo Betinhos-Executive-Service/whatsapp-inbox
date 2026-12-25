@@ -38,6 +38,9 @@
 
 /* Quem está saindo não recebe clique nem foco: evita agir sobre algo que já fechou. */
 [data-closing] { pointer-events: none; }
+/* A cascata é por `animation-delay`, que "Reduzir animações" não zera: sem passo, ninguém espera. */
+:root[data-motion='reduced'] { --bt-motion-stagger: 0ms; }
+@media (prefers-reduced-motion: reduce) { :root { --bt-motion-stagger: 0ms; } }
 
 /* Vocabulário único de keyframes: as áreas do app usam estes, sem repetir corpo. */
 @keyframes motion-fade-in { from { opacity: 0; } }
@@ -47,6 +50,9 @@
 @keyframes motion-pop-out { to { opacity: 0; transform: scale(.95); } }
 @keyframes motion-grow-in { from { opacity: 0; transform: translateY(4px) scale(.95); } }
 @keyframes motion-grow-out { to { opacity: 0; transform: translateY(4px) scale(.95); } }
+/* Menu que cresce do gatilho (a origem vem do script, `growFrom`) e os itens dele, que sobem. */
+@keyframes motion-menu-in { from { opacity: 0; transform: scale(var(--bt-menu-from, .8)); } }
+@keyframes motion-item-in { from { opacity: 0; transform: translateY(4px); } }
 /* Quique de detalhe pequeno, sem e com esmaecer. */
 @keyframes motion-bounce { from { transform: scale(.6); } }
 @keyframes motion-bounce-in { from { opacity: 0; transform: scale(.6); } }
@@ -71,6 +77,29 @@
 /* Na cascata de abertura quem se move é o conjunto balão + reações, a partir do mesmo canto. */
 .bubble-wrap { transform-origin: 0 100%; }
 .message-row--me .bubble-wrap { transform-origin: 100% 100%; }
+
+/* ===== Menus e seletores ===== */
+/* Crescem do clique ou do botão que abriu. `.bt-menu__panel.ctx-menu` vence a entrada do Menu do DS. */
+.bt-menu__panel.ctx-menu,
+.emoji-picker,
+.reaction-picker,
+.reactors,
+.quick-menu.quick-menu--replies { animation: motion-menu-in var(--bt-motion-fast) var(--bt-spring-fast); }
+/* Painel grande viaja menos. */
+.emoji-picker { --bt-menu-from: .9; }
+/* Itens do menu em cascata só nos 4 primeiros (do 5º em diante entram com o 4º): usado dezenas de vezes por
+ * dia, o menu tem de estar legível em ~170 ms. Os emojis do seletor de reação vão até o 6º. Depois de trocar
+ * de painel (`data-swapped`) o conteúdo novo sobe junto; filtrada (`data-settled`), a lista não anima. */
+.ctx-menu > *,
+.quick-menu--replies:not([data-settled]) > li { animation: motion-item-in var(--bt-motion-fast) var(--bt-spring-fast) backwards; }
+.ctx-menu > .emoji-picker { animation: motion-item-in var(--bt-motion-fast) var(--bt-spring-fast); }
+.reaction-picker > * { animation: motion-bounce-in var(--bt-motion-detail) var(--bt-spring-detail) backwards; }
+:is(.ctx-menu:not([data-swapped]), .quick-menu--replies:not([data-settled]), .reaction-picker) > :nth-child(2) { animation-delay: var(--bt-motion-stagger); }
+:is(.ctx-menu:not([data-swapped]), .quick-menu--replies:not([data-settled]), .reaction-picker) > :nth-child(3) { animation-delay: calc(var(--bt-motion-stagger) * 2); }
+:is(.ctx-menu:not([data-swapped]), .quick-menu--replies:not([data-settled])) > :nth-child(n + 4) { animation-delay: calc(var(--bt-motion-stagger) * 3); }
+.reaction-picker > :nth-child(4) { animation-delay: calc(var(--bt-motion-stagger) * 3); }
+.reaction-picker > :nth-child(5) { animation-delay: calc(var(--bt-motion-stagger) * 4); }
+.reaction-picker > :nth-child(n + 6) { animation-delay: calc(var(--bt-motion-stagger) * 5); }
 
 /* ===== Contador que rola (ui/rolling-count.tsx) ===== */
 /* O selo recorta. Cada número ocupa a altura toda dele, então sair 100% é sair do recorte. */
@@ -123,8 +152,11 @@
 .modal[data-closing] .modal__panel,
 .drawer[data-closing] .drawer__panel--settings { animation: motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
 .drawer[data-closing] .drawer__panel:not(.drawer__panel--settings) { animation: motion-drawer-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
-.bt-menu__panel[data-closing] { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
-.emoji-picker[data-closing] { animation: motion-grow-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.bt-menu__panel.ctx-menu[data-closing],
+.emoji-picker[data-closing],
+.reaction-picker[data-closing],
+.reactors[data-closing],
+.quick-menu.quick-menu--replies[data-closing] { animation: motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
 /* O painel completo de emojis dentro do menu da mensagem não tem animação própria: sai com o menu. */
 .ctx-menu--emoji .emoji-picker[data-closing] { animation: none; }
 .notes { animation: motion-side-in var(--bt-motion-panel) var(--bt-spring-panel); }

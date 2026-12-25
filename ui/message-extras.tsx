@@ -1,7 +1,7 @@
-import { Exit } from "./exit.tsx";
-import { animate, MOTION, POP_IN } from "./motion.ts";
+import { Exit, exitAttrs, useClosing } from "./exit.tsx";
+import { animate, centerOf, growFrom, growFromButton, MOTION, POP_IN } from "./motion.ts";
 import { Check, CheckCheck, Clock, Copy, Pencil, Plus, SmilePlus, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { EmojiPicker, rememberEmoji } from "./emoji.tsx";
 import type { Message } from "./api.ts";
 import { Button } from "./ds/index.ts";
@@ -27,6 +27,42 @@ export function AckIcon({ ack }: { ack: number | null }) {
   );
 }
 
+/** Lista de quem reagiu: cresce do chip clicado e sai animada (ui/exit.tsx). */
+function Reactors({ label, chip, children }: { label: string; chip: Element | null; children: ReactNode }) {
+  const closing = useClosing();
+  const grow = useCallback((el: HTMLDivElement | null) => growFrom(el, centerOf(chip)), [chip]);
+  return (
+    <div ref={grow} className="reactors" role="dialog" aria-label={label} {...exitAttrs(closing)}>
+      {children}
+    </div>
+  );
+}
+
+/** As 6 reações e o "+": cresce do botão "Reagir", com os emojis quicando em cascata. */
+function ReactionPicker({ mine, onReact, onMore }: { mine: string | null; onReact: (emoji: string) => void; onMore: () => void }) {
+  const closing = useClosing();
+  return (
+    <span ref={growFromButton} className="reaction-picker" role="menu" aria-label="Escolher reação" {...exitAttrs(closing)}>
+      {REACTIONS.map((emoji, i) => (
+        <button
+          key={emoji}
+          type="button"
+          role="menuitem"
+          className={`reaction-picker__item${mine === emoji ? " is-selected" : ""}`}
+          aria-label={mine === emoji ? `Tirar reação ${emoji}` : `Reagir com ${emoji}`}
+          autoFocus={i === 0}
+          onClick={() => onReact(emoji)}
+        >
+          {emoji}
+        </button>
+      ))}
+      <button type="button" role="menuitem" className="reaction-picker__item reaction-picker__more" aria-label="Mais emojis" title="Mais emojis" onClick={onMore}>
+        <Plus size={16} aria-hidden />
+      </button>
+    </span>
+  );
+}
+
 /** "Ana", "Ana e Bruno", "Ana, Bruno e Você". */
 const joinNames = (names: string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} e ${names[names.length - 1]}`);
 
@@ -36,6 +72,8 @@ const joinNames = (names: string[]) => (names.length <= 1 ? (names[0] ?? "") : `
  */
 export function ReactionList({ m, onReact }: { m: Message; onReact: (m: Message, emoji: string) => void }) {
   const [open, setOpen] = useState(false);
+  /** Chip clicado: é dele que a lista cresce. */
+  const chip = useRef<Element | null>(null);
   // Reação que chega com a conversa aberta quica; as que já vêm com a mensagem ficam paradas.
   const list = useRef<HTMLUListElement>(null);
   const seen = useRef<string | null>(null);
@@ -71,7 +109,10 @@ export function ReactionList({ m, onReact }: { m: Message; onReact: (m: Message,
               aria-label={`${emoji}: ${joinNames(g.names)}. Ver quem reagiu`}
               aria-expanded={open}
               title={joinNames(g.names)}
-              onClick={() => setOpen((v) => !v)}
+              onClick={(e) => {
+                chip.current = e.currentTarget;
+                setOpen((v) => !v);
+              }}
             >
               <span aria-hidden>{emoji}</span>
               {g.names.length > 1 && <span className="reaction__count">{g.names.length}</span>}
@@ -79,38 +120,40 @@ export function ReactionList({ m, onReact }: { m: Message; onReact: (m: Message,
           </li>
         ))}
       </ul>
-      {open && (
-        <div className="reactors" role="dialog" aria-label={`${m.reactions.length} ${m.reactions.length === 1 ? "reação" : "reações"}`}>
-          <ul className="reactors__list">
-            {people.map((r, i) => (
-              <li key={`${r.name}-${i}`} className="reactors__item">
-                {r.fromMe ? (
-                  <button
-                    type="button"
-                    className="reactors__row reactors__row--mine"
-                    autoFocus
-                    onClick={() => {
-                      setOpen(false);
-                      onReact(m, "");
-                    }}
-                  >
-                    <span className="reactors__name">
-                      Você
-                      <span className="reactors__hint">Clique para remover</span>
+      <Exit value={open}>
+        {() => (
+          <Reactors label={`${m.reactions.length} ${m.reactions.length === 1 ? "reação" : "reações"}`} chip={chip.current}>
+            <ul className="reactors__list">
+              {people.map((r, i) => (
+                <li key={`${r.name}-${i}`} className="reactors__item">
+                  {r.fromMe ? (
+                    <button
+                      type="button"
+                      className="reactors__row reactors__row--mine"
+                      autoFocus
+                      onClick={() => {
+                        setOpen(false);
+                        onReact(m, "");
+                      }}
+                    >
+                      <span className="reactors__name">
+                        Você
+                        <span className="reactors__hint">Clique para remover</span>
+                      </span>
+                      <span className="reactors__emoji" aria-hidden>{r.emoji}</span>
+                    </button>
+                  ) : (
+                    <span className="reactors__row">
+                      <span className="reactors__name">{r.name}</span>
+                      <span className="reactors__emoji">{r.emoji}</span>
                     </span>
-                    <span className="reactors__emoji" aria-hidden>{r.emoji}</span>
-                  </button>
-                ) : (
-                  <span className="reactors__row">
-                    <span className="reactors__name">{r.name}</span>
-                    <span className="reactors__emoji">{r.emoji}</span>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Reactors>
+        )}
+      </Exit>
     </div>
   );
 }
@@ -173,26 +216,8 @@ export function ReactButton({ m, onReact, disabled }: { m: Message; onReact: (m:
       >
         <SmilePlus size={16} aria-hidden />
       </button>
-      {open && !more && (
-        <span className="reaction-picker" role="menu" aria-label="Escolher reação">
-          {REACTIONS.map((emoji, i) => (
-            <button
-              key={emoji}
-              type="button"
-              role="menuitem"
-              className={`reaction-picker__item${mine === emoji ? " is-selected" : ""}`}
-              aria-label={mine === emoji ? `Tirar reação ${emoji}` : `Reagir com ${emoji}`}
-              autoFocus={i === 0}
-              onClick={() => react(emoji)}
-            >
-              {emoji}
-            </button>
-          ))}
-          <button type="button" role="menuitem" className="reaction-picker__item reaction-picker__more" aria-label="Mais emojis" title="Mais emojis" onClick={() => setMore(true)}>
-            <Plus size={16} aria-hidden />
-          </button>
-        </span>
-      )}
+      {/* Trocando para o painel completo ("+") o seletor some na hora: inerte, levaria o foco junto. */}
+      {!more && <Exit value={open}>{() => <ReactionPicker mine={mine} onReact={react} onMore={() => setMore(true)} />}</Exit>}
       <Exit value={open && more}>
         {() => (
           <EmojiPicker

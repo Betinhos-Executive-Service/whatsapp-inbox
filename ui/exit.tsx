@@ -1,7 +1,7 @@
 // Saída animada para o que o pai mostra com `valor && <Coisa />`: o pai continua trocando o estado
 // na hora (a ação roda na hora e reabrir funciona), e a Exit segura o último valor pelo tempo da saída
 // para a saída ter o que desenhar. Quem está dentro lê `useClosing()` e põe `data-closing`.
-import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLinger } from "./motion.ts";
 
 const ClosingContext = createContext(false);
@@ -14,7 +14,7 @@ export const exitAttrs = (closing: boolean) => ({ "data-closing": closing || und
 
 /** Devolve o foco a quem abriu, sem roubá-lo de quem já clicou em outro lugar: só age com o foco
  * solto (no `body`, num elemento que saiu da tela) ou ainda dentro do que está fechando. */
-export function giveFocusBack(opener: HTMLElement | null, panel: HTMLElement | null): void {
+export function giveFocusBack(opener: Pick<HTMLElement, "focus"> | null, panel: HTMLElement | null): void {
   const active = document.activeElement;
   if (!active || active === document.body || !active.isConnected || panel?.contains(active)) opener?.focus?.();
 }
@@ -36,6 +36,15 @@ export function useReturnFocus(panel: RefObject<HTMLElement | null>, closing: bo
     done.current = true;
     giveFocusBack(opener.current, panel.current);
   }, [closing, panel]);
+}
+
+/** Menus de contexto: devolve o foco a onde ele estava antes de o menu abrir, sem rolar a tela até lá
+ * (o menu também fecha por rolagem). Guarda no primeiro desenho: o menu foca o primeiro item logo depois. */
+export function useMenuReturnFocus(panel: RefObject<HTMLElement | null>, closing: boolean): void {
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => {
+    if (closing) giveFocusBack(opener && { focus: () => opener.focus({ preventScroll: true }) }, panel.current);
+  }, [closing, opener, panel]);
 }
 
 export function Exit<T>({ value, children }: { value: T | null | undefined | false; children: (value: T) => ReactNode }) {

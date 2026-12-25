@@ -5,12 +5,12 @@
 - Fora do escopo: layout, cor, texto, sons, componentes do Design System (`ui/ds/`), popup de atualização e instalador
 - Nível: 2 (várias telas, questão de gosto)
 - Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 5 (menus e seletores) · sozinho
+- Próximo passo: tarefa 6 (modais, painéis e avisos) · sozinho
 - Branch e PR: claude/determined-allen-9iqzvx (da `main`) · ainda não
 - Protótipo: C · Expressiva, escolhida em 24/12/2026 (`prototipos/tres-direcoes.html`, que guarda as três para comparação)
 - Go: 24/12/2026 19:58 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 24/12/2026 22:21
+- Atualizado: 24/12/2026 22:47
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -35,7 +35,7 @@ Hoje: entrada 260 ms e saída 190 ms com curva fixa; mola (~9% de passagem) só 
 | 2 | Roteiro de prova: `animacoes.mjs` aceita a linguagem nova e ganha cenas (cascata ao abrir, origem do menu, pilha de avisos, indicador de aba, bandeja e gravação) e passada nos 3 estilos; job `animacoes` do `pr.yml` · prova: roteiro roda no código da tarefa 1 e só falham as cenas ainda não construídas | 1 | C14, C15 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos na VM (Clássico 21 cenas, Minimalista e Vidro 11 cenas principais cada); job do CI só prova depois do push |
 | 3 | Conversa: balão de enviar e receber, subida das anteriores, rajada, tique que se desenha, "digitando…", cascata ao abrir com trava de sequência rápida, botão "ir ao fim" (`ui/main.tsx`) · prova: cenas 1, 2, 3, 4, 6 do roteiro (tela: emil-design-eng) | 1, 2 | C1, C2, C3, C4, C6 | Opus | 24/12/2026 · roteiro verde nos 3 estilos; rajada 20 de 20 rodadas sem falha (antes 2 falhas em 15); 356 testes ok |
 | 4 | Lista e abas: deslize com mola, contador que rola, alfinete; indicador deslizante nas abas da lista e das Configurações (`ui/main.tsx`, `ui/settings.tsx`) · prova: cenas 5, 5b e a nova de abas (tela: emil-design-eng) | 1, 2 | C5, C11 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos com a cena 11 (abas); 358 testes ok; abas paradas iguais às de antes (diferença máxima 1/255 no Clássico) |
-| 5 | Menus e seletores: origem no clique ou no botão, cascata dos itens, seletor de reação e de emoji, respostas rápidas (`ui/message-menu.tsx`, `ui/organize.tsx`, `ui/emoji.tsx`, `ui/quick.tsx`) · prova: cena 8 (menus) e a nova de origem (tela: emil-design-eng) | 1, 2 | C8 | Sonnet | |
+| 5 | Menus e seletores: origem no clique ou no botão, cascata dos itens, seletor de reação e de emoji, respostas rápidas (`ui/message-menu.tsx`, `ui/organize.tsx`, `ui/emoji.tsx`, `ui/quick.tsx`) · prova: cena 8 (menus) e a nova de origem (tela: emil-design-eng) | 1, 2 | C8 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos com a cena 12 (origem e cascata); 359 testes ok |
 | 6 | Modais, painéis e avisos: entrada com mola e cascata, interrupção, saídas; pilha de avisos (`ui/dialogs.tsx`, `ui/settings.tsx`, `ui/contacts.tsx`, `ui/notes.tsx`, `ui/profile.tsx`, `ui/exit.tsx`, `Toasts`) · prova: cena 8 (painéis), a nova de avisos e `envio-falhas.mjs` (tela: emil-design-eng) | 1, 2 | C9, C10 | Sonnet | |
 | 7 | Visualizador: voo com mola, volta sem quique, interrupção no meio (`ui/media.tsx`, `ui/gallery.tsx`) · prova: cena 7 em 10 rodadas (tela: emil-design-eng) | 1, 2 | C7 | Opus | |
 | 8 | Microinterações e o que sobrou: enviar ↔ microfone, reação, estrela, marcação, bandeja de anexos, gravação, barra de resposta e de seleção, faixa de chamada nas fichas (`DESIGN.md` junto) · prova: cena 9 e a nova de bandeja e gravação (tela: emil-design-eng) | 1, 2 | C12 | Sonnet | |
@@ -65,10 +65,17 @@ Achados da tarefa 4:
 - Tarefa 9 (C14): no Vidro a cena 11 deu quadro de 117 ms na VM sem placa de vídeo (as outras do Vidro, 50 a 83 ms); no Clássico e no Minimalista, 17 a 33 ms. Causa não investigada (palpite: abrir as Configurações com desfoque de fundo).
 - No Minimalista o contador da lista é um ponto de 8 px (já era): o ponto quica, o número rolando não aparece.
 
+Achados da tarefa 5:
+- Origem: `growFrom`/`growFromButton` (`ui/motion.ts`) gravam `transform-origin` em px no painel, a partir do clique ou do centro do botão (`originIn` prende o ponto ao painel). Cascata dos itens de menu só até o 4º (38 ms cada; a primeira versão ia até o 6º e o menu só ficava legível depois de ~340 ms); emojis do seletor de reação até o 6º; seletor de emoji grande parte de escala .9, sem cascata.
+- Tarefa 6: Esc durante a entrada faz o painel saltar para o tamanho cheio antes de encolher (a saída por keyframe não parte de onde a entrada estava). Vale para menus e modais: a saída precisa partir do valor atual.
+- Tarefa 6: reabrir o seletor de emoji durante a saída reaproveita a instância (`Exit` não remonta quando o valor volta a ser o mesmo): a busca não recebe foco e o Esc não fecha.
+- Vidro na VM sem placa de vídeo: quadros de 117 a 150 ms também com "Reduzir animações" ligado, então o custo é do desfoque de fundo do estilo, não da animação.
+
 ## Pendências e fora de escopo
 - Nível "Suave" (direção B) como preferência ao lado de "Reduzir animações": só se a Expressiva cansar no uso real. As fichas ficam numa tabela, então é trocar a tabela; exigiria preferência nova nos dois servidores (Node e Rust).
 - Prova no app instalado (Windows, WebView2) e no AppImage (WebKitGTK): com o Renan, pelo instalador do PR.
 - Sem o MCP de referências na VM: as direções do protótipo saíram das regras da skill `emil-design-eng`.
+- Já existiam e ficaram: seletor de reação passa da borda direita em mensagem recebida longa a 1280 px (o "+" fica fora); clicar fora do menu da mensagem em cima de outra conversa troca de conversa e o menu some sem saída (ele mora na conversa que desmonta); Esc no seletor de reação não devolve o foco ao botão "Reagir".
 - Abas de mídia (`chat-media.tsx`, `profile-sections.tsx`) não ganharam o destaque deslizante (a spec cobre as da lista e as das Configurações).
 - Conversa, sem animação por regra antiga do `freshTail` (não mexida): mensagem recebida enquanto uma minha ainda está "enviando", e a primeira mensagem de uma conversa vazia. Tique de álbum não se revela ao mudar (visto no código, não testado). Selo de 9 para 10 alarga ~5 px de uma vez.
 

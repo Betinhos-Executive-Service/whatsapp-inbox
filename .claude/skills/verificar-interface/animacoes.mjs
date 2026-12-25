@@ -159,6 +159,7 @@ async function open(name, { reduced = false, appReduced = false } = {}) {
     await new Promise((ok) => setTimeout(ok, 150));
     await r.fulfill({ json: p.media.list.filter((m) => m.media).reverse() });
   });
+  await p.route("**/api/quick-replies", (r) => (r.request().method() === "GET" ? r.fulfill({ json: RAPIDAS }) : r.fallback()));
   await p.route("**/send", async (r) => {
     const body = r.request().postDataJSON() ?? {};
     const jid = decodeURIComponent(r.request().url().match(/chats\/([^/]+)\//)[1]);
@@ -205,6 +206,8 @@ const PNGS = {
   "IMG-ALBUM-2": png(800, 1200, [20, 20, 20], [90, 200, 220]),
 };
 const SIZE = { "IMG-PAISAGEM": [1200, 800], "IMG-RETRATO": [800, 1200], "IMG-ALBUM-1": [1200, 800], "IMG-ALBUM-2": [800, 1200] };
+
+const RAPIDAS = ["bomdia", "boasvindas", "boanoite", "confirmado", "endereco", "pix", "placa", "voo"].map((shortcut) => ({ shortcut, text: `Resposta rápida de teste: ${shortcut}.` }));
 
 let seq = 0;
 function message(chatJid, id, text, fromMe = false) {
@@ -1073,7 +1076,9 @@ await exitScene("Menu da conversa (lista)", async (check) => {
   await item().click({ button: "right" });
   await p.waitForSelector(".ctx-menu--chat");
   await settle(p, ".ctx-menu--chat");
-  await exitChecks(p, check, "Menu da conversa (Esc)", ".ctx-menu--chat", () => p.keyboard.press("Escape"), { below: chatStill });
+  const saida = await exitChecks(p, check, "Menu da conversa (Esc)", ".ctx-menu--chat", () => p.keyboard.press("Escape"), { below: chatStill });
+  check(saida.props.includes("transform") && saida.props.includes("opacity"), "Menu da conversa: sai encolhendo e esmaecendo", saida.props);
+  check(await item().evaluate((el) => document.activeElement === el), "Menu da conversa: o foco volta para a conversa de onde ele abriu");
   await item().click({ button: "right" });
   await p.waitForSelector(".ctx-menu--chat");
   await exitChecks(p, check, "Menu da conversa (clique fora)", ".ctx-menu--chat", () => p.mouse.click(700, 700));
@@ -1091,10 +1096,14 @@ await exitScene("Menu da conversa (lista)", async (check) => {
 
 await exitScene("Menu da mensagem e aviso", async (check) => {
   const bubble = () => p.locator(".bubble").last();
-  await bubble().click({ button: "right" });
+  const mais = () => p.locator(".message-row").last().getByRole("button", { name: "Mais opções" });
+  await p.locator(".message-row").last().hover();
+  await mais().click();
   await p.waitForSelector('[aria-label="Opções da mensagem"]');
   await settle(p, '[aria-label="Opções da mensagem"]');
-  await exitChecks(p, check, "Menu da mensagem (Esc)", '[aria-label="Opções da mensagem"]', () => p.keyboard.press("Escape"), { below: chatStill });
+  const saida = await exitChecks(p, check, "Menu da mensagem (Esc)", '[aria-label="Opções da mensagem"]', () => p.keyboard.press("Escape"), { below: chatStill });
+  check(saida.props.includes("transform") && saida.props.includes("opacity"), "Menu da mensagem: sai encolhendo e esmaecendo", saida.props);
+  check(await mais().evaluate((el) => document.activeElement === el), "Menu da mensagem: o foco volta para o botão de mais opções");
   await bubble().click({ button: "right" });
   await p.waitForSelector('[aria-label="Opções da mensagem"]');
   await exitChecks(p, check, "Menu da mensagem (clique fora)", '[aria-label="Opções da mensagem"]', () => p.locator(".list-pane__header").click({ position: { x: 4, y: 4 } }));
@@ -1138,7 +1147,8 @@ await exitScene("Seletor de emoji", async (check) => {
   await exitChecks(p, check, "Emoji (Esc)", ".emoji-picker", () => p.keyboard.press("Escape"), { below: chatStill });
   await btn().click();
   await p.waitForSelector(".emoji-picker");
-  await exitChecks(p, check, "Emoji (botão)", ".emoji-picker", () => btn().click());
+  const saida = await exitChecks(p, check, "Emoji (botão)", ".emoji-picker", () => btn().click());
+  check(saida.props.includes("transform") && saida.props.includes("opacity"), "Emoji: sai encolhendo e esmaecendo", saida.props);
   // Reabrir durante a saída.
   await btn().click();
   await p.waitForSelector(".emoji-picker");
@@ -1151,6 +1161,325 @@ await exitScene("Seletor de emoji", async (check) => {
   await p.keyboard.press("Escape");
   await esperaFicha(p, "exit");
 });
+
+// ---------- menus e seletores: origem e cascata (C8) ----------
+const MENU = '[aria-label="Opções da mensagem"]';
+const CONVERSA = ".ctx-menu--chat";
+const centro = (loc) => loc.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+/**
+ * `const q = await vigiaEntrada(p, painel, itens); ...gatilho...; await q()`: no primeiro quadro em que o painel anima,
+ * lê de uma vez a ficha, a escala de partida, a caixa e a origem, os itens (atraso, ficha, de onde partem) e o foco.
+ */
+async function vigiaEntrada(p, sel, itens) {
+  await p.evaluate(({ sel, itens }) => {
+    window.__entrada = new Promise((done) => {
+      const t0 = performance.now();
+      // Estado no primeiro quadro (adiantando a animação e devolvendo).
+      const inicio = (el, a) => {
+        const agora = a.currentTime;
+        a.currentTime = a.effect.getTiming().delay;
+        const cs = getComputedStyle(el);
+        const m = new DOMMatrixReadOnly(cs.transform);
+        const r = { escala: +m.a.toFixed(3), y: +m.f.toFixed(1), opacidade: +cs.opacity };
+        a.currentTime = agora;
+        return r;
+      };
+      const step = () => {
+        const el = document.querySelector(`${sel}:not([data-closing])`);
+        const a = el?.getAnimations()[0];
+        if (!a) return performance.now() - t0 > 2500 ? done(null) : requestAnimationFrame(step);
+        const ativo = document.activeElement;
+        const foco = { dentro: el.contains(ativo), primeiro: ativo === el.querySelector("[role^=menuitem]:not(:disabled)"), tag: ativo?.tagName?.toLowerCase() };
+        const lista = itens ? [...document.querySelectorAll(itens)].map((x) => {
+          const an = x.getAnimations().find((n) => n instanceof CSSAnimation);
+          return an ? { atraso: Math.round(Number(an.effect.getTiming().delay)), nome: an.animationName, fichas: window.__fichas(an), props: window.__props(an), de: inicio(x, an) } : null;
+        }) : [];
+        const de = inicio(el, a);
+        const info = { nome: a.animationName, fichas: window.__fichas(a), props: window.__props(a) };
+        // Caixa sem o encolhimento da entrada: no último quadro dela.
+        const agora = a.currentTime;
+        a.currentTime = Number(a.effect.getTiming().duration) - 0.01;
+        const r = el.getBoundingClientRect();
+        a.currentTime = agora;
+        const [ox, oy] = getComputedStyle(el).transformOrigin.split(" ").map(parseFloat);
+        done({ ...info, de, foco, itens: lista, caixa: { x: r.x, y: r.y, w: r.width, h: r.height }, origem: { x: r.x + ox, y: r.y + oy }, internas: el.getAnimations({ subtree: true }).filter((x) => x.effect.target !== el && x instanceof CSSAnimation).length });
+      };
+      requestAnimationFrame(step);
+    });
+  }, { sel, itens });
+  return () => p.evaluate(() => window.__entrada);
+}
+/** A origem é o `ponto` do gatilho (preso à caixa, quando o painel precisou se afastar da borda). */
+const naOrigem = (e, ponto) => {
+  if (!e) return false;
+  const x = Math.min(Math.max(ponto.x, e.caixa.x), e.caixa.x + e.caixa.w);
+  const y = Math.min(Math.max(ponto.y, e.caixa.y), e.caixa.y + e.caixa.h);
+  return Math.abs(e.origem.x - x) <= 2 && Math.abs(e.origem.y - y) <= 2;
+};
+function confereEntrada(check, nome, e, ponto, escala = 0.8) {
+  check(e && usa(e, "fast") && e.props.every((k) => k === "transform" || k === "opacity") && e.props.includes("transform"), `${nome}: painel com a ficha fast, só transform e opacity`, e && { nome: e.nome, fichas: e.fichas, props: e.props });
+  check(e && Math.abs(e.de.escala - escala) < 0.01 && e.de.opacidade === 0, `${nome}: parte de escala ${escala} e opacidade 0`, e?.de);
+  check(naOrigem(e, ponto), `${nome}: cresce do gatilho (transform-origin a até 2 px)`, e && { origem: e.origem, ponto, caixa: e.caixa });
+}
+/** Itens em passos de `STAGGER.item` até o `ate`º; os seguintes entram junto com ele (menu: 4, para se ler logo). */
+function confereCascata(check, nome, itens, ficha = "fast", de = { y: 4, escala: 1 }, ate = 4) {
+  const atrasos = itens.map((x) => x?.atraso);
+  check(itens.length > 1 && atrasos.every((d, i) => d === Math.min(i, ate - 1) * STAGGER.item), `${nome}: cascata de ${STAGGER.item} ms até o ${ate}º item`, atrasos);
+  check(itens.every((x) => x && usa(x, ficha) && x.props.every((k) => k === "transform" || k === "opacity") && x.de.opacidade === 0 && Math.abs(x.de.y - de.y) < 0.5 && Math.abs(x.de.escala - de.escala) < 0.01), `${nome}: cada item com a ficha ${ficha}`, itens[0]);
+}
+/** Saída quadro a quadro: escala só diminui, de 1 até no máximo .95 (encolhe de leve, sem quique). */
+async function saidaSemQuique(p, check, nome, sel, como) {
+  await esperaAnims(p, sel);
+  await p.evaluate((sel) => {
+    window.__escalas = new Promise((done) => {
+      const lista = [];
+      const t0 = performance.now();
+      const step = () => {
+        const el = document.querySelector(sel);
+        if (el?.closest("[data-closing]")) lista.push(+new DOMMatrixReadOnly(getComputedStyle(el).transform).a.toFixed(4));
+        if ((!el && lista.length) || performance.now() - t0 > 1500) return done(lista);
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  }, sel);
+  await como();
+  const escalas = await p.evaluate(() => window.__escalas);
+  check(escalas.length > 1 && escalas.every((v, i) => v >= 0.949 && v <= 1 && (i === 0 || v <= escalas[i - 1])), `${nome}: sai encolhendo até .95, sem passar do alvo`, escalas);
+}
+/** Animações de entrada em curso dentro de `sel` (CSS, fora as transições). */
+const entrando = (p, sel) => p.evaluate((s) => [...document.querySelectorAll(s)].flatMap((el) => el.getAnimations()).filter((a) => a instanceof CSSAnimation && a.playState === "running").map((a) => ({ nome: a.animationName, atraso: a.effect.getTiming().delay, fichas: window.__fichas(a) })), sel);
+
+await scene(p, "12 menus: origem e cascata", async (check) => {
+  // A cena do seletor de emoji o reabre durante a saída, sem foco nele: o Esc não o alcança e ele fica.
+  if (await p.locator(".composer .emoji-picker").count()) {
+    await p.locator('.composer button[aria-label="Emojis"]').click();
+    await esperaFicha(p, "exit");
+  }
+  await p.evaluate(() => window.__mark("menu da mensagem no meio"));
+  const linha = (texto) => p.locator(".message-row", { hasText: texto });
+  const jidAtual = (await p.evaluate(() => fetch("/api/chats").then((x) => x.json()))).find((c) => c.name.startsWith("Carlos")).jid;
+  await receive(p, jidAtual, "Mensagem para os menus.");
+  await esperaFicha(p, "bubble");
+  const balao = linha("Mensagem para os menus.").locator(".bubble");
+  // Meio da tela: rola para sobrar conversa embaixo dela.
+  for (let i = 1; i <= 9; i++) await receive(p, jidAtual, `Linha de baixo ${i}`);
+  await esperaFicha(p, "bubble");
+  await balao.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await p.waitForTimeout(100);
+  let c = await centro(balao);
+  let q = await vigiaEntrada(p, MENU, `${MENU} > *`);
+  await p.mouse.click(c.x, c.y - 4, { button: "right" });
+  let e = await q();
+  confereEntrada(check, "mensagem (botão direito no meio)", e, { x: c.x, y: c.y - 4 });
+  check(e && Math.abs(e.caixa.y - (c.y - 4)) <= 1, "no meio da tela o menu abre para baixo do clique", e?.caixa);
+  check(e && e.itens.length > 7, "menu da mensagem com mais de 7 itens", e?.itens.length);
+  confereCascata(check, "mensagem", e?.itens ?? []);
+  check(e?.foco.primeiro, "o primeiro item tem o foco já no primeiro quadro", e?.foco);
+  await p.keyboard.press("ArrowDown");
+  check(await p.evaluate(() => document.activeElement === document.querySelectorAll('[aria-label="Opções da mensagem"] [role=menuitem]')[1]), "as setas andam durante a entrada");
+
+  // Submenu e voltar: o conteúdo novo sobe junto, sem cascata e sem o painel animar de novo.
+  await esperaAnims(p, MENU);
+  for (const [nome, gatilho] of [["Fixar", () => p.getByRole("menuitem", { name: "Fixar", exact: true }).click()], ["voltar", () => p.locator(`${MENU} .ctx-menu__back`).click()]]) {
+    await gatilho();
+    await p.waitForTimeout(20);
+    const dentro = await entrando(p, `${MENU} > *`);
+    check(dentro.length > 1 && dentro.every((x) => x.atraso === 0 && x.fichas.includes("fast")), `mensagem, ${nome}: o conteúdo entra junto, com a ficha fast`, dentro.slice(0, 4));
+    check((await entrando(p, MENU)).length === 0, `mensagem, ${nome}: o painel não anima de novo`);
+    await esperaAnims(p, MENU);
+  }
+  // Emojis embutidos: sobem junto; não animam como seletor.
+  await p.getByRole("menuitem", { name: "Mais emojis" }).click();
+  await p.waitForTimeout(20);
+  const embutido = await entrando(p, `${MENU} .emoji-picker`);
+  check(embutido.length === 1 && embutido[0].nome === "motion-item-in" && embutido[0].fichas.includes("fast"), "emojis embutidos no menu: sobem como o conteúdo de um submenu", embutido);
+  check((await entrando(p, MENU)).length === 0, "emojis embutidos: o painel não anima de novo");
+  await esperaAnims(p, MENU);
+  await saidaSemQuique(p, check, "mensagem (emojis embutidos)", MENU, () => p.keyboard.press("Escape"));
+
+  // Perto do rodapé: vira para cima e ainda cresce do clique.
+  await p.evaluate(() => window.__mark("menu perto do rodapé"));
+  await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await esperaFicha(p, "fast");
+  c = await centro(linha("Linha de baixo 9").locator(".bubble"));
+  q = await vigiaEntrada(p, MENU, `${MENU} > *`);
+  await p.mouse.click(c.x, c.y, { button: "right" });
+  e = await q();
+  confereEntrada(check, "mensagem (rodapé)", e, c);
+  check(e && Math.abs(e.caixa.y + e.caixa.h - c.y) <= 1, "perto do rodapé o menu abre para cima do clique", e?.caixa);
+  await saidaSemQuique(p, check, "mensagem (rodapé)", MENU, () => p.keyboard.press("Escape"));
+
+  // Canto inferior direito da janela (o ponto fica fora do painel, que se afasta da borda).
+  const canto = { x: 1276, y: 796 };
+  q = await vigiaEntrada(p, MENU, null);
+  await p.evaluate(({ x, y }) => [...document.querySelectorAll(".message-row .bubble")].at(-1).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y })), canto);
+  e = await q();
+  confereEntrada(check, "mensagem (canto inferior direito)", e, canto);
+  check(e && e.caixa.x + e.caixa.w <= 1272.5 && e.caixa.y + e.caixa.h <= 800, "canto: o menu cabe na tela", e?.caixa);
+  await p.keyboard.press("Escape");
+  await esperaFicha(p, "exit");
+
+  // Botão "mais": cresce do centro do botão.
+  await p.evaluate(() => window.__mark("menu pelo botão mais"));
+  await linha("Linha de baixo 5").hover();
+  const mais = linha("Linha de baixo 5").getByRole("button", { name: "Mais opções" });
+  c = await centro(mais);
+  q = await vigiaEntrada(p, MENU, null);
+  await mais.click();
+  confereEntrada(check, "mensagem (botão mais)", await q(), c);
+  await p.keyboard.press("Escape");
+  await esperaFicha(p, "exit");
+
+  // Pelo teclado (contextmenu sem ponto do mouse): cresce do elemento em foco.
+  await linha("Linha de baixo 5").hover();
+  await mais.focus();
+  c = await centro(mais);
+  q = await vigiaEntrada(p, MENU, null);
+  await mais.evaluate((el) => el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 0, clientY: 0 })));
+  confereEntrada(check, "mensagem (teclado)", await q(), c);
+
+  // Segundo menu enquanto o primeiro sai: começa do zero no lugar novo.
+  await esperaAnims(p, MENU);
+  await p.keyboard.press("Escape");
+  await p.waitForTimeout(MOTION.exit.duration * 0.3);
+  c = await centro(linha("Linha de baixo 2").locator(".bubble"));
+  q = await vigiaEntrada(p, MENU, `${MENU} > *`);
+  await p.mouse.click(c.x, c.y, { button: "right" });
+  e = await q();
+  confereEntrada(check, "segundo menu durante a saída do primeiro", e, c);
+  confereCascata(check, "segundo menu", e?.itens ?? []);
+  check((await p.locator(MENU).count()) === 1, "um menu só na tela");
+  await p.keyboard.press("Escape");
+  await esperaFicha(p, "exit");
+
+  // Menu da conversa.
+  await p.evaluate(() => window.__mark("menu da conversa"));
+  const conversa = p.locator(".chat-item").nth(2);
+  c = await centro(conversa);
+  q = await vigiaEntrada(p, CONVERSA, `${CONVERSA} > *`);
+  await p.mouse.click(c.x, c.y, { button: "right" });
+  e = await q();
+  confereEntrada(check, "conversa (botão direito)", e, c);
+  confereCascata(check, "conversa", e?.itens ?? []);
+  check(e?.foco.primeiro, "conversa: o primeiro item tem o foco já no primeiro quadro", e?.foco);
+  await esperaAnims(p, CONVERSA);
+  for (const [nome, gatilho] of [["Silenciar", () => p.getByRole("menuitem", { name: "Silenciar" }).click()], ["voltar", () => p.locator(`${CONVERSA} .ctx-menu__back`).click()]]) {
+    await gatilho();
+    await p.waitForTimeout(20);
+    const dentro = await entrando(p, `${CONVERSA} > *`);
+    check(dentro.length > 1 && dentro.every((x) => x.atraso === 0 && x.fichas.includes("fast")), `conversa, ${nome}: o conteúdo entra junto, com a ficha fast`, dentro.slice(0, 4));
+    check((await entrando(p, CONVERSA)).length === 0, `conversa, ${nome}: o painel não anima de novo`);
+    await esperaAnims(p, CONVERSA);
+  }
+  await saidaSemQuique(p, check, "conversa", CONVERSA, () => p.keyboard.press("Escape"));
+  const ultima = p.locator(".chat-item").last();
+  await ultima.scrollIntoViewIfNeeded();
+  const caixa = await ultima.boundingBox();
+  const baixo = { x: caixa.x + 40, y: Math.min(caixa.y + caixa.height - 6, 794) };
+  q = await vigiaEntrada(p, CONVERSA, null);
+  await p.mouse.click(baixo.x, baixo.y, { button: "right" });
+  e = await q();
+  confereEntrada(check, "conversa (rodapé da lista)", e, baixo);
+  await p.keyboard.press("Escape");
+  await esperaFicha(p, "exit");
+  await p.locator(".chat-list").evaluate((el) => { el.parentElement.scrollTop = 0; });
+
+  // Seletor de reação e "quem reagiu".
+  await p.evaluate(() => window.__mark("seletor de reação"));
+  await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await esperaFicha(p, "fast");
+  await linha("Linha de baixo 4").hover();
+  const reagir = linha("Linha de baixo 4").getByRole("button", { name: "Reagir", exact: true });
+  c = await centro(reagir);
+  q = await vigiaEntrada(p, ".reaction-picker", ".reaction-picker > *");
+  await reagir.click();
+  e = await q();
+  confereEntrada(check, "reagir", e, c);
+  confereCascata(check, "reagir", e?.itens ?? [], "detail", { y: 0, escala: 0.6 }, 6);
+  check(e?.foco.primeiro, "reagir: o primeiro emoji tem o foco já no primeiro quadro", e?.foco);
+  await saidaSemQuique(p, check, "reagir", ".reaction-picker", () => p.keyboard.press("Escape"));
+  check((await p.locator(".reaction-picker").count()) === 0, "reagir: saiu do DOM");
+
+  await p.evaluate(() => window.__mark("quem reagiu"));
+  const comReacao = { ...message(jidAtual, `QUEM-${seq}`, "Mensagem com reações."), reactions: [{ emoji: "👍", fromMe: false, name: "Ana" }, { emoji: "❤️", fromMe: true, name: "Você" }] };
+  p.sent.push(comReacao);
+  await p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:message", { detail: m })), comReacao);
+  await esperaFicha(p, "bubble");
+  const chip = linha("Mensagem com reações.").locator(".reaction").first();
+  q = await vigiaEntrada(p, ".reactors", null);
+  await chip.click();
+  e = await q();
+  // Medido depois: o foco na "minha" linha pode rolar a conversa para mostrar a lista.
+  confereEntrada(check, "quem reagiu", e, await centro(chip));
+  await saidaSemQuique(p, check, "quem reagiu", ".reactors", () => p.keyboard.press("Escape"));
+  check((await p.locator(".reactors").count()) === 0, "quem reagiu: saiu do DOM");
+
+  // Seletor de emoji do campo: grande, parte de .9, sem cascata.
+  await p.evaluate(() => window.__mark("seletor de emoji"));
+  const botao = p.locator('.composer button[aria-label="Emojis"]');
+  c = await centro(botao);
+  q = await vigiaEntrada(p, ".composer .emoji-picker", null);
+  await botao.click();
+  e = await q();
+  confereEntrada(check, "emoji", e, c, 0.9);
+  check(e?.internas === 0, "emoji: nenhum item em cascata", e?.internas);
+  await saidaSemQuique(p, check, "emoji", ".composer .emoji-picker", () => botao.click());
+
+  // Respostas rápidas: crescem de baixo, com cascata só ao abrir.
+  await p.evaluate(() => window.__mark("respostas rápidas"));
+  const campo = p.locator(".composer textarea");
+  await campo.fill("");
+  await campo.click();
+  q = await vigiaEntrada(p, "#quick-menu", "#quick-menu > li");
+  await p.keyboard.press("/");
+  e = await q();
+  // Medido depois: ao digitar, o microfone vira "enviar" e o campo muda de largura.
+  confereEntrada(check, "respostas rápidas (/)", e, await centro(campo));
+  check(e && Math.abs(e.origem.y - (e.caixa.y + e.caixa.h)) <= 2, "respostas rápidas crescem de baixo", e && { origem: e.origem, caixa: e.caixa });
+  confereCascata(check, "respostas rápidas", e?.itens ?? []);
+  await esperaAnims(p, "#quick-menu");
+  for (const tecla of ["b", "o", "a"]) {
+    await p.keyboard.press(tecla);
+    await p.waitForTimeout(20);
+    check((await entrando(p, "#quick-menu, #quick-menu > li")).length === 0, `respostas rápidas: filtrar com "${tecla}" não anima de novo`);
+  }
+  await p.keyboard.press("Backspace");
+  await p.keyboard.press("Backspace");
+  await p.keyboard.press("Backspace");
+  await p.waitForTimeout(20);
+  check((await p.locator("#quick-menu > li").count()) === 8 && (await entrando(p, "#quick-menu > li")).length === 0, "respostas rápidas: itens que voltam ao apagar não refazem a cascata");
+  await saidaSemQuique(p, check, "respostas rápidas", "#quick-menu", () => p.keyboard.press("Backspace"));
+  check((await p.locator("#quick-menu").count()) === 0, "respostas rápidas: saíram do DOM");
+  const raio = p.getByRole("button", { name: "Respostas rápidas", exact: true });
+  c = await centro(raio);
+  q = await vigiaEntrada(p, "#quick-menu", null);
+  await raio.click();
+  confereEntrada(check, "respostas rápidas (botão)", await q(), c);
+  await raio.click();
+  await esperaFicha(p, "exit");
+
+  // Tela estreita: os dois menus continuam crescendo do clique.
+  await p.evaluate(() => window.__mark("tela estreita"));
+  await p.setViewportSize({ width: 600, height: 800 });
+  await p.waitForTimeout(150);
+  c = await centro(linha("Linha de baixo 6").locator(".bubble"));
+  q = await vigiaEntrada(p, MENU, null);
+  await p.mouse.click(c.x, c.y, { button: "right" });
+  confereEntrada(check, "mensagem em tela estreita", await q(), c);
+  await p.keyboard.press("Escape");
+  await esperaFicha(p, "exit");
+  await p.locator(".chat-pane__back").click();
+  await p.waitForTimeout(150);
+  c = await centro(p.locator(".chat-item").nth(2));
+  q = await vigiaEntrada(p, CONVERSA, null);
+  await p.mouse.click(c.x, c.y, { button: "right" });
+  confereEntrada(check, "conversa em tela estreita", await q(), c);
+  await p.keyboard.press("Escape");
+  await esperaFicha(p, "exit");
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.waitForTimeout(150);
+}, { principal: true });
 
 // ---------- microinterações (cenário 9) ----------
 // Só animam na troca feita com a tela aberta; nada aqui pode rodar ao abrir a conversa ou a tela.
@@ -1415,6 +1744,30 @@ for (const how of ["sistema", "app"]) {
     await p.keyboard.press("Escape");
     const dOut = await exitResult(p);
     check(dOut.gone !== null && dOut.gone <= 100 && dOut.anims === 0 && !dOut.closing, "modal: sai na hora, sem animação", dOut);
+  }, { principal: true });
+  await scene(p, `12 menus com animações reduzidas (${how})`, async (check) => {
+    jid = await openChat(p, "Mariana");
+    await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await p.waitForTimeout(100);
+    // Abre, olha na hora (nada animando, itens já visíveis) e fecha na hora.
+    const confere = async (nome, sel, abrir, fechar = () => p.keyboard.press("Escape")) => {
+      await abrir();
+      await p.waitForSelector(sel);
+      // Dois quadros: a animação de .01ms ainda não andou no instante em que o painel aparece.
+      await p.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+      const r = await p.evaluate((s) => { const el = document.querySelector(s); return { anims: window.__anims(s).length, invisiveis: [el, ...el.children].filter((x) => getComputedStyle(x).opacity === "0").length }; }, sel);
+      check(r.anims === 0 && r.invisiveis === 0, `${nome}: abre na hora, sem animação nem item esperando`, r);
+      await watchExit(p, sel);
+      await fechar();
+      const out = await exitResult(p);
+      check(out.gone !== null && out.gone <= 100 && out.anims === 0 && !out.closing, `${nome}: fecha na hora`, out);
+    };
+    const ultima = () => p.locator(".message-row").last();
+    await confere("menu da mensagem", MENU, () => ultima().locator(".bubble").click({ button: "right" }));
+    await confere("menu da conversa", CONVERSA, () => p.locator(".chat-item").nth(2).click({ button: "right" }));
+    await confere("seletor de reação", ".reaction-picker", async () => { await ultima().hover(); await ultima().getByRole("button", { name: "Reagir", exact: true }).click(); });
+    await confere("seletor de emoji", ".composer .emoji-picker", () => p.locator('.composer button[aria-label="Emojis"]').click());
+    await confere("respostas rápidas", "#quick-menu", async () => { await p.locator(".composer textarea").fill("/"); }, () => p.locator(".composer textarea").fill(""));
   }, { principal: true });
   errors.push(...p.errors);
   await close(p);

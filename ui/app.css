@@ -513,7 +513,7 @@ ul, ol { margin: 0; padding: 0; }
   min-width: 200px; max-width: min(280px, calc(100vw - 2 * var(--bt-space-4))); max-height: 240px; overflow-y: auto;
   padding: var(--bt-space-1); background-color: var(--bt-color-surface);
   border: var(--bt-border-width-default) solid var(--bt-color-border); border-radius: var(--bt-radius-md);
-  box-shadow: var(--bt-shadow-popover); animation: motion-grow-in var(--bt-motion-fast) var(--bt-spring-fast);
+  box-shadow: var(--bt-shadow-popover);
 }
 .message-row--me .reactors { left: auto; right: var(--bt-space-2); }
 .reactors__list { list-style: none; margin: 0; padding: 0; }
@@ -533,10 +533,9 @@ ul, ol { margin: 0; padding: 0; }
   position: absolute; bottom: calc(100% + var(--bt-space-1)); left: 0; z-index: var(--bt-z-index-floating-action);
   display: flex; gap: 2px; padding: var(--bt-space-1);
   background-color: var(--bt-color-surface); border: var(--bt-border-width-default) solid var(--bt-color-border); border-radius: var(--bt-radius-full);
-  box-shadow: var(--bt-shadow-popover); transform-origin: bottom left;
-  animation: motion-grow-in var(--bt-motion-fast) var(--bt-spring-fast);
+  box-shadow: var(--bt-shadow-popover);
 }
-.message-row--me .reaction-picker { left: auto; right: 0; transform-origin: bottom right; }
+.message-row--me .reaction-picker { left: auto; right: 0; }
 .react-button { position: relative; display: inline-flex; }
 .reaction-picker__item { width: 32px; height: 32px; border: 0; border-radius: var(--bt-radius-full); background-color: transparent; font-size: var(--bt-font-size-17); cursor: pointer; transition: transform var(--bt-duration-fast) var(--bt-ease-out); }
 .reaction-picker__item.is-selected { background-color: var(--bt-color-action-soft); }
@@ -551,9 +550,9 @@ ul, ol { margin: 0; padding: 0; }
 .reaction-picker__more { display: inline-flex; align-items: center; justify-content: center; color: var(--bt-color-text-secondary); }
 /* Painel completo de emojis ancorado no botão de reagir e dentro do menu da mensagem. */
 .react-button .emoji-picker { left: 0; width: 340px; max-width: calc(100vw - 2 * var(--bt-space-4)); }
-.message-row--me .react-button .emoji-picker { left: auto; right: 0; transform-origin: bottom right; }
+.message-row--me .react-button .emoji-picker { left: auto; right: 0; }
 .ctx-menu--emoji { width: 340px; }
-.ctx-menu--emoji .emoji-picker { position: static; width: 100%; height: min(380px, 60vh); border: 0; box-shadow: none; padding: 0; animation: none; }
+.ctx-menu--emoji .emoji-picker { position: static; width: 100%; height: min(380px, 60vh); border: 0; box-shadow: none; padding: 0; }
 
 .chat-pane__presence { color: var(--bt-color-success); font-weight: var(--bt-font-weight-semibold); }
 
@@ -1250,7 +1249,7 @@ body.is-resizing iframe, body.is-resizing video { pointer-events: none; }
   .message-actions { opacity: 1; }
 }
 /* mantém visível enquanto o botão confirma a ação ou a mensagem é o alvo da resposta/edição */
-.message-actions:has(.is-done), .message-row--target .message-actions { opacity: 1; }
+.message-actions:has(.is-done, [data-closing]), .message-row--target .message-actions { opacity: 1; }
 
 /* copiar: o ícone vira um tique no lugar, com blur cruzado para parecer uma peça só */
 .copy-button { transition: transform var(--bt-duration-fast) var(--bt-ease-out), background-color var(--bt-duration-fast) ease, color var(--bt-duration-fast) ease; }
@@ -1340,8 +1339,7 @@ body.is-resizing iframe, body.is-resizing video { pointer-events: none; }
   display: flex; flex-direction: column; gap: var(--bt-space-2);
   width: min(340px, calc(100% - 2 * var(--bt-space-5))); height: min(380px, 60vh); padding: var(--bt-space-2);
   background-color: var(--bt-color-surface); border: var(--bt-border-width-default) solid var(--bt-color-border); border-radius: 9px;
-  box-shadow: var(--bt-shadow-popover); transform-origin: bottom left;
-  animation: motion-grow-in var(--bt-motion-fast) var(--bt-spring-fast);
+  box-shadow: var(--bt-shadow-popover);
 }
 .emoji-picker__tabs { display: flex; justify-content: space-between; gap: 2px; border-bottom: var(--bt-border-width-default) solid var(--bt-color-border); padding-bottom: var(--bt-space-1); }
 .emoji-picker__tab {
