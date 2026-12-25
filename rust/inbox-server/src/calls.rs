@@ -20,6 +20,9 @@ pub fn info(app: &Shared) -> Value {
     json!({ "supported": true, "current": app.wa.current_call(), "devices": devices, "device": device })
 }
 
+/// Página do `GET /api/calls/history`. Lê só o banco: vale mesmo sem WhatsApp conectado.
+pub const HISTORY_PAGE: i64 = 50;
+
 fn supported(app: &Shared) -> bool {
     app.wa.enabled() && app.wa.calls_supported()
 }

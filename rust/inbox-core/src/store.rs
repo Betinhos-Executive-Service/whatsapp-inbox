@@ -538,6 +538,55 @@ impl Store {
         Ok(out)
     }
 
+    // ---- ligações
+
+    /// Histórico de ligações de todas as conversas, mais recentes primeiro. `before` é o `next` da página anterior,
+    /// já lido por `call_cursor`.
+    pub fn list_calls(&self, missed: bool, before: Option<(i64, i64)>, limit: i64) -> Result<CallHistoryPage> {
+        let (at, rowid) = before.unwrap_or((i64::MAX, i64::MAX));
+        let conn = self.read();
+        // Única leitura do histórico: o filtro de conversas trancadas (`chats.locked`) entra neste `where`.
+        let mut stmt = conn.prepare_cached(
+            "select m.chat_jid, m.id, m.at, m.from_me, m.extra, c.saved_name, c.push_name, m.rowid,
+                    m.from_me = 0 and coalesce(json_extract(m.info, '$.outgoing'), 0) = 0
+                        and coalesce(json_extract(m.info, '$.outcome') = 'missed', m.text like '%perdida') as missed
+             from (select rowid, *, case when json_valid(extra) then extra end as info from messages where kind = 'call') m
+             join chats c on c.jid = m.chat_jid
+             where m.deleted_at is null and (m.at < ?1 or (m.at = ?1 and m.rowid < ?2))
+               and (?3 = 0 or missed)
+             order by m.at desc, m.rowid desc limit ?4",
+        )?;
+        let mut rows: Vec<(CallHistoryItem, i64)> = stmt
+            .query_map(params![at, rowid, missed as i64, limit + 1], |r| {
+                let chat_jid: String = r.get(0)?;
+                let at: i64 = r.get(2)?;
+                let info: Value = opt_str(r, 4)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+                let out = is_one(r, 3)? || info["outgoing"] == true;
+                let is_group = chat_jid.ends_with("@g.us");
+                let item = CallHistoryItem {
+                    name: display_name(&chat_jid, opt_str(r, 5)?, opt_str(r, 6)?),
+                    id: r.get(1)?,
+                    at,
+                    is_group,
+                    direction: if out { "out" } else { "in" },
+                    missed: r.get(8)?,
+                    outcome: info["outcome"].as_str().map(str::to_string),
+                    video: info["video"] == true,
+                    seconds: info["seconds"].as_i64(),
+                    chat_jid,
+                };
+                Ok((item, r.get(7)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        let next = if rows.len() as i64 > limit {
+            rows.truncate(limit as usize);
+            rows.last().map(|(i, rowid)| format!("{}:{rowid}", i.at))
+        } else {
+            None
+        };
+        Ok(CallHistoryPage { items: rows.into_iter().map(|(i, _)| i).collect(), next })
+    }
+
     // ---- contatos, etiquetas, configurações
 
     pub fn list_contacts(&self) -> Result<Vec<Contact>> {
@@ -696,6 +745,21 @@ pub(crate) fn non_empty(s: Option<String>) -> Option<String> {
     s.filter(|s| !s.is_empty())
 }
 
+/// Cursor `at:rowid` do histórico: ligações no mesmo milissegundo não se perdem entre páginas.
+pub fn call_cursor(s: &str) -> Option<(i64, i64)> {
+    let (at, rowid) = s.split_once(':')?;
+    Some((at.parse().ok()?, rowid.parse().ok()?))
+}
+
+/// Nome mostrado na tela: o salvo, o do próprio contato ou o número.
+fn display_name(jid: &str, saved: Option<String>, push: Option<String>) -> String {
+    non_empty(saved).or_else(|| non_empty(push)).unwrap_or_else(|| match phone_of(jid) {
+        Some(p) => format!("+{p}"),
+        None if jid.ends_with("@g.us") => "Grupo sem nome".into(),
+        None => "Contato sem número".into(),
+    })
+}
+
 /// Lê pela posição (ordem de `CHAT_SELECT`): buscar a coluna pelo nome custava ~2 ms na lista.
 pub fn to_chat(r: &Row) -> rusqlite::Result<Chat> {
     let jid: String = r.get(0)?;
@@ -703,11 +767,7 @@ pub fn to_chat(r: &Row) -> rusqlite::Result<Chat> {
     let is_group = jid.ends_with("@g.us");
     let saved_name = opt_str(r, 1)?;
     let push_name = opt_str(r, 2)?;
-    let name = non_empty(saved_name.clone()).or_else(|| non_empty(push_name)).unwrap_or_else(|| match &phone {
-        Some(p) => format!("+{p}"),
-        None if is_group => "Grupo sem nome".into(),
-        None => "Contato sem número".into(),
-    });
+    let name = display_name(&jid, saved_name.clone(), push_name);
     let ai = match opt_str(r, 10)? {
         None => None,
         Some(label) => {
@@ -1300,5 +1360,56 @@ mod cache_tests {
         read(b);
         assert_eq!(calls.get(), 4);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn historico_de_ligacoes_ordena_filtra_e_pagina() {
+        let dir = std::env::temp_dir().join(format!("inbox-ligacoes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Store::open(dir.join("t.db").to_str().unwrap()).unwrap();
+        assert_eq!(s.list_calls(false, None, 10).unwrap(), CallHistoryPage { items: vec![], next: None });
+
+        let (ana, grupo) = ("5521900000001@s.whatsapp.net", "120363000000000001@g.us");
+        let call = |jid: &str, id: &str, at: i64, from_me: bool, extra: Option<&str>, text: &str| {
+            let mut m = msg(jid, id, at);
+            m.kind = "call".into();
+            m.from_me = from_me;
+            m.text = text.into();
+            m.extra = extra.map(String::from);
+            s.add_message(&m, true).unwrap();
+        };
+        let extra = |outcome: &str, seconds: &str| format!(r#"{{"type":"call","video":false,"outcome":"{outcome}","seconds":{seconds},"group":false,"outgoing":false}}"#);
+        call(ana, "feita", 1000, true, Some(&extra("connected", "65")), "Chamada de voz · 1 min");
+        call(ana, "perdida", 3000, false, Some(&extra("missed", "null")), "Chamada de voz perdida");
+        call(grupo, "antiga", 2000, false, None, "Chamada de voz em grupo perdida");
+        call(ana, "recebida", 3000, false, Some(&extra("connected", "9")), "Chamada de voz · 9 s");
+        call(ana, "nao-atendida", 4000, true, Some(&extra("missed", "null")), "Chamada de voz não atendida");
+        s.add_message(&msg(ana, "texto", 5000), true).unwrap();
+
+        let ids = |p: &CallHistoryPage| p.items.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+        let all = s.list_calls(false, None, 10).unwrap();
+        assert_eq!(ids(&all), ["nao-atendida", "recebida", "perdida", "antiga", "feita"]);
+        assert_eq!(all.next, None);
+        assert_eq!((all.items[0].direction, all.items[0].missed), ("out", false), "feita sem resposta não é perdida");
+        assert_eq!((all.items[4].direction, all.items[4].seconds), ("out", Some(65)));
+        assert_eq!((all.items[3].is_group, all.items[3].seconds, all.items[3].outcome.clone()), (true, None, None));
+        assert_eq!(all.items[1].name, "+5521900000001");
+        assert_eq!(ids(&s.list_calls(true, None, 10).unwrap()), ["perdida", "antiga"]);
+
+        // Páginas de 2 atravessam o empate em 3000 sem repetir nem pular.
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        loop {
+            let p = s.list_calls(false, cursor.as_deref().and_then(call_cursor), 2).unwrap();
+            seen.extend(ids(&p));
+            cursor = p.next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(seen, ids(&all));
+        let p = s.list_calls(true, None, 1).unwrap();
+        assert_eq!(ids(&s.list_calls(true, p.next.as_deref().and_then(call_cursor), 1).unwrap()), ["antiga"]);
     }
 }

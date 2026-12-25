@@ -233,6 +233,14 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     if path == "/api/calls" && get {
         return json(&crate::calls::info(&app));
     }
+    if path == "/api/calls/history" && get {
+        let missed = ctx.q("missed") == Some("1");
+        let before = match ctx.q("before") {
+            Some(c) => Some(inbox_core::store::call_cursor(c).ok_or_else(|| HttpError::new(400, "Cursor inválido."))?),
+            None => None,
+        };
+        return json(&blk(&app, move |s| s.list_calls(missed, before, crate::calls::HISTORY_PAGE)).await?);
+    }
     if path == "/api/calls/device" && post {
         return crate::calls::device(ctx).await;
     }

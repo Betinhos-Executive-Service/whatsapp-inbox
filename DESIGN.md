@@ -31,8 +31,9 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Aviso de erro HTTP: texto curto na própria faixa, sem modal. Esc nunca recusa a chamada; só fecha o menu de mensagens.
 - Entrada: ficha `fast` (mola), opacidade + 10 px descendo. Saída: ficha `exit` (170 ms, sem quique, mais curta que a entrada) nos últimos 170 ms dos 2 s do motivo de término (acaba junto com a remoção). Mudança de estado dentro da faixa troca só o conteúdo (sobe 6 px, `fast`). Pressionar botão: `scale(.97)`; Atender e Encerrar escurecem 12% no hover (só mouse). Botão ocupado só esmaece se a resposta passar de 150 ms (sem piscar). Erro entra com a ficha `fade` (170 ms). A faixa não anima a altura: o app desce de uma vez para não refazer o layout da conversa a cada quadro.
 - `prefers-reduced-motion`: sem animação de entrada, saída, anel, ponto, balanço do telefone, erro e menu; sobram só trocas de cor.
-- Ligar: telefone no cabeçalho (32 px, `--bt-color-action-soft`, desabilitado se já há chamada). Só no cabeçalho da conversa aberta: a lista não tem atalho de ligar (decisão do Renan em 14/12/2026, para evitar ligação acidental). Grupo, WhatsApp desconectado e servidor sem o recurso: sem botão.
+- Ligar: telefone no cabeçalho (32 px, `--bt-color-action-soft`, desabilitado se já há chamada). No cabeçalho da conversa aberta e na vista Ligações: a lista de conversas não tem atalho de ligar (decisão do Renan em 14/12/2026, para evitar ligação acidental). Grupo, WhatsApp desconectado e servidor sem o recurso: sem botão.
 - Celular (≤ 820 px): a faixa quebra em duas linhas, botões embaixo.
+- Apertar para falar: selo de 24 px depois do timer, contorno translúcido "Segure <tecla> para falar" e cheio em `--bt-color-success` "Falando". Com tecla que digita e o cursor num campo de texto, o contorno diz "Clique fora do campo para falar". Sem transição nem anúncio para leitor de tela (é resposta a tecla, muitas vezes por chamada). "Mudo ligado" esconde o selo.
 
 ## Perfil do grupo: link e permissões (`ui/group-admin.tsx`)
 - Ordem no painel: Descrição, Link de convite, Permissões, Participantes; mesmas seções e eyebrows do perfil.
@@ -44,3 +45,7 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Mesmo cartão da tela do QR. "Conectar com número de telefone" é botão secundário abaixo do QR; só aparece se o servidor anuncia o recurso. No caminho por número, "Voltar ao QR" (ghost) fica sempre à vista.
 - Código em dois blocos (`ABCD-1234`), `--bt-font-size-34`, `--bt-font-family-mono`, caixa `--bt-color-surface-soft` de 72 px (a mesma altura enquanto gera, para nada pular). Embaixo, "Vale até HH:MM" (hora fixa, sem contagem regressiva). Código que deixou de valer sai da tela junto com o passo a passo: fica o aviso e "Gerar outro código" vira o botão principal.
 - O caminho por número entra só com opacidade, na ficha `fade` (`--bt-motion-fade`, `--bt-ease-out`); a volta ao QR é instantânea. Com animações reduzidas a entrada também é instantânea (regra global dos tokens).
+
+## Ligações (`ui/call-history.tsx`)
+- Entra pelo telefone no cabeçalho da lista e desliza sobre ela, como o painel "Nova conversa"; fica aberta enquanto a conversa é lida ao lado. Esc fecha só com o foco no painel.
+- Filtro Todas/Perdidas em controle segmentado. Linha: avatar, nome, ícone de direção com o tipo e a duração, quando à direita e botão de ligar (mesmas regras do cabeçalho). Perdida em `--bt-color-danger`.

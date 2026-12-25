@@ -37,6 +37,17 @@ Fonte única para as tarefas 2, 3 e 4. Mudou aqui, muda nas três.
 | `POST /api/calls/:id/hangup` | — | `Call` (`ended`) |
 | `POST /api/calls/:id/mute` | `{ "muted": bool }` | `Call` |
 | `POST /api/calls/device` | `{ "id": string \| null }` | `{ "device": id \| null }` |
+| `GET /api/calls/history?missed=1&before=<cursor>` | — | `{ "items": [Item], "next": cursor \| null }`, 50 por página, mais recentes primeiro |
+
+- `Item`: `chatJid`, `id` (mensagem da ligação), `at`, `name`, `isGroup`, `direction` (`in` | `out`), `missed` (recebida e não atendida), `outcome` (`connected`, `missed`, `rejected`…; `null` em registro antigo), `video`, `seconds` (ou `null`).
+- O histórico lê só o banco: vale com o WhatsApp desligado. A vista "Ligações" depende só desta rota (404 = sem botão). A consulta é `Store::list_calls`.
 
 - WhatsApp desconectado: rotas de ação dão 503, como as de envio.
 - A interface descobre o recurso por `GET /api/calls`: 404 (Node/Electron) ou `supported: false` = sem botão Ligar e sem faixa.
+
+## Apertar para falar (só interface; `ui/ptt.ts`)
+- Preferência `prefs.pushToTalk`: `{ "enabled": false, "key": "Space" }` (`key` = `KeyboardEvent.code`; `Escape` e `Tab` não valem). Ausente no Node: a seção Chamadas não aparece.
+- Ligada: a interface pede `mute` com `muted: true` já em `calling`/`connecting` e de novo ao virar `active`; a tecla abre (`false`) e soltar, perder o foco ou ocultar a janela fecha. Tocando (`ringing`) não há pedido. Atendendo (`connecting` sem mídia ainda) o servidor guarda o pedido e o aplica ao anexar.
+- Com o foco num campo de texto só vale tecla que não digita nem edita (F1–F12, Ctrl, Alt, Shift, Windows, Caps Lock); com as demais a faixa diz "Clique fora do campo para falar". Os pedidos saem um de cada vez (só o mais novo); falha ao fechar tenta 3 vezes.
+- "Mudo" vira trava manual: ligado, a tecla não abre. Desligar a preferência no meio da chamada deixa o microfone como está; ligar com o mudo já ligado mantém a trava.
+

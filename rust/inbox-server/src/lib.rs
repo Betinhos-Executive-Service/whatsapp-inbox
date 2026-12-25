@@ -294,4 +294,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(missing.is_empty(), "rotas do contrato que o servidor Rust não atende: {missing:?}");
     }
+
+    /// Histórico de ligações: lê o banco mesmo com o WhatsApp desligado.
+    #[tokio::test]
+    async fn historico_de_ligacoes_pela_rota() {
+        let dir = std::env::temp_dir().join(format!("inbox-historico-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = inbox_core::Store::open(dir.join("inbox.db").to_str().unwrap()).unwrap();
+        let jid = "5521900000001@s.whatsapp.net";
+        for (id, at, text) in [("feita", 1000, "Chamada de voz · 9 s"), ("perdida", 2000, "Chamada de voz perdida")] {
+            let msg = inbox_core::inputs::IncomingMessage {
+                chat_jid: jid.into(), id: id.into(), at, text: text.into(), kind: "call".into(), raw_jid: jid.into(), from_me: id == "feita", ..Default::default()
+            };
+            store.add_message(&msg, true).unwrap();
+        }
+        drop(store);
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None };
+        let running = start(cfg).await.unwrap();
+        let ids = async |path: &str| {
+            let (status, body) = call(running.port, "GET", path).await;
+            assert_eq!(status, 200, "{body}");
+            let page: serde_json::Value = serde_json::from_str(&body).unwrap();
+            page["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(ids("/api/calls/history").await, ["perdida", "feita"]);
+        assert_eq!(ids("/api/calls/history?missed=1").await, ["perdida"]);
+        assert_eq!(ids("/api/calls/history?before=2000:2").await, ["feita"]);
+        assert_eq!(call(running.port, "GET", "/api/calls/history?before=ontem").await.0, 400);
+        running.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

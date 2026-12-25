@@ -98,6 +98,8 @@ create index if not exists ai_usage_chat on ai_usage(chat_jid);
 -- (chat_jid, at) crescente lido de trás para frente dá "at desc, rowid desc" sem ordenar.
 create index if not exists messages_chat_at_asc on messages(chat_jid, at);
 drop index if exists messages_chat_at;
+-- Histórico de ligações de todas as conversas sem varrer as mensagens.
+create index if not exists messages_calls on messages(at) where kind = 'call';
 create index if not exists ai_usage_chat_totals on ai_usage(chat_jid, input_tokens, output_tokens, cost_usd);
 create table if not exists reactions (
   chat_jid text not null references chats(jid) on delete cascade on update cascade,

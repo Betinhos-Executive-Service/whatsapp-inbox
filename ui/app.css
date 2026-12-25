@@ -1867,6 +1867,17 @@ kbd {
 }
 @media (hover: none) { .contacts-panel__edit { opacity: 1; } }
 
+/* ---- ligações: painel sobre a lista, como o de contatos */
+.call-history__filter { padding: var(--bt-space-2) var(--bt-space-3); }
+.call-history__item { display: flex; align-items: center; gap: var(--bt-space-1); border-radius: var(--bt-radius-md); content-visibility: auto; contain-intrinsic-size: auto 52px; }
+.call-history__meta { display: flex; align-items: center; gap: var(--bt-space-1); font-size: var(--bt-font-size-12); color: var(--bt-color-text-secondary); font-variant-numeric: tabular-nums; }
+.call-history__meta > svg { flex: 0 0 auto; }
+.call-history__meta--missed { color: var(--bt-color-danger); }
+.call-history__when { margin-left: auto; flex: 0 0 auto; font-size: var(--bt-font-size-12); color: var(--bt-color-text-secondary); font-variant-numeric: tabular-nums; }
+.call-history__empty { justify-content: center; }
+.call-history__item > .call-icon-btn { margin-right: var(--bt-space-1); }
+@media (hover: hover) and (pointer: fine) { .call-history__item:hover { background-color: var(--bt-color-surface-soft); } }
+
 /* ---- formulário de contato */
 .contact-form__delete { margin-right: auto; }
 .contact-form__existing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bt-space-1); margin: 0; }
@@ -1983,6 +1994,10 @@ body:has(.app--call) .toast { top: auto; bottom: 0; transform-origin: 50% 0; }
 .call-bar__timer { font-variant-numeric: tabular-nums; font-size: var(--bt-font-size-12); opacity: .75; animation: motion-rise-in var(--bt-motion-fast) var(--bt-spring-fast); }
 /* Botão é inline-block: sem isto, nome longo é cortado seco em vez de reticências. */
 .call-bar__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: var(--bt-font-weight-extrabold); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+/* Apertar para falar: estado do microfone. Sem transição, é resposta a tecla. */
+.call-bar__talk { display: inline-flex; align-items: center; gap: var(--bt-space-1); flex: 0 1 auto; min-width: 0; height: 24px; padding: 0 var(--bt-space-2-5); border: var(--bt-border-width-default) solid rgba(255, 255, 255, .3); border-radius: var(--bt-radius-full); font-size: var(--bt-font-size-12); font-weight: var(--bt-font-weight-bold); white-space: nowrap; overflow: hidden; }
+.call-bar__talk--on { background-color: var(--bt-color-success); border-color: var(--bt-color-success); color: var(--bt-color-white); }
+:root[data-theme='dark'] .call-bar__talk--on { color: #0b1220; }
 .call-bar__name:focus-visible, .call-pill:focus-visible, .call-icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bt-focus-border); }
 .call-bar__error { animation: motion-fade-in var(--bt-motion-fade) var(--bt-ease-out); flex: 0 1 auto; min-width: 0; font-size: var(--bt-font-size-12); font-weight: var(--bt-font-weight-bold); color: var(--bt-color-danger); }
 .call-bar--live .call-bar__error, .call-bar--ended .call-bar__error { color: #ffb3bf; }

@@ -190,3 +190,30 @@ pub struct Reminder {
     pub text: String,
     pub fired_at: Option<i64>,
 }
+
+/// Uma linha do histórico de ligações (`GET /api/calls/history`).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CallHistoryItem {
+    pub chat_jid: String,
+    /// Id da mensagem da ligação na conversa.
+    pub id: String,
+    pub at: i64,
+    pub name: String,
+    pub is_group: bool,
+    /// `in` | `out`.
+    pub direction: &'static str,
+    /// Recebida e não atendida.
+    pub missed: bool,
+    /// `missed`, `rejected`, `connected`…; `None` em registro antigo.
+    pub outcome: Option<String>,
+    pub video: bool,
+    pub seconds: Option<i64>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct CallHistoryPage {
+    pub items: Vec<CallHistoryItem>,
+    /// Cursor da próxima página; `None` no fim.
+    pub next: Option<String>,
+}
