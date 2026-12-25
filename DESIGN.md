@@ -67,3 +67,10 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Durante uma chamada feita ou atendida o app não bloqueia: aviso "Encerre a chamada antes de bloquear o app.", para o Encerrar nunca sumir com o microfone aberto. Chamada recebida com o app bloqueado: só o aviso do sistema, sem nome.
 - A tela de bloqueio tem só o campo, o erro ou a espera e o botão Desbloquear: não há recuperação de senha. Como tirar a senha (remover o `app-lock.json`) fica em um aviso sempre visível em Configurações → Bloqueio do app.
 - Configurações: formulário de senha com até 360 px, dentro da própria seção; cada ação vale na hora, sem o "Salvar alterações".
+
+## Conversas trancadas (`ui/locked.tsx`)
+- Entrada "Trancadas" no topo da lista, no estilo de "Arquivadas", sem contagem: aparece assim que há um código definido, mesmo sem conversa trancada, para não revelar se existe alguma. Some durante a busca.
+- A pasta desliza por cima da lista com a moldura do painel de contatos e usa as mesmas linhas e o mesmo menu da lista. Ela só aparece com a lista pronta e sai da tela na hora; se o servidor não confirmar, um aviso de erro fica à vista enquanto a tela tenta de novo e termina com "Tentar de novo". Seta e Esc fecham (com uma conversa aberta e o foco fora da pasta, o Esc é da conversa), e o foco volta para "Trancadas"; abrir conversa de fora, Ctrl+K, recarregar ou bloquear o app também. Fechar tira da tela a conversa trancada aberta.
+- Código: `FormModal`, sem confirmação de descarte. Errado: erro no campo e a espera no botão, como na tela de bloqueio.
+- Conversa trancada não mostra nenhum botão de IA (classificar, sugerir, traduzir, transcrever, resumo, perfil).
+- Avisos de trancar e destrancar não dizem o nome da conversa.

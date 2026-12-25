@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use accounts::{Account, MAX_ACCOUNTS, Registry};
+use inbox_server::chat_lock::{self, ChatLock};
 use inbox_server::lock::{self, AppLock};
 use inbox_server::{Config, Running, app::Shared};
 use serde_json::{Value, json};
@@ -72,6 +73,8 @@ struct Ctx {
     registry: Mutex<Registry>,
     /// Bloqueio por senha: um só para a janela inteira, com o arquivo na pasta do app (fora das contas).
     lock: Arc<AppLock>,
+    /// Código das conversas trancadas, ao lado do arquivo do bloqueio.
+    chat_lock: Arc<ChatLock>,
     /// Uma gravação do `mcp.json` por vez: as contas sobem em paralelo.
     mcp_write: Mutex<()>,
     /// Uma prévia de câmera por vez no app inteiro, não uma por conta.
@@ -501,6 +504,7 @@ async fn start_instance(app: AppHandle, account: Account) {
         audio: Some(std::sync::Arc::new(inbox_audio::DeviceAudio::new())),
         camera: Some(c.camera.clone()),
         lock: Some(c.lock.clone()),
+        chat_lock: Some(c.chat_lock.clone()),
     };
     let mut started = inbox_server::start(cfg.clone()).await;
     // Qualquer falha na porta escolhida (ocupada, ou reservada pelo Windows/Hyper-V) cai para outra.
@@ -625,7 +629,7 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
                 });
             }
         }
-        "reminder" => remind(app, id, &v["chat"], &v["reminder"]),
+        "reminder" if v["chat"]["locked"] != true => remind(app, id, &v["chat"], &v["reminder"]),
         "connection" => {
             let was = {
                 let mut insts = c.insts.lock().unwrap();
@@ -644,6 +648,15 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
                 emit(app, id, "app:link", &Value::Null);
             }
             push_rail(app);
+        }
+        "chat-hidden" => {
+            clear_chat(app, id, v["jid"].as_str().unwrap_or(""));
+            let id = id.to_string();
+            tauri::async_runtime::spawn_blocking(move || {
+                // Todos os da conta: os de lembrete e de falha não se acham pela conversa, e os de antes de reabrir o app ninguém contou.
+                toast::remove(&id, None);
+                let _ = std::fs::remove_dir_all(media_dir(&id));
+            });
         }
         // Conversa lida (por aqui ou em outro aparelho): some o toast e a contagem recomeça.
         "chat" if v["unread"] == 0 => clear_chat(app, id, v["jid"].as_str().unwrap_or("")),
@@ -887,6 +900,11 @@ fn prefs_of(c: &Ctx, id: &str) -> Option<Value> {
     Some(Value::Object(inbox_server::prefs::read(&state.store)))
 }
 
+/// Arquivos copiados ou abertos fora do app; trancar uma conversa apaga a pasta da conta.
+fn media_dir(id: &str) -> PathBuf {
+    std::env::temp_dir().join(PRODUCT).join(id)
+}
+
 fn clear_chat(app: &AppHandle, id: &str, jid: &str) {
     let c = ctx(app);
     let key = format!("{id}:{jid}");
@@ -931,6 +949,8 @@ fn post_json_within(origin: &str, path: &str, body: &Value, timeout: Duration) -
 fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: String) {
     let c = ctx(app);
     let (app2, id2, jid) = (app.clone(), id.to_string(), chat["jid"].as_str().unwrap_or("").to_string());
+    // Um por falha: o texto que não foi enviado não some com a falha seguinte.
+    let tag = format!("falha:{jid}:{}", now_ms());
     let t = toast::Toast {
         title: with_account(&c, id, title),
         body: detail.chars().take(180).collect(),
@@ -939,8 +959,7 @@ fn failure(app: &AppHandle, id: &str, chat: &Value, title: String, detail: Strin
         urgent: false,
         mark_read: false,
         reply: false,
-        // Um por falha: o texto que não foi enviado não some com a falha seguinte.
-        chat: Some((id.to_string(), format!("falha:{jid}:{}", now_ms()))),
+        chat: Some((id.to_string(), tag)),
         replace: None,
         call: false,
     };
@@ -1111,6 +1130,11 @@ fn on_call(app: &AppHandle, id: &str, call: &Value) {
             let account = id.to_string();
             tauri::async_runtime::spawn_blocking(move || toast::close_call(&account, &call_id, n));
         }
+        return;
+    }
+    // Conversa trancada não avisa, nem com a pasta aberta: a chamada aparece só na faixa do app.
+    let server = c.insts.lock().unwrap().get(id).and_then(|i| i.state.clone());
+    if server.is_none_or(|s| s.store.is_locked(call["chatJid"].as_str().unwrap_or("")).unwrap_or(true)) {
         return;
     }
     let Some(prefs) = prefs_of(&c, id) else { return };
@@ -1519,7 +1543,7 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
     let (origin, temp) = {
         let insts = c.insts.lock().unwrap();
         let Some(i) = insts.get(&id) else { return Err("Origem não autorizada.".into()) };
-        (i.origin.clone(), std::env::temp_dir().join(PRODUCT).join(&id))
+        (i.origin.clone(), media_dir(&id))
     };
     let updates = c.updates.get().cloned();
     let blocking = |f: Box<dyn FnOnce() -> Result<Value, String> + Send>| async move { tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())? };
@@ -1720,6 +1744,8 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
                 let _ = w.hide();
             }
             layout(&app2);
+            let states: Vec<Shared> = c.insts.lock().unwrap().values().filter_map(|i| i.state.clone()).collect();
+            states.iter().for_each(|s| s.close_folder());
             if !c.tray_hint.swap(true, Ordering::SeqCst) {
                 let t = toast::Toast {
                     title: PRODUCT.into(),
@@ -1811,6 +1837,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         wa_disabled: std::env::var("WA_DISABLED").as_deref() == Ok("1"),
         registry: Mutex::new(registry.clone()),
         lock,
+        chat_lock: ChatLock::open(user_data.join(chat_lock::FILE), platform::sleep_aware_clock()),
         mcp_write: Mutex::new(()),
         camera: inbox_server::camera::Preview::new(Arc::new(inbox_camera::DeviceCamera), inbox_server::camera::PREVIEW_LIMIT, inbox_server::camera::PREVIEW_IDLE),
         insts: Mutex::new(HashMap::new()),

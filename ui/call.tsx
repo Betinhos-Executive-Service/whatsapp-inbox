@@ -68,7 +68,9 @@ export function useCalls(pushToTalk?: PushToTalk): CallController {
   };
 
   // Aplica o `Call` recebido (evento ou resposta de ação) e agenda o fim da faixa depois de `ended`.
-  const apply = useCallback((incoming: Call) => {
+  const apply = useCallback((incoming: Call | null) => {
+    // Chamada de conversa trancada, com a pasta já fechada.
+    if (!incoming) return clearCall();
     const next = applyCallEvent(callRef.current, incoming);
     if (next === callRef.current) return;
     callRef.current = next;
@@ -108,7 +110,7 @@ export function useCalls(pushToTalk?: PushToTalk): CallController {
   }, [apply]);
 
   // Botões ficam desabilitados enquanto a requisição corre; erro HTTP vira aviso na própria faixa.
-  const act = useCallback(async (run: () => Promise<Call>) => {
+  const act = useCallback(async (run: () => Promise<Call | null>) => {
     setBusy(true);
     setError(null);
     try {

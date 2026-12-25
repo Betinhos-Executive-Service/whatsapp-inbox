@@ -883,9 +883,7 @@ impl Inner {
                 self.core.apply_contact(&s(&c.jid), a.lid_jid.as_deref(), a.pn_jid.as_deref(), name, None, false)?;
             }
             Event::ContactNumberChanged(c) => {
-                if let Some(lid) = &c.new_lid {
-                    self.core.learn_lid(&normalized(&s(lid)), &normalized(&s(&c.new_jid)))?;
-                }
+                self.core.number_changed(&normalized(&s(&c.old_jid)), &normalized(&s(&c.new_jid)), c.new_lid.as_ref().map(|lid| normalized(&s(lid))).as_deref())?;
             }
             Event::GroupUpdate(g) => self.on_group_update(g)?,
             Event::IncomingCall(c) => {

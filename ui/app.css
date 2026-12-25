@@ -1884,6 +1884,11 @@ kbd {
 .call-history__item > .call-icon-btn { margin-right: var(--bt-space-1); }
 @media (hover: hover) and (pointer: fine) { .call-history__item:hover { background-color: var(--bt-color-surface-soft); } }
 
+/* ---- conversas trancadas: a pasta usa a moldura do painel de contatos com as linhas da lista */
+.locked-folder__list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+/* Trancada não usa IA. */
+.chat-pane[data-locked] :is(.classify__ai-button, .classify__ai--error, .translation__action, .transcript-bar [data-ai], .recording__ai, .notes__section--ai, .profile__section--persona) { display: none; }
+
 /* ---- formulário de contato */
 .contact-form__delete { margin-right: auto; }
 .contact-form__existing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bt-space-1); margin: 0; }

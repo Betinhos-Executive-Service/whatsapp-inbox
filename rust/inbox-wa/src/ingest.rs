@@ -235,9 +235,23 @@ impl Core {
             return Ok(());
         }
         if let Some(merged) = self.store.map_lid(lid, pn)? {
+            // Trancada, a conversa que a tela listava pelo LID (ou pelo número) some sem evento próprio.
+            let locked = merged.locked;
             self.emit(WaEvent::Chat(Box::new(merged)));
+            if locked {
+                self.emit(WaEvent::Reload);
+            }
         }
         Ok(())
+    }
+
+    /// O contato trocou de número: trancado no antigo, trancado no novo, mesmo sem o LID que liga os dois.
+    pub fn number_changed(&self, old: &str, new: &str, lid: Option<&str>) -> Result<()> {
+        if self.store.is_locked(old)? && !self.store.is_locked(new)? {
+            self.store.set_locked(new, true)?;
+            self.emit(WaEvent::Reload);
+        }
+        lid.map_or(Ok(()), |lid| self.learn_lid(lid, new))
     }
 
     /// Outro número no QR = outra caixa de entrada: as conversas do número anterior saem.
@@ -1037,6 +1051,39 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::open(dir.join("t.db").to_str().unwrap()).unwrap();
         (Core::new(Arc::new(store), broadcast::channel(16).0), dir)
+    }
+
+    #[test]
+    fn fusao_com_trancada_manda_recarregar_a_lista() {
+        for (locked, reloads) in [(true, true), (false, false)] {
+            let core = core(&format!("fusao-{locked}"));
+            let lid = "77@lid";
+            for jid in [lid, JID] {
+                core.store.ensure_chat(jid, &ChatInit::default()).unwrap();
+            }
+            core.store.set_locked(lid, locked).unwrap();
+            let mut events = core.events.subscribe();
+            core.learn_lid(lid, JID).unwrap();
+            let seen: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+            assert_eq!(seen.iter().any(|e| matches!(e, WaEvent::Reload)), reloads);
+        }
+    }
+
+    #[test]
+    fn trancado_que_troca_de_numero_continua_trancado() {
+        let new = "5512999990009@s.whatsapp.net";
+        for lid in [None, Some("77@lid")] {
+            let core = core(&format!("troca-{}", lid.is_some()));
+            core.store.ensure_chat(JID, &ChatInit::default()).unwrap();
+            core.store.set_locked(JID, true).unwrap();
+            let mut events = core.events.subscribe();
+            core.number_changed(JID, new, lid).unwrap();
+            assert!(core.store.is_locked(new).unwrap() && core.store.is_locked(JID).unwrap());
+            assert!(matches!(events.try_recv(), Ok(WaEvent::Reload)));
+            // Quem não está trancado não passa a estar.
+            core.number_changed("5512999990010@s.whatsapp.net", "5512999990011@s.whatsapp.net", None).unwrap();
+            assert!(!core.store.is_locked("5512999990011@s.whatsapp.net").unwrap());
+        }
     }
 
     fn notice_text(core: &Core, chat: &str, id: &str) -> Option<(String, String)> {

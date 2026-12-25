@@ -21,7 +21,7 @@ use crate::ai::AiCall;
 use crate::app::Shared;
 use crate::export::{content_disposition, encode_uri_component};
 use crate::http::{ApiResult, HttpError, json, json_status, raw_json};
-use crate::media::{album_kind, download_name, served_type};
+use crate::media::{album_kind, download_name, opens_inline, served_type};
 use crate::schemas as sc;
 
 /// Limite de anexo enviado pelo app (o JSON leva base64, ~33% maior).
@@ -198,6 +198,10 @@ async fn ai(ctx: &Ctx, name: &'static str, jid: Option<&str>, id: Option<&str>, 
     crate::ai::handle(&ctx.app, ai_call(name, jid, id, body, ctx)).await
 }
 
+pub fn no_chat() -> HttpError {
+    HttpError::new(404, "Conversa não encontrada.")
+}
+
 fn state_json(app: &Shared) -> ApiResult {
     json(&app.public_state())
 }
@@ -228,7 +232,23 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     let action = chat_match.as_ref().map(|(_, a)| a.clone()).unwrap_or_default();
 
     if path == "/api/events" && get {
-        return Ok(crate::http::events(&app, ctx.q("only") == Some("lock")));
+        return Ok(crate::http::events(&app, ctx.q("only") == Some("lock"), ctx.from_mcp()));
+    }
+    // Conversa trancada não existe para quem não pode vê-la. Todo caminho com o jid passa por aqui; as rotas que o
+    // recebem no corpo conferem `hides` cada uma.
+    if let ["api", kind @ ("chats" | "media" | "transcribe" | "translations" | "chat-language" | "profile" | "photo" | "contacts"), x, ..] = segs.as_slice() {
+        let target = decode(x)?;
+        // Nestas, a conversa que não existe responde como a trancada também para a tela, antes de baixar ou perguntar qualquer coisa ao WhatsApp.
+        let needs_chat = matches!(*kind, "media" | "transcribe" | "translations" | "chat-language");
+        // A foto trancada responde como a de quem não tem foto, na própria rota; `contacts/check` não leva jid.
+        if *kind != "photo" && path != "/api/contacts/check" && (ctx.missing(&target)? || (needs_chat && !app.store.has_chat(&target)?)) {
+            return Err(no_chat());
+        }
+    }
+    if let ["api", "locked", rest @ ..] = segs.as_slice() {
+        if rest.len() <= 1 {
+            return crate::chat_lock::handle(ctx, rest.first().unwrap_or(&"")).await;
+        }
     }
     if path == "/api/lock" && get {
         return json(&app.lock.status());
@@ -237,7 +257,7 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         return crate::lock::act(ctx, action).await;
     }
     if path == "/api/calls" && get {
-        return json(&crate::calls::info(&app));
+        return json(&crate::calls::info(ctx));
     }
     if path == "/api/calls/cameras" && get {
         return crate::camera::list(&app, &ctx.headers).await;
@@ -287,7 +307,15 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     }
     if path == "/api/open-chat" && post {
         let v = ctx.body().await?;
-        return json(&actions::open_chat(&app, sc::open_chat(&v)?).await?);
+        let asked = sc::open_chat(&v)?;
+        if ctx.from_mcp() && matches!(asked, sc::OpenChat::Jid(_)) {
+            return Err(HttpError::new(400, "Informe o telefone."));
+        }
+        let target = actions::open_target(&app, asked).await?;
+        if ctx.hides(&target)? {
+            return Err(actions::no_whatsapp());
+        }
+        return json(&actions::show_chat(&app, &target)?);
     }
     if path == "/api/contacts" && get {
         return json(&blk(&app, |s| s.list_contacts()).await?);
@@ -295,14 +323,14 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     if path == "/api/contacts" && post {
         let v = ctx.body().await?;
         let c = sc::contact(&v)?;
-        return json(&actions::save_contact(&app, &c.phone, &c.first_name, c.last_name.as_deref()).await?);
+        return json(&actions::save_contact(ctx, &c.phone, &c.first_name, c.last_name.as_deref()).await?);
     }
     if path == "/api/contacts/check" && get {
         let phone = ctx.q("phone").map(|p| js_trim(p).to_string()).unwrap_or_default();
         if phone.is_empty() {
             return Err(HttpError::new(400, "Informe o número."));
         }
-        return json(&actions::check_contact(&app, &phone).await?);
+        return json(&actions::check_contact(ctx, &phone).await?);
     }
     if let ["api", "contacts", x] = segs.as_slice() {
         if !x.is_empty() && m == "DELETE" {
@@ -328,7 +356,7 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         if !x.is_empty() {
             let draft_jid = decode(x)?;
             if !app.store.has_chat(&draft_jid)? {
-                return Err(HttpError::new(404, "Conversa não encontrada."));
+                return Err(no_chat());
             }
             let Some(draft) = app.store.get_pending_draft(&draft_jid)? else {
                 return Err(HttpError::new(404, "Não há rascunho pendente nesta conversa."));
@@ -336,11 +364,10 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             if *which == "media" && get {
                 let Some(media) = draft.media else { return Err(HttpError::new(404, "O rascunho não tem anexo.")) };
                 let mut res = Response::new(Body::from(media.body.clone()));
-                header(&mut res, header::CONTENT_TYPE, &served_type(&media.mimetype, Some(&media.file_name)));
-                header(&mut res, header::CONTENT_DISPOSITION, &format!("inline; filename*=UTF-8''{}", encode_uri_component(&download_name(&media.mimetype, Some(&media.file_name)))));
+                let served = served_type(&media.mimetype, Some(&media.file_name));
+                file_headers(&mut res, &served, &download_name(&media.mimetype, Some(&media.file_name)), false);
                 header(&mut res, header::CONTENT_LENGTH, &media.body.len().to_string());
                 header(&mut res, header::CACHE_CONTROL, "no-store");
-                header(&mut res, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
                 return Ok(res);
             }
             if *which == "send" && post {
@@ -366,7 +393,7 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
 
     if let Some(jid) = &jid {
         if !app.store.has_chat(jid)? {
-            return Err(HttpError::new(404, "Conversa não encontrada."));
+            return Err(no_chat());
         }
         if let Some(res) = chat_route(ctx, jid, &action).await? {
             return Ok(res);
@@ -384,16 +411,25 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
                 connected(&app)?;
                 return json(&app.wa.profile(&target).await?);
             }
-            let bytes = if ctx.has("full") { app.photos.full(&target).await } else { app.photos.thumb(&target).await };
+            let missing = ctx.missing(&target)?;
+            // Trancada vista com a pasta aberta fica fora do cache do navegador, que a entregaria depois de fechada.
+            let cache = if !missing && app.store.is_locked(&target)? { "no-store" } else { "private, max-age=3600" };
+            let bytes = if missing {
+                None
+            } else if ctx.has("full") {
+                app.photos.full(&target).await
+            } else {
+                app.photos.thumb(&target).await
+            };
             let Some(bytes) = bytes else {
                 // Sem foto: a tela mostra as iniciais. Cache curto para não perguntar a cada rolagem.
                 let mut res = empty(404);
-                header(&mut res, header::CACHE_CONTROL, "private, max-age=3600");
+                header(&mut res, header::CACHE_CONTROL, cache);
                 return Ok(res);
             };
             let mut res = Response::new(Body::from(Bytes::from(bytes.as_ref().clone())));
             header(&mut res, header::CONTENT_TYPE, "image/jpeg");
-            header(&mut res, header::CACHE_CONTROL, "private, max-age=3600");
+            header(&mut res, header::CACHE_CONTROL, cache);
             header(&mut res, header::CONTENT_LENGTH, &bytes.len().to_string());
             return Ok(res);
         }
@@ -473,6 +509,11 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     }
     if path == "/api/translate" && post {
         let v = ctx.body().await?;
+        if let Some(jid) = v["jid"].as_str()
+            && ctx.missing(jid)?
+        {
+            return Err(no_chat());
+        }
         return ai(ctx, "translate", None, None, v).await;
     }
     if let ["api", "transcribe", a, b, "summary"] = segs.as_slice() {
@@ -503,6 +544,13 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && (rest.is_empty() || done) && ((done && post) || (!done && m == "DELETE")) {
             ctx.body().await?;
             let id = n.parse::<i64>().unwrap_or(i64::MAX);
+            let hidden = match app.store.reminder_chat(id)? {
+                Some(jid) => ctx.hides(&jid)?,
+                None => false,
+            };
+            if hidden {
+                return Err(HttpError::new(404, "Lembrete não encontrado."));
+            }
             let Some(chat_jid) = app.store.finish_reminder(id, if done { "done" } else { "delete" }, None)? else {
                 return Err(HttpError::new(404, "Lembrete não encontrado."));
             };
@@ -578,10 +626,16 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         return state_json(&app);
     }
     if path == "/api/send-log" && get {
-        return json(&json!({ "file": app.delivery.file.to_string_lossy(), "lines": app.delivery.tail(200) }));
+        let mut lines = app.delivery.tail(200);
+        if ctx.locked_hidden() {
+            // A linha traz só o número da conversa, numa coluna própria.
+            let locked: Vec<String> = app.store.locked_jids()?.iter().map(|jid| format!("  {}  ", jid.split('@').next().unwrap_or_default())).collect();
+            lines.retain(|line| !locked.iter().any(|number| line.contains(number)));
+        }
+        return json(&json!({ "file": app.delivery.file.to_string_lossy(), "lines": lines }));
     }
     if path == "/api/backup" && get {
-        let body = actions::backup(&app).await?;
+        let body = actions::backup(&app, ctx.locked_hidden()).await?;
         let stamp = chrono_day(now_ms());
         let mut res = Response::new(Body::from(body));
         header(&mut res, header::CONTENT_TYPE, "application/vnd.sqlite3");
@@ -775,12 +829,13 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             app.wa.send_contacts(jid, &cards).await?;
             chat_json(&app, jid)
         }
+        ("/lock", "POST") => crate::chat_lock::set(ctx, jid).await,
         ("/call", "POST") => crate::calls::start(&app, jid).await,
         ("/send", "POST") => {
             let v = ctx.body().await?;
             let s = sc::send(&v)?;
             if let Some(q) = &s.quoted_id {
-                if app.store.message_key(s.quoted_chat.as_deref().unwrap_or(jid), q)?.is_none() {
+                if ctx.hides(s.quoted_chat.as_deref().unwrap_or(jid))? || app.store.message_key(s.quoted_chat.as_deref().unwrap_or(jid), q)?.is_none() {
                     return Err(HttpError::new(404, "A mensagem respondida não está mais salva."));
                 }
             }
@@ -810,6 +865,9 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
         ("/sticker", "POST") => {
             let v = ctx.body().await?;
             let (from_chat, from_id) = sc::sticker(&v)?;
+            if ctx.missing(&from_chat)? {
+                return Err(no_chat());
+            }
             actions::send_sticker(&app, jid, &from_chat, &from_id).await?;
             chat_json(&app, jid)
         }
@@ -944,6 +1002,9 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             let id = sc::id_field(&v)?;
             connected(&app)?;
             let target = app.wa.accept_invite(jid, &id).await?;
+            if ctx.hides(&target)? {
+                return Err(no_chat());
+            }
             json(&actions::show_chat(&app, &target)?)
         }
         ("/delete", "POST") => {
@@ -969,7 +1030,7 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
         ("/forward", "POST") => {
             let v = ctx.body().await?;
             let (id, to) = sc::forward(&v)?;
-            if !app.store.has_chat(&to)? {
+            if ctx.hides(&to)? || !app.store.has_chat(&to)? {
                 return Err(HttpError::new(404, "Conversa de destino não encontrada."));
             }
             if app.store.get_message(jid, &id)?.is_none() {
@@ -1049,20 +1110,32 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
 
 // ---- mídia com Range
 
+/// Cabeçalhos de um arquivo que veio de fora (anexo recebido, anexo de rascunho): o que o navegador abriria
+/// como página sai como download. `sandbox` é a segunda barreira: aberto mesmo assim, não roda script. O PDF
+/// fica sem ela porque o visualizador do Chromium não abre em página isolada.
+fn file_headers(res: &mut Response, served: &str, name: &str, download: bool) {
+    let inline = opens_inline(served);
+    header(res, header::CONTENT_TYPE, served);
+    header(res, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if served != "application/pdf" {
+        header(res, header::CONTENT_SECURITY_POLICY, "sandbox");
+    }
+    let how = if download || !inline { "attachment" } else { "inline" };
+    header(res, header::CONTENT_DISPOSITION, &format!("{how}; filename*=UTF-8''{}", encode_uri_component(name)));
+}
+
 async fn media(ctx: &Ctx, jid: &str, id: &str) -> ApiResult {
     let file = actions::read_media(&ctx.app, jid, id, true)
         .await
         .map_err(|e| HttpError::new(502, format!("Não foi possível baixar a mídia. Ela pode ter expirado no WhatsApp. ({e})")))?;
     let size = tokio::fs::metadata(&file.file).await.map_err(anyhow::Error::from)?.len();
     let served = served_type(&file.mimetype, file.file_name.as_deref());
+    let locked = ctx.app.store.is_locked(jid)?;
     let base = |res: &mut Response| {
-        header(res, header::CONTENT_TYPE, &served);
-        header(res, header::CACHE_CONTROL, "private, max-age=31536000, immutable");
+        file_headers(res, &served, &download_name(&file.mimetype, file.file_name.as_deref()), ctx.has("download"));
+        // Fora do cache do navegador, que a entregaria com a pasta já fechada.
+        header(res, header::CACHE_CONTROL, if locked { "no-store" } else { "private, max-age=31536000, immutable" });
         header(res, header::ACCEPT_RANGES, "bytes");
-        header(res, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
-        if ctx.has("download") {
-            header(res, header::CONTENT_DISPOSITION, &format!("attachment; filename*=UTF-8''{}", encode_uri_component(&download_name(&file.mimetype, file.file_name.as_deref()))));
-        }
     };
     // `^bytes=(\d*)-(\d*)$` com ao menos um número
     let range = ctx.headers.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("bytes=")).and_then(|v| v.split_once('-')).filter(|(a, b)| {

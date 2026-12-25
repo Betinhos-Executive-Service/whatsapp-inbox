@@ -41,7 +41,7 @@ pub async fn open(State(app): State<Shared>, headers: HeaderMap, ws: Result<WebS
     if let Some(e) = refusal(&app, &headers) {
         return e.into_response();
     }
-    let Some(frames) = app.wa.call_video().filter(|_| app.store.video_calls()) else {
+    let Some(frames) = app.wa.call_video().filter(|_| app.store.video_calls() && !app.call_video_hidden()) else {
         return HttpError::new(409, "Não há vídeo para mostrar.").into_response();
     };
     match ws {
@@ -53,8 +53,9 @@ pub async fn open(State(app): State<Shared>, headers: HeaderMap, ws: Result<WebS
     }
 }
 
-/// Até as imagens acabarem (fim da chamada, câmera que para), o app ser bloqueado, a página sair ou, com
-/// `idle`, ela passar esse tempo sem pedir quadro. Quem chama fecha o WebSocket.
+/// Até as imagens acabarem (fim da chamada, câmera que para), o app ser bloqueado, a pasta de trancadas fechar
+/// com a chamada sendo de uma delas, a página sair ou, com `idle`, ela passar esse tempo sem pedir quadro. Quem
+/// chama fecha o WebSocket.
 pub(crate) async fn stream(app: &Shared, socket: &mut WebSocket, mut frames: Frames, idle: Option<Duration>) {
     let mut lock = app.lock.changes();
     let mut end = frames.clone();
@@ -83,7 +84,7 @@ pub(crate) async fn stream(app: &Shared, socket: &mut WebSocket, mut frames: Fra
                 if let (Some(frame), Some(width)) = (frame, asked.take()) {
                     // Reduzir 720p custa alguns ms: fora das threads do tokio.
                     let Ok(bytes) = tokio::task::spawn_blocking(move || encode(&frame, width)).await else { break };
-                    if app.lock.locked() || !send(socket, Message::Binary(bytes.into())).await {
+                    if app.lock.locked() || app.call_video_hidden() || !send(socket, Message::Binary(bytes.into())).await {
                         break;
                     }
                     since = Instant::now();

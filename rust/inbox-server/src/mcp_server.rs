@@ -795,7 +795,7 @@ fn run_tool(client: &Client, name: &str, a: &Map<String, Value>) -> Result<Tool,
             if file.mimetype.starts_with("image/") {
                 return Ok(Tool { content: vec![json!({ "type": "image", "data": B64.encode(&file.body), "mimeType": file.mimetype })], error: false });
             }
-            let dir = std::env::temp_dir().join("whatsapp-inbox-mcp").join(safe_id(&id));
+            let dir = media_dir().join(safe_id(&id));
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let base = file.file_name.as_deref().map(|n| n.rsplit(['/', '\\']).next().unwrap_or(n)).filter(|n| !n.is_empty()).unwrap_or("arquivo");
             let path = dir.join(safe_name(base));
@@ -981,6 +981,11 @@ fn group(client: &Client, jid: &str) -> Result<String, String> {
 }
 
 /// A mensagem alvo como aparece em ler_mensagens; 404 do app vira "Mensagem não encontrada".
+/// Cópias que `ler_midia` deixa para o Claude abrir; trancar uma conversa apaga a pasta.
+pub(crate) fn media_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("whatsapp-inbox-mcp")
+}
+
 fn target(client: &Client, jid: &str, id: &str) -> Result<String, String> {
     let info = client.message_info(jid, id)?;
     let chat = client.chat(jid)?;

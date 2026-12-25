@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowLeft,
   BellOff,
+  LockKeyhole,
   Pin,
   Ban,
   Check,
@@ -54,7 +55,7 @@ import { lazy, memo, Suspense, useCallback, useDeferredValue, useEffect, useLayo
 import { createRoot } from "react-dom/client";
 import { priorityLevel, priorityScore } from "./priority.ts";
 import { phoneDigits } from "./location.ts";
-import { mediaUrl, photoUrl, api, type OutgoingMedia, type AppState, type Chat, type ChatPatch, type Connection, type Message, type Participant, type Presence, type QuickReply, type SearchHit, type Status, type Priority } from "./api.ts";
+import { mediaUrl, photoUrl, api, type ApiError, type OutgoingMedia, type AppState, type Chat, type ChatPatch, type Connection, type LockedStatus, type Message, type Participant, type Presence, type QuickReply, type SearchHit, type Status, type Priority } from "./api.ts";
 import { ChatItemMenu, drafts, isMuted, useDraft, isSnoozed, MessageHits, ShortcutsDialog, untilLabel } from "./organize.tsx";
 import { Avatar, refreshAvatars } from "./avatar.tsx";
 import { mergeChats } from "./chat-list.ts";
@@ -92,7 +93,7 @@ import { ResizeHandle } from "./resize.tsx";
 import { ImageEditor } from "./image-editor/ImageEditor.tsx";
 import { canEditImage } from "./image-editor/model.ts";
 import { dragAutoScroll, hasFiles, tray, useFileDrag, useSpringLoad, useTrayCount } from "./file-drag.ts";
-import { AttachmentTray, canCopyFiles, canViewOnce, clock, copyMedia, copyMediaFiles, fileToOutgoing, MAX_ATTACHMENT, MediaView, PhotoViewer, RecordingBar, snapshotFile, toAttachment, useRecorder, viewMedia, warmCopy, type Attachment, AlbumView } from "./media.tsx";
+import { AttachmentTray, canCopyFiles, canViewOnce, clock, copyMedia, copyMediaFiles, fileToOutgoing, forgetAudio, MAX_ATTACHMENT, MediaView, PhotoViewer, RecordingBar, snapshotFile, toAttachment, useRecorder, viewMedia, warmCopy, type Attachment, AlbumView } from "./media.tsx";
 import { aiName, isAiReady, publishAi, useAiStatus, useUsdBrl } from "./ai-state.ts";
 import { fillQuickReply, quickQuery, QuickReplyMenu } from "./quick.tsx";
 import { convertEmoticon, EmojiButton, EmojiShortcutMenu, emojiQuery, insertAt, insertEmojiShortcut, rememberEmoji, searchEmoji, undoEmoticon, useEmojiData, type EmoticonSwap } from "./emoji.tsx";
@@ -111,13 +112,16 @@ import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from
 import { WaInline, WaLive, WaText } from "./wa-format.tsx";
 import { firstLink, toggleWa } from "./wa-text.ts";
 import { LinkCard } from "./link-preview.tsx";
-import { canTranslateNow, publishTranslateConfig, Translation, translateNow, useTranslateConfig } from "./translation.tsx";
-import { ChatPeek, PEEK_DELAY } from "./hover-preview.tsx";
+import { canTranslateNow, forgetTranslations, publishTranslateConfig, Translation, translateNow, useTranslateConfig } from "./translation.tsx";
+import { forgetContact } from "./contact-list.ts";
+import { forgetCrisp } from "./crisp-image.ts";
+import { ChatPeek, forgetPreview, PEEK_DELAY } from "./hover-preview.tsx";
 import { ContactCards, ContactForm, ContactPicker, ContactsPanel, type ContactTarget } from "./contacts.tsx";
 import { SelectionBar } from "./selection.tsx";
 import { selectionText } from "./selection-text.ts";
 import { desktop, useAccount } from "./desktop.ts";
 import { LockGate, useLock } from "./lock.tsx";
+import { LockedCodeDialog, LockedFolder } from "./locked.tsx";
 import { isLockShortcut, LOCK_EVENT, resume } from "./lock-state.ts";
 import { BADGE_FONT, badgeImage } from "./badge.ts";
 import "./ds/styles.css";
@@ -180,9 +184,11 @@ function useToasts() {
     // Sucesso some sozinho; com "Desfazer", fica um pouco mais para dar tempo de clicar. Erro fica até fechar.
     const ttl = kind === "success" ? (action ? 8000 : 4000) : undefined;
     setToasts((t) => [...t.slice(-2), { id, kind, text, action, ttl }]);
+    return id;
   }, []);
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
-  return { toasts, push, dismiss };
+  const clear = useCallback(() => setToasts([]), []);
+  return { toasts, push, dismiss, clear };
 }
 
 /** Grava a pose de cada aviso (variáveis que o CSS lê); quem está saindo fica com a última. */
@@ -699,6 +705,13 @@ function ChatList(props: {
   onRefresh: () => void;
   /** Painel de contatos ("Nova conversa"), por cima da lista. */
   panel?: ReactNode;
+  /** Trancar ou destrancar pelo menu; ausente = servidor sem o recurso. */
+  onLock?: (chat: Chat) => void;
+  /** Entrada "Trancadas" na lista; ausente = não aparece. */
+  onLockedOpen?: () => void;
+  /** Conversas da pasta Trancadas; null = fechada. */
+  lockedChats: Chat[] | null;
+  onLockedClose: () => void;
 }) {
   const account = useAccount();
   const fileDrag = useFileDrag();
@@ -868,7 +881,9 @@ function ChatList(props: {
   useEffect(() => onVisible(filtered.map((c) => c.jid)), [filtered, onVisible]);
 
   // Busca também no texto das mensagens (servidor), a partir de 2 letras.
-  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [found, setHits] = useState<SearchHit[]>([]);
+  // Trancada depois da busca, a conversa sai de `byJid` e o resultado dela sai junto, sem esperar outra busca.
+  const hits = useMemo(() => found.filter((h) => props.byJid.has(h.chatJid) && !props.byJid.get(h.chatJid)!.locked), [found, props.byJid]);
   const [hitsLoading, setHitsLoading] = useState(false);
   const messageQuery = deferredQuery.trim().length >= 2 ? deferredQuery.trim() : "";
   useEffect(() => {
@@ -1055,6 +1070,12 @@ function ChatList(props: {
             {!showArchived && <span className="segmented__count">{counts.arquivadas}</span>}
           </button>
         )}
+        {props.onLockedOpen && !searching && !showArchived && (
+          <button type="button" className="archived-toggle" onClick={props.onLockedOpen}>
+            <LockKeyhole size={16} aria-hidden />
+            Trancadas
+          </button>
+        )}
         {!props.loaded ? (
           <ul className="chat-list" aria-busy="true" aria-label="Carregando conversas">
             {Array.from({ length: 6 }, (_, i) => (
@@ -1116,7 +1137,7 @@ function ChatList(props: {
       <Exit value={menu && menuChat ? menu : null}>
         {(m) => {
           const c = props.byJid.get(m.jid);
-          return c && <ChatItemMenu chat={c} x={m.x} y={m.y} from={m.from} onChange={(patch) => props.onPatch(m.jid, patch)} onClose={closeMenu} />;
+          return c && <ChatItemMenu chat={c} x={m.x} y={m.y} from={m.from} onChange={(patch) => props.onPatch(m.jid, patch)} onLock={props.onLock && (() => props.onLock!(c))} onClose={closeMenu} />;
         }}
       </Exit>
       {fileDrag && !props.panel && (
@@ -1126,6 +1147,15 @@ function ChatList(props: {
         </div>
       )}
       {props.panel}
+      <Exit value={props.lockedChats ? true : null}>
+        {() => (
+          <LockedFolder chatOpen={!!props.selected} onClose={props.onLockedClose}>
+            {(props.lockedChats ?? []).map((c) => (
+              <ChatItem key={c.jid} chat={c} selected={c.jid === props.selected} onOpen={props.onOpen} onMenu={openMenu} onPeek={onPeek} onPatch={props.onPatch} />
+            ))}
+          </LockedFolder>
+        )}
+      </Exit>
     </section>
   );
 }
@@ -1239,6 +1269,12 @@ function cacheTail(jid: string, list: Message[]) {
   tailCache.delete(jid);
   tailCache.set(jid, list.filter((m) => !m.pending).slice(-120));
   if (tailCache.size > TAIL_CACHE_SIZE) tailCache.delete(tailCache.keys().next().value!);
+}
+
+/** Conversa trancada que saiu da vista: a página não fica com cópia do conteúdo dela. */
+function forgetChat(jid: string) {
+  tailCache.delete(jid);
+  for (const forget of [forgetContact, forgetPreview, forgetAudio, forgetTranslations, forgetCrisp]) forget(jid);
 }
 
 /** Junta o fim recarregado do servidor sem perder bolhas otimistas pendentes. */
@@ -2635,7 +2671,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
     };
   }, [chat.jid, chat.translateLang, lastIncomingId, translateCfg?.lang]);
   const translateTarget = chatLang && translateCfg && chatLang !== translateCfg.lang ? chatLang : null;
-  const canTranslateDraft = !!translateTarget && !editing && !showMention && !showEmoji && !showQuick && !!draft.trim() && connected;
+  const canTranslateDraft = !!translateTarget && !chat.locked && !editing && !showMention && !showEmoji && !showQuick && !!draft.trim() && connected;
   const translateDraft = async () => {
     const el = composer.current;
     if (!el || translating || !draft.trim()) return;
@@ -3110,6 +3146,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   return (
     <section
       className={`chat-pane${dragging ? " chat-pane--drop" : ""}`}
+      data-locked={chat.locked || undefined}
       aria-label={`Conversa com ${chat.name}`}
       onDragOver={(e) => {
         if (!connected || !hasFiles(e.dataTransfer)) return;
@@ -3351,7 +3388,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
           at={at}
           canAct={connected}
           hasText={!at.message.deleted && !!captionOf(at.message, splitAuthor(at.message, chat.isGroup).body)}
-          canTranslate={canTranslateNow(at.message)}
+          canTranslate={!chat.locked && canTranslateNow(at.message)}
           album={albumShown}
           author={
             chat.isGroup && !at.message.fromMe && at.message.sender
@@ -3359,7 +3396,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
               : null
           }
           pinned={chat.pins.some((p) => p.id === at.message.id && p.until > Date.now())}
-          canPrivateReply={chat.isGroup && !at.message.fromMe && !!at.message.sender}
+          // A resposta em particular sai da pasta, e a mensagem citada fica trancada nela.
+          canPrivateReply={chat.isGroup && !chat.locked && !at.message.fromMe && !!at.message.sender}
           actions={{ onReply: reply, onReact: react, onCopy: copy, onCopyMedia: copyFile, onCopyFiles: copyFiles, onView: viewMedia, onEditImage: (m) => void editImage(m), onForward: forward, onEdit: edit, onDelete: askDelete, onAuthor: showAuthor, onStar: (m) => void star(m), onPin: (m, seconds) => void pin(m, seconds), onPrivateReply, onSelect: startSelect, onInfo: setInfoFor, onSticker: (m) => void stickerFromMessage(m), onTranslate: (m) => void translateNow(m) }}
           onClose={closeMenu}
         />
@@ -3527,7 +3565,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
           onClick={() => setQuickOpen((v) => !v)}
           icon={<Zap size={18} aria-hidden />}
         />
-        <Button
+        {!chat.locked && <Button
           variant="ghost"
           aria-label={aiReady ? `${draft.trim() ? "Revisar texto" : "Sugerir resposta"} com a ${aiName(ai)}` : "Ativar a IA"}
           title={aiReady ? `${draft.trim() ? "Corrigir e formalizar o texto" : "Sugerir resposta"} (${aiName(ai)}, revise antes de enviar)` : "Ativar a IA para sugerir respostas"}
@@ -3535,8 +3573,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
           aria-busy={drafting || undefined}
           onClick={() => (aiReady ? void suggest() : onSetupAi())}
           icon={drafting ? <LoaderCircle className="spin" size={18} aria-hidden /> : <WandSparkles size={18} aria-hidden />}
-        />
-        {aiReady && <AiQuickPicker onMore={onSetupAi} />}
+        />}
+        {aiReady && !chat.locked && <AiQuickPicker onMore={onSetupAi} />}
         <div className="composer__field">
         <div className="composer__mirror" ref={mirror} aria-hidden>
           <WaLive text={draft} />
@@ -3730,7 +3768,8 @@ function App() {
   const [loaded, setLoaded] = useState(false);
   // Depois do bloqueio o app é montado de novo: volta na conversa em que estava.
   const [selected, setSelected] = useState<string | null>(resume.jid);
-  resume.jid = selected;
+  // Trancada não volta sozinha: remontar o app fecha a pasta.
+  resume.jid = selected && chats.get(selected)?.locked ? null : selected;
   const [focus, setFocus] = useState<{ id: string; seq: number; query?: string } | null>(null);
   const [privateReply, setPrivateReply] = useState<PrivateReply | null>(null);
   const [dialog, setDialog] = useState<"new-group" | "starred" | null>(null);
@@ -3744,19 +3783,84 @@ function App() {
   const springTo = useSpringLoad(fileDrag);
   // O painel de vídeo nasce mais abaixo (depende da chamada): quem abre uma conversa o tira da frente por aqui.
   const revealVideo = useRef<() => void>(() => undefined);
+  // Conversas trancadas: null = servidor sem o recurso. A pasta vale só nesta página e enquanto o servidor concordar.
+  const [locked, setLocked] = useState<LockedStatus | null>(null);
+  const [folderOpen, setFolderOpen] = useState(false);
+  const folderRef = useRef(false);
+  /** Aberta no servidor até ele confirmar que fechou; a tela já pode ter saído dela. */
+  const serverOpen = useRef(false);
+  /** Diálogo do código aberto; `lock`: conversa a trancar assim que o código for definido. */
+  const [codeFor, setCodeFor] = useState<{ define: boolean; lock?: Chat } | null>(null);
+  const chatsRef = useRef(chats);
+  chatsRef.current = chats;
+  const selectedRef = useRef<string | null>(null);
+  selectedRef.current = selected;
+  const { toasts, push, dismiss, clear: clearToasts } = useToasts();
+  /** Tira as trancadas desta página. */
+  const leaveFolder = useCallback(() => {
+    if (!folderRef.current) return;
+    folderRef.current = false;
+    setFolderOpen(false);
+    const open = selectedRef.current;
+    if (open && chatsRef.current.get(open)?.locked) setSelected(null);
+    setChats((prev) => new Map([...prev].filter(([, c]) => !c.locked)));
+    // Os avisos citam nomes ("Fulano arquivada").
+    clearToasts();
+    for (const c of chatsRef.current.values()) if (c.locked) forgetChat(c.jid);
+    // A faixa de chamada relê quem mostrar.
+    window.dispatchEvent(new Event("inbox:agent-sync"));
+  }, [clearToasts]);
+  /** Fecha no servidor; se falhar, avisa e tenta mais algumas vezes antes de deixar a decisão com a pessoa. */
+  const closeOnServer = useCallback(async () => {
+    let warned: number | undefined;
+    for (const wait of [0, 1000, 2000, 4000]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      // Fechada por outro caminho (bloqueio, outra página) ou aberta de novo aqui.
+      if (!serverOpen.current || folderRef.current) break;
+      try {
+        setLocked(await api.closeLocked());
+        serverOpen.current = false;
+        break;
+      } catch {
+        warned ??= push("error", "O app ainda não confirmou que a pasta foi trancada. Tentando de novo…");
+      }
+    }
+    if (warned !== undefined) dismiss(warned);
+    if (serverOpen.current && !folderRef.current) push("error", "Não foi possível trancar a pasta no app. As conversas já saíram desta tela.", { label: "Tentar de novo", run: () => void closeOnServer() });
+  }, [push, dismiss]);
+  /** Sai da vista na hora, com ou sem a confirmação do servidor. */
+  const closeFolder = useCallback(() => {
+    if (!folderRef.current) return;
+    leaveFolder();
+    void closeOnServer();
+  }, [leaveFolder, closeOnServer]);
+  useEffect(() => {
+    // Página nova começa com a pasta fechada, mesmo que a anterior tenha caído sem fechá-la.
+    api.closeLocked().then(setLocked).catch(() => undefined);
+    const onHide = () => {
+      if (serverOpen.current) navigator.sendBeacon("/api/locked/close", new Blob(["{}"], { type: "application/json" }));
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      // O bloqueio do app desmonta esta tela sem passar por `leaveFolder`.
+      for (const c of chatsRef.current.values()) if (c.locked) forgetChat(c.jid);
+    };
+  }, []);
   const openChat = useCallback((jid: string | null) => {
     if (jid) revealVideo.current();
+    // Ir para uma conversa de fora sai da pasta.
+    if (jid && !chatsRef.current.get(jid)?.locked) closeFolder();
     setFocus(null);
     setPrivateReply(null);
     setSelected(jid);
-  }, []);
+  }, [closeFolder]);
   const openAt = useCallback((jid: string, id: string, query?: string) => {
     revealVideo.current();
+    if (!chatsRef.current.get(jid)?.locked) closeFolder();
     setSelected(jid);
     setFocus((f) => ({ id, seq: (f?.seq ?? 0) + 1, query }));
-  }, []);
-  const selectedRef = useRef<string | null>(null);
-  selectedRef.current = selected;
+  }, [closeFolder]);
   const visible = useRef<string[]>([]);
   const onVisible = useCallback((jids: string[]) => {
     visible.current = jids;
@@ -3768,7 +3872,6 @@ function App() {
   if (settingsOpen) settingsUsed.current = true;
   const [settingsTab, setSettingsTab] = useState<"geral" | "ia" | "conta" | undefined>(undefined);
   const [skipConnect, setSkipConnect] = useState(resume.jid !== null);
-  const { toasts, push, dismiss } = useToasts();
   const lock = useLock();
   const canLock = !!lock?.status.enabled;
   const setLock = lock?.set;
@@ -3801,7 +3904,7 @@ function App() {
       queued.current = new Map();
       setChats((prev) => {
         const next = new Map(prev);
-        for (const [jid, c] of batch) next.set(jid, c);
+        for (const [jid, c] of batch) if (!c.locked || folderRef.current) next.set(jid, c);
         return next;
       });
     }, 30);
@@ -3862,11 +3965,19 @@ function App() {
       return;
     }
     reloading.current = "busy";
-    api
-      .chats()
-      .then((list) => {
+    const lockedChats = async () => {
+      if (!folderRef.current) return [];
+      return api.lockedChats().catch((e: ApiError) => {
+        if (e.status !== 423) throw e;
+        leaveFolder(); // o servidor já a fechou (reiniciou)
+        return [];
+      });
+    };
+    Promise.all([api.chats(), lockedChats()])
+      .then(([list, hidden]) => {
         queued.current.clear(); // a lista nova já traz o estado atual
-        setChats((prev) => mergeChats(prev, list)); // conversa igual mantém o objeto: o memo não redesenha
+        const all = folderRef.current ? [...list, ...hidden] : list;
+        setChats((prev) => mergeChats(prev, all)); // conversa igual mantém o objeto: o memo não redesenha
         setLoaded(true);
         window.dispatchEvent(new Event("inbox:resync"));
       })
@@ -3876,7 +3987,7 @@ function App() {
         reloading.current = "idle";
         if (again) reloadSoon();
       });
-  }, [push]);
+  }, [push, leaveFolder]);
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
@@ -3902,10 +4013,26 @@ function App() {
     es.addEventListener("reload", () => {
       reloadSoon();
       api.state().then(setState).catch(() => undefined);
+      api.locked().then(setLocked).catch(() => undefined);
+    });
+    // Conversa que acabou de ser trancada (o "reload" que vem em seguida a devolve se a pasta estiver aberta aqui).
+    es.addEventListener("chat-hidden", (e) => {
+      const { jid } = JSON.parse((e as MessageEvent).data) as { jid: string };
+      queued.current.delete(jid);
+      if (selectedRef.current === jid) setSelected(null);
+      setChats((prev) => new Map([...prev].filter(([key]) => key !== jid)));
+      drafts.setLocked(jid, true);
+      forgetChat(jid);
+    });
+    es.addEventListener("locked-folder", (e) => {
+      if ((JSON.parse((e as MessageEvent).data) as { open: boolean }).open) return;
+      serverOpen.current = false;
+      leaveFolder();
     });
     es.addEventListener("ai", (e) => window.dispatchEvent(new CustomEvent("inbox:ai", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("reminder", (e) => {
       const { chat } = JSON.parse((e as MessageEvent).data) as { chat: Chat };
+      if (chat.locked && !folderRef.current) return;
       upsert(chat);
       push("success", `Lembrete: ${chat.name}. A conversa voltou para Abertas.`);
     });
@@ -3932,7 +4059,7 @@ function App() {
       window.dispatchEvent(new CustomEvent("inbox:remove", { detail: { chatJid, id } }));
     });
     return () => es.close();
-  }, [reload, reloadSoon, upsert]);
+  }, [reload, reloadSoon, upsert, leaveFolder]);
 
   // Volta a carregar a lista quando o servidor volta (ex.: depois de reiniciar o app).
   const wasOnline = useRef(true);
@@ -3940,6 +4067,7 @@ function App() {
     if (online && !wasOnline.current) {
       reload();
       api.ai().then(publishAi).catch(() => undefined);
+      api.locked().then(setLocked).catch(() => undefined);
     }
     wasOnline.current = online;
   }, [online, reload]);
@@ -3948,7 +4076,10 @@ function App() {
   const useAiClassify = prefs?.useAiClassify ?? true;
   // Classificação por IA desligada: a tela ignora o palpite já salvo (etiqueta, urgência, prioridade).
   const shown = useMemo(() => (useAiClassify ? chats : withoutAi(chats)), [chats, useAiClassify]);
-  const sorted = useMemo(() => [...shown.values()].sort((a, b) => b.lastAt - a.lastAt), [shown]);
+  const [sorted, lockedList] = useMemo(() => {
+    const all = [...shown.values()].sort((a, b) => b.lastAt - a.lastAt);
+    return [all.filter((c) => !c.locked), all.filter((c) => c.locked)];
+  }, [shown]);
   const labels = useMemo(() => state?.labels.map((l) => l.name) ?? [], [state]);
   const current = selected ? (shown.get(selected) ?? null) : null;
   const connection: Connection = state?.connection ?? { status: "iniciando", qr: null, me: null, error: null };
@@ -4069,6 +4200,49 @@ function App() {
     [upsert, push, openChat],
   );
 
+  const lockChat = useCallback(
+    (jid: string, value: boolean) =>
+      void api
+        .lockChat(jid, value)
+        .then(() => {
+          if (value) clearToasts();
+          else drafts.setLocked(jid, false);
+          push("success", value ? "Conversa trancada. Ela está em Trancadas." : "Conversa destrancada. Ela voltou para a lista.");
+        })
+        .catch((e: Error) => push("error", `Não foi possível ${value ? "trancar" : "destrancar"} a conversa. ${e.message}`)),
+    [push, clearToasts],
+  );
+  const onCodeDone = (status: LockedStatus, code: string) => {
+    setLocked(status);
+    if (codeFor?.lock) lockChat(codeFor.lock.jid, true);
+    else if (!status.open) {
+      // Código definido ao entrar na pasta: abre com ele.
+      api.openLocked(code).then(enterFolder, (e: Error) => push("error", e.message));
+    } else enterFolder(status);
+    setCodeFor(null);
+  };
+  const enterFolder = (status: LockedStatus) => {
+    setLocked(status);
+    serverOpen.current = true;
+    // A pasta só aparece com a lista na mão: antes disso diria "Nenhuma conversa trancada".
+    api.lockedChats().then(
+      (list) => {
+        for (const c of list) drafts.setLocked(c.jid, true);
+        folderRef.current = true;
+        setChats((prev) => new Map([...prev, ...list.map((c) => [c.jid, c] as const)]));
+        setFolderOpen(true);
+        // As fotos delas falharam enquanto a pasta estava fechada.
+        refreshAvatars();
+        // A chamada em curso de uma delas ganha de volta o nome e o vídeo.
+        window.dispatchEvent(new Event("inbox:agent-sync"));
+      },
+      (e: Error) => {
+        push("error", `Não foi possível abrir a pasta. ${e.message}`);
+        void closeOnServer();
+      },
+    );
+  };
+
   // Atalhos globais (ver ShortcutsDialog). Dentro de campos, só Ctrl+K e Ctrl+E valem.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -4076,6 +4250,7 @@ function App() {
       const typing = !!el && (el.isContentEditable || /^(input|textarea|select)$/i.test(el.tagName));
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        closeFolder();
         setSelected(null);
         // O painel de Ligações e o vídeo em janela estreita cobrem a busca: digitaria num campo escondido.
         setCallsOpen(false);
@@ -4091,7 +4266,7 @@ function App() {
         return;
       }
       if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-        const list = visible.current;
+        const list = folderOpen ? lockedList.map((c) => c.jid) : visible.current;
         if (!list.length) return;
         e.preventDefault();
         const i = selected ? list.indexOf(selected) : -1;
@@ -4116,7 +4291,7 @@ function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, chats, openChat, upsert, push, patchChat, videoCovers]);
+  }, [selected, chats, openChat, upsert, push, patchChat, videoCovers, closeFolder, folderOpen, lockedList]);
 
   // Link "abrir conversa" (whatsapp://send?phone=...&text=...): abre a conversa do número com o
   // texto como rascunho. Nunca envia: quem confere e manda é a pessoa.
@@ -4161,7 +4336,7 @@ function App() {
 
   // Total de não lidas no ícone da barra de tarefas e na bandeja (só no app desktop).
   // Arquivadas não entram no selo da barra de tarefas, como no WhatsApp.
-  const unreadTotal = useMemo(() => [...chats.values()].reduce((sum, c) => sum + (c.unread > 0 && !c.archived ? c.unread : 0), 0), [chats]);
+  const unreadTotal = useMemo(() => [...chats.values()].reduce((sum, c) => sum + (c.unread > 0 && !c.archived && !c.locked ? c.unread : 0), 0), [chats]);
   useEffect(() => {
     const bridge = desktop();
     if (!bridge) return;
@@ -4214,6 +4389,37 @@ function App() {
             onStarred={() => setDialog("starred")}
             onCalls={hasCallHistory ? () => setCallsOpen(true) : undefined}
             onRefresh={refresh}
+            onLock={
+              locked
+                ? (chat) => {
+                    if (chat.locked || locked.defined) return lockChat(chat.jid, !chat.locked);
+                    // O código é um só: outra conta pode tê-lo definido depois da última leitura.
+                    api.locked().then(
+                      (s) => {
+                        setLocked(s);
+                        if (s.defined) lockChat(chat.jid, true);
+                        else setCodeFor({ define: true, lock: chat });
+                      },
+                      (e: Error) => push("error", e.message),
+                    );
+                  }
+                : undefined
+            }
+            onLockedOpen={
+              locked?.inUse
+                ? // Relê a espera entre tentativas, que anda no servidor.
+                  () =>
+                    void api.locked().then(
+                      (s) => {
+                        setLocked(s);
+                        setCodeFor({ define: !s.defined });
+                      },
+                      (e: Error) => push("error", e.message),
+                    )
+                : undefined
+            }
+            lockedChats={folderOpen ? lockedList : null}
+            onLockedClose={closeFolder}
             panel={
               contactsOpen ? (
                 <ContactsPanel
@@ -4323,6 +4529,9 @@ function App() {
             <StarredDialog chats={chats} onClose={() => setDialog(null)} onOpenAt={openAt} />
           )
         }
+      </Exit>
+      <Exit value={codeFor}>
+        {(ask) => <LockedCodeDialog define={ask.define} retryAfterMs={(!ask.define && locked?.retryAfterMs) || 0} onDone={onCodeDone} onClose={() => setCodeFor(null)} />}
       </Exit>
       <Exit value={contactTarget}>{(target) => <ContactForm target={target} connected={online && connection.status === "conectado"} notify={push} onClose={() => setContactTarget(null)} />}</Exit>
       <UpdateDialog

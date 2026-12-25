@@ -28,7 +28,7 @@ fn cameras() -> FakeCamera {
 async fn server(name: &str, preview: Option<Arc<Preview>>, wa: Arc<FakeWa>) -> Running {
     let dir = std::env::temp_dir().join(format!("inbox-camera-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let config = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: preview, lock: None };
+    let config = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: preview, lock: None, chat_lock: None };
     start_with(config, Some(wa)).await.unwrap()
 }
 

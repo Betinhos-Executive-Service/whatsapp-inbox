@@ -13,7 +13,6 @@ use inbox_ai::service::{Ai, AiHost, AiPrefs};
 use inbox_core::Store;
 use inbox_core::wa::WaClient;
 use serde_json::{Value, json};
-use tokio::sync::broadcast;
 
 use crate::app::{AppState, Shared};
 use crate::http::{ApiResult, HttpError, json};
@@ -42,7 +41,6 @@ pub struct AiCall {
 /// O que a IA pede ao servidor. O estado só existe depois da IA (a IA entra nele), por isso o vínculo é tardio.
 pub struct Host {
     app: OnceLock<Weak<AppState>>,
-    events: broadcast::Sender<Arc<str>>,
     store: Arc<Store>,
 }
 
@@ -60,7 +58,9 @@ impl Host {
 #[async_trait]
 impl AiHost for Host {
     fn emit(&self, event: &str, payload: Value) {
-        let _ = self.events.send(Arc::from(format!("event: {event}\ndata: {payload}\n\n")));
+        if let Ok(app) = self.app() {
+            app.broadcast(event, &payload);
+        }
     }
 
     fn prefs(&self) -> AiPrefs {
@@ -77,8 +77,8 @@ impl AiHost for Host {
 }
 
 /// Cria a IA (e o `Host` a vincular depois). Com WhatsApp desligado a IA fica sem cliente (`SemWhatsApp`).
-pub fn create(store: &Arc<Store>, data_dir: &std::path::Path, events: &broadcast::Sender<Arc<str>>, wa: &Arc<dyn WaClient>, wa_disabled: bool) -> (Arc<Ai>, Arc<Host>) {
-    let host = Arc::new(Host { app: OnceLock::new(), events: events.clone(), store: store.clone() });
+pub fn create(store: &Arc<Store>, data_dir: &std::path::Path, wa: &Arc<dyn WaClient>, wa_disabled: bool) -> (Arc<Ai>, Arc<Host>) {
+    let host = Arc::new(Host { app: OnceLock::new(), store: store.clone() });
     let ai = Arc::new(Ai::new(store.clone(), data_dir, host.clone(), (!wa_disabled).then(|| wa.clone())));
     (ai, host)
 }

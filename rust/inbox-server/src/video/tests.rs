@@ -156,6 +156,39 @@ async fn bloquear_o_app_fecha_e_recusa() {
     s.shutdown().await;
 }
 
+/// A imagem mostra quem é: de conversa trancada só sai com a pasta aberta, e para quando ela fecha.
+#[tokio::test]
+async fn chamada_de_trancada_so_mostra_o_video_com_a_pasta_aberta() {
+    use inbox_core::calls::{Call, CallDirection, CallPhase};
+    let (s, wa, camera) = rig("trancada").await;
+    let jid = "5511900000000@s.whatsapp.net";
+    s.state.store.set_locked(jid, true).unwrap();
+    let call = Call { id: "1".into(), peer: jid.into(), chat_jid: jid.into(), name: Some("Nome".into()), direction: CallDirection::In, state: CallPhase::Active, muted: false, started_at: None, end_reason: None, video: true, peer_camera_off: true };
+    *wa.call.lock().unwrap() = Some(call.clone());
+    let folder = |open: bool| *s.state.folder.lock().unwrap() = s.state.lock.unlocked_period().filter(|_| open);
+
+    assert_eq!(page(&s).await.err(), Some(409));
+    let hidden = s.state.call_view(&call, true).unwrap();
+    assert!(hidden.get("video").is_none() && hidden.get("peerCameraOff").is_none(), "{hidden}");
+    assert_eq!(s.state.call_view(&call, false).unwrap()["video"], true);
+
+    folder(true);
+    let mut socket = page(&s).await.unwrap();
+    camera.send_replace(frame(1));
+    ask(&mut socket, "0").await;
+    assert!(next(&mut socket).await.is_some());
+    ask(&mut socket, "0").await;
+    folder(false);
+    camera.send_replace(frame(2));
+    assert_eq!(next(&mut socket).await, None);
+    assert_eq!(page(&s).await.err(), Some(409));
+
+    // Chamada de conversa comum não depende da pasta.
+    s.state.store.set_locked(jid, false).unwrap();
+    assert!(page(&s).await.is_ok());
+    s.shutdown().await;
+}
+
 /// Outro método na rota responde como rota inexistente: o MCP não distingue uma da outra.
 #[tokio::test]
 async fn outro_metodo_responde_como_rota_inexistente() {

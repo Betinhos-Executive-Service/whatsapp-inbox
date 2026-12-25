@@ -51,6 +51,7 @@ Fonte única para as tarefas 2, 3 e 4. Mudou aqui, muda nas três.
 - `GET /api/calls/video` (WebSocket, só com `Origin` da própria página): abra quando `state` for `active` e `video` for `true`. Mande um texto com a largura máxima em pixels (`0` = original) e receba um binário com a imagem mais nova; peça a próxima depois de desenhar. Fecha no fim da chamada e no bloqueio do app.
 - Binário: 4 `u32` little-endian (largura, altura, quartos de volta no sentido horário para ficar em pé, número da imagem) e o I420 sem folga (Y, U, V). A largura pedida vale para a imagem já em pé.
 - Recusas: 404 com `x-inbox-token`, 403 outra origem ou sem `Origin`, 423 app bloqueado, 409 sem vídeo ou opção desligada.
+- Chamada de conversa trancada com a pasta fechada: o `Call` chega sem `video` (além de sem nome e número), a rota responde o mesmo 409 e a conexão já aberta fecha. Ao abrir a pasta a tela relê a chamada e o vídeo volta.
 - Depois de uma perda a imagem fica parada até o próximo quadro-chave, pedido de novo a cada 1 s, sem prazo: se o celular não responder, ela não volta (o Zeus volta a mostrar depois de 1 s, mesmo danificada).
 - Desligar `videoCalls` no meio da chamada não fecha a conexão aberta: vale para a próxima abertura; a tela fecha o painel.
 - Outro método na rota responde como rota inexistente.

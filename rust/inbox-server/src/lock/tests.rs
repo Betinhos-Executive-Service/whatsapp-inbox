@@ -182,7 +182,7 @@ mod http {
     use serde_json::Value;
 
     async fn server(dir: &Path, lock: &Arc<AppLock>) -> Running {
-        let cfg = Config { port: 0, data_dir: dir.into(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: Some(lock.clone()) };
+        let cfg = Config { port: 0, data_dir: dir.into(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: Some(lock.clone()), chat_lock: None };
         start(cfg).await.unwrap()
     }
 
@@ -291,7 +291,7 @@ mod http {
         let r = Rig::new("eventos");
         let lock = r.open();
         let s = server(&r.file.parent().unwrap().join("a"), &lock).await;
-        let mut body = crate::http::events(&s.state, true).into_body().into_data_stream();
+        let mut body = crate::http::events(&s.state, true, false).into_body().into_data_stream();
         let mut next = async || String::from_utf8(tokio_stream::StreamExt::next(&mut body).await.unwrap().unwrap().to_vec()).unwrap();
         assert!(next().await.starts_with("event: lock\n"));
         s.state.broadcast("chat", &"Mariana");

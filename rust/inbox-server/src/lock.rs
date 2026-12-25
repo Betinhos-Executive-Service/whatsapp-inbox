@@ -111,6 +111,8 @@ type Res<T = ()> = Result<T, LockError>;
 struct Inner {
     saved: Saved,
     locked: bool,
+    /// Quantas vezes já bloqueou: ver `unlocked_period`.
+    times: u64,
     last_activity: u64,
     tries: Tries,
 }
@@ -121,11 +123,20 @@ impl Inner {
     fn settle(&mut self, now: u64) {
         match &self.saved {
             Saved::None => self.locked = false,
-            Saved::Unreadable => self.locked = true,
+            Saved::Unreadable => self.lock(),
             Saved::Password(s) => {
                 let limit = s.auto_lock_minutes.saturating_mul(60_000);
-                self.locked |= limit > 0 && now.saturating_sub(self.last_activity) >= limit;
+                if limit > 0 && now.saturating_sub(self.last_activity) >= limit {
+                    self.lock();
+                }
             }
+        }
+    }
+
+    fn lock(&mut self) {
+        if !self.locked {
+            self.locked = true;
+            self.times += 1;
         }
     }
 }
@@ -153,7 +164,7 @@ impl AppLock {
         let now = clock();
         let saved = load(&file);
         let failures = if let Saved::Password(s) = &saved { s.failures } else { 0 };
-        let inner = Inner { locked: !matches!(saved, Saved::None), saved, last_activity: now, tries: Tries::resume(failures, now) };
+        let inner = Inner { locked: !matches!(saved, Saved::None), saved, times: 0, last_activity: now, tries: Tries::resume(failures, now) };
         Arc::new(Self { file, clock, inner: Mutex::new(inner), op: Mutex::new(()), changed: watch::channel(()).0, accounts: Mutex::default() })
     }
 
@@ -186,6 +197,13 @@ impl AppLock {
         self.changed.subscribe()
     }
 
+    /// Número do período desbloqueado atual; `None` bloqueado. Quem guarda o número sabe depois se o app bloqueou
+    /// nesse meio-tempo, mesmo já desbloqueado de novo.
+    pub fn unlocked_period(&self) -> Option<u64> {
+        let i = self.inner();
+        (!i.locked).then_some(i.times)
+    }
+
     /// Alguém usou a janela: a contagem do tempo parado recomeça. Se o prazo já passou (volta da suspensão), o app
     /// está bloqueado: avisa as páginas já, sem esperar a volta do `watch`.
     pub fn touch(&self) {
@@ -202,8 +220,7 @@ impl AppLock {
     /// Bloqueio pedido pela pessoa. Recusado durante uma chamada, em qualquer conta: a tela de bloqueio esconderia o
     /// botão de encerrar com o microfone aberto.
     fn lock_by_hand(&self) -> Res {
-        let up: Vec<Shared> = self.accounts.lock().unwrap().iter().filter_map(Weak::upgrade).collect();
-        if up.iter().filter_map(|a| a.wa.current_call()).any(|c| mic_in_use(&c)) {
+        if self.accounts_up().iter().filter_map(|a| a.wa.current_call()).any(|c| mic_in_use(&c)) {
             return Err(LockError::InCall);
         }
         self.lock_now();
@@ -211,7 +228,7 @@ impl AppLock {
     }
 
     fn lock_now(&self) {
-        self.inner().locked = true;
+        self.inner().lock();
         self.changed.send_replace(());
     }
 
@@ -333,6 +350,10 @@ impl AppLock {
             },
         };
         self.store(stored)
+    }
+
+    pub(crate) fn accounts_up(&self) -> Vec<Shared> {
+        self.accounts.lock().unwrap().iter().filter_map(Weak::upgrade).collect()
     }
 
     pub(crate) fn account_up(&self, app: &Shared) {

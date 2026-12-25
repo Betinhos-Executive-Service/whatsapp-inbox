@@ -812,6 +812,9 @@ export function Lightbox({ m, onClose }: { m: Message; onClose: () => void }) {
 /** Transcrição sob demanda (Groq) e resumo pela IA. Ficam em cache no app; aqui só na sessão. */
 const transcripts = new Map<string, string>();
 const summaries = new Map<string, AudioSummary>();
+export function forgetAudio(jid: string) {
+  for (const cache of [transcripts, summaries]) for (const key of cache.keys()) if (key.startsWith(`${jid}|`)) cache.delete(key);
+}
 const PRIORITY_LABEL = { alta: "Prioridade alta", media: "Prioridade média", baixa: "Prioridade baixa" } as const;
 const PRIORITY_BADGE = { alta: "badge--danger", media: "badge--warning", baixa: "badge--neutral" } as const;
 
@@ -924,7 +927,7 @@ function Transcript({ m }: { m: Message }) {
   if (text === null) {
     return (
       <div className="transcript-bar">
-        <Button variant="ghost" size="compact" onClick={() => void run("transcrever")} loading={busy !== null}>
+        <Button variant="ghost" size="compact" data-ai onClick={() => void run("transcrever")} loading={busy !== null}>
           {busy ? "Transcrevendo…" : "Transcrever"}
         </Button>
         {errorLine}
@@ -953,14 +956,15 @@ function Transcript({ m }: { m: Message }) {
                 {view === "resumo" ? "Ver transcrição" : "Ver resumo"}
               </Button>
               {!m.fromMe && (
-                <Button variant="ghost" size="compact" icon={<Reply size={14} aria-hidden />} onClick={() => window.dispatchEvent(new CustomEvent("inbox:suggest", { detail: { chatJid: m.chatJid } }))} title="Gerar um rascunho de resposta com base no áudio">
+                <Button data-ai variant="ghost" size="compact" icon={<Reply size={14} aria-hidden />} onClick={() => window.dispatchEvent(new CustomEvent("inbox:suggest", { detail: { chatJid: m.chatJid } }))} title="Gerar um rascunho de resposta com base no áudio">
                   Responder
                 </Button>
               )}
-              <Button variant="ghost" size="compact" icon={<RefreshCw size={14} aria-hidden />} onClick={() => void run("resumir", true)} disabled={busy !== null} aria-label="Gerar o resumo de novo" title="Gerar o resumo de novo" />
+              <Button data-ai variant="ghost" size="compact" icon={<RefreshCw size={14} aria-hidden />} onClick={() => void run("resumir", true)} disabled={busy !== null} aria-label="Gerar o resumo de novo" title="Gerar o resumo de novo" />
             </>
           ) : (
             <Button
+              data-ai
               variant="ghost"
               size="compact"
               icon={<Sparkles size={14} aria-hidden />}
