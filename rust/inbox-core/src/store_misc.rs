@@ -93,6 +93,12 @@ fn clear_conversations_on(conn: &Connection) -> Result<()> {
 }
 
 fn map_lid_on(c: &Connection, lid: &str, pn: &str) -> Result<Option<Chat>> {
+    // Trancada de um lado (o LID, ou o número que ele tinha antes de trocar), trancada na conversa que resulta.
+    let locked = c
+        .prepare_cached("insert or ignore into locked_chats (jid) select ?1 where exists (select 1 from locked_chats where jid = ?2 or jid = (select pn from lid_map where lid = ?2))")?
+        .execute(params![pn, lid])?
+        > 0;
+    c.prepare_cached("delete from locked_chats where jid = ?")?.execute([lid])?;
     c.prepare_cached("insert into lid_map (lid, pn) values (?, ?) on conflict(lid) do update set pn = excluded.pn")?.execute(params![lid, pn])?;
     // Nome que chegou pelo LID passa a valer para o número.
     c.prepare_cached(
@@ -107,9 +113,7 @@ fn map_lid_on(c: &Connection, lid: &str, pn: &str) -> Result<Option<Chat>> {
          where jid = ?",
     )?
     .execute(params![pn, pn, pn])?;
-    // Trancada de um lado, trancada na conversa que resulta; exemplos e uso de IA não têm chave estrangeira que os leve junto.
-    c.prepare_cached("insert or ignore into locked_chats (jid) select ? from locked_chats where jid = ?")?.execute(params![pn, lid])?;
-    let lock_moved = c.prepare_cached("delete from locked_chats where jid = ?")?.execute([lid])? > 0;
+    // Exemplos e uso de IA não têm chave estrangeira que os leve junto.
     for t in ["label_examples", "ai_usage"] {
         c.prepare_cached(&format!("update {t} set chat_jid = ? where chat_jid = ?"))?.execute(params![pn, lid])?;
     }
@@ -118,7 +122,7 @@ fn map_lid_on(c: &Connection, lid: &str, pn: &str) -> Result<Option<Chat>> {
         .prepare_cached("select unread, saved_name, push_name, last_at, last_text, last_from_me from chats where jid = ?")?
         .query_row([lid], |r| Ok((opt_i64(r, 0)?.unwrap_or(0), opt_str(r, 1)?, opt_str(r, 2)?, opt_i64(r, 3)?.unwrap_or(0), opt_str(r, 4)?, opt_i64(r, 5)?.unwrap_or(0))))
         .optional()?;
-    let Some((unread, saved, push, last_at, last_text, last_from_me)) = lid_chat else { return if lock_moved { get_chat_on(c, pn) } else { Ok(None) } };
+    let Some((unread, saved, push, last_at, last_text, last_from_me)) = lid_chat else { return if locked { get_chat_on(c, pn) } else { Ok(None) } };
     if !c.prepare_cached("select 1 from chats where jid = ?")?.exists([pn])? {
         c.prepare_cached("update chats set jid = ? where jid = ?")?.execute(params![pn, lid])?;
         return get_chat_on(c, pn);

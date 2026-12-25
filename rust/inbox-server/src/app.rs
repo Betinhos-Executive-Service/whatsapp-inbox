@@ -81,6 +81,7 @@ impl AppState {
     pub fn broadcast(&self, event: &str, data: &impl Serialize) {
         let (Ok(value), Ok(body)) = (serde_json::to_value(data), serde_json::to_string(data)) else { return };
         let mark = match self.about_locked(&value) {
+            _ if event == "locked-folder" => LOCKED_MARK,
             false => "",
             // O aviso de que ela saiu da vista é o único que passa com a pasta fechada.
             true if event == "chat-hidden" || self.folder_open() => LOCKED_MARK,

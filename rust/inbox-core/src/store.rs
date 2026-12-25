@@ -1524,6 +1524,25 @@ mod cache_tests {
     }
 
     #[test]
+    fn lid_que_passa_a_outro_numero_leva_a_tranca() {
+        let (lid, old, new) = ("77@lid", "5511900000001@s.whatsapp.net", "5511900000002@s.whatsapp.net");
+        for locked in [true, false] {
+            let (s, dir) = open("trocanumero");
+            s.map_lid(lid, old).unwrap();
+            s.add_message(&msg(old, "a", 1000), true).unwrap();
+            // O número novo já tinha conversa: ela some da lista, e quem chama precisa saber.
+            s.add_message(&msg(new, "b", 1001), true).unwrap();
+            s.set_locked(old, locked).unwrap();
+            assert_eq!(s.map_lid(lid, new).unwrap().is_some(), locked);
+            for jid in [lid, old, new] {
+                assert_eq!(s.is_locked(jid).unwrap(), locked, "{jid}");
+            }
+            assert_eq!(s.list_chats(100).unwrap().len(), if locked { 0 } else { 2 });
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
     fn apagar_ou_zerar_nao_destranca() {
         let (lid, pn) = ("77@lid", "5511900000001@s.whatsapp.net");
         let (s, dir) = open("apagada");

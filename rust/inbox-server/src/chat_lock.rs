@@ -209,6 +209,11 @@ impl Ctx {
     pub fn hides(&self, jid: &str) -> R<bool> {
         Ok(self.locked_hidden() && self.app.store.is_locked(jid)?)
     }
+
+    /// Como `hides`, e para o MCP também a conversa que não existe: recusadas no mesmo ponto, as duas respondem igual.
+    pub fn missing(&self, jid: &str) -> R<bool> {
+        Ok(self.hides(jid)? || (self.from_mcp() && !self.app.store.has_chat(jid)?))
+    }
 }
 
 fn no_route() -> HttpError {
@@ -291,7 +296,9 @@ pub async fn set(ctx: &mut Ctx, jid: &str) -> ApiResult {
     }
     app.store.set_locked(jid, locked)?;
     if locked {
-        // As páginas a tiram da tela e o desktop recolhe a notificação.
+        // Documentos dela que o MCP salvou para o Claude ler.
+        let _ = std::fs::remove_dir_all(crate::mcp_server::media_dir());
+        // As páginas a tiram da tela; o desktop recolhe os avisos e apaga as cópias dele.
         app.broadcast("chat-hidden", &json!({ "jid": jid }));
     }
     app.broadcast("reload", &Value::Null);
