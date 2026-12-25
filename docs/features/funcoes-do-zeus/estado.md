@@ -1,16 +1,16 @@
 # Funções do Zeus no Inbox
 
 - Objetivo: o WhatsApp Inbox (app Tauri) ganha do Zeus chamada de vídeo 1:1 com janela flutuante, aba Ligações, push to talk, link de convite e permissões de grupo, conectar por número de telefone, trancar conversa com código e bloqueio do app por senha.
-- Pronto quando: cada tema tem PR com CI verde e prints com dado fictício, e o que depende de WhatsApp real passa no teste do Renan no PC, pelo instalador do PR.
+- Pronto quando: cada tema tem PR com CI verde e prints com dado fictício, e o que depende de WhatsApp real é testado no app instalado. Desde 25/12 o teste fica com o Claude (sessão local no PC); o Renan usa no merge final.
 - Fora do escopo: chamada em grupo e link de chamada, canais, mensagens interativas, GIF e figurinhas, conversas favoritas, arquivo cifrado, ajustes de privacidade, proxy, macOS, app Electron, ferramentas novas no MCP.
 - Nível: 2 (várias telas, protocolo, áudio e vídeo; não cabe numa sessão)
-- Etapa: 6 de 7 Revisar e verificar (tarefas 1 a 3); 5 de 7 Construir para as demais
-- Próximo passo: CI verde nos PRs de Grupos, conectar por número e bloqueio; depois teste real no PC do Renan · com Claude
-- Branch e PR: `claude/focused-gates-9akqjx` (docs e tema 1) · https://github.com/Betinhos-Executive-Service/whatsapp-inbox/pull/205
+- Etapa: 6 de 7 Revisar e verificar (tarefas 1, 2, 3, 5 e 6); 5 de 7 Construir para trancar conversa e vídeo
+- Próximo passo: CI verde nos quatro PRs; teste real no app instalado (sessão local); decisões do vídeo num card; depois trancar conversa · com Claude
+- Branch e PR: Grupos e docs `claude/focused-gates-9akqjx` #205 · conectar por número `claude/conectar-por-numero` #206 · bloqueio `claude/bloqueio-do-app` #207 · Ligações `claude/ligacoes` #209 · código do ensaio do vídeo em `claude/video-ensaio` (descartável, sem PR)
 - Protótipo: aprovado, variação C (painel ao lado da conversa, com Ampliar) em `prototipo/video-variantes.html?variant=C`; demais telas seguem o `DESIGN.md`, sem protótipo
 - Go: 25/12/2026 00:18 · Renan (card): tudo, na ordem do plano; um PR por tema em branches `claude/<tema>` saindo da `main`; sem merge sem o ok dele
 - PROD: ainda não
-- Atualizado: 25/12/2026 00:51
+- Atualizado: 25/12/2026 12:40
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -26,6 +26,12 @@
 | 25/12/2026 | Com o app bloqueado, o MCP continua lendo e enviando | O bloqueio esconde só a tela; parar junto derrubaria as automações a cada bloqueio automático. Trancada segue fora do MCP | Renan (card) |
 | 25/12/2026 | Vídeo começa por um ensaio técnico de uma sessão (tarefa 12) | Provar no PC dele que os quadros chegam à interface sem travar antes de abrir os PRs de vídeo | Claude (proposto), Renan (Go) |
 | 25/12/2026 | Segurança (Grupos): sem superfície tocada | Sem segredo, entrada nova sem autenticação além das rotas locais já existentes, nem dependência nova | Claude |
+| 25/12/2026 | Bloqueio sem "Esqueci a senha": quem esquece fecha o app e apaga `app-lock.json` na pasta do app | É tranca de tela; o botão sairia de todas as contas e apagaria os dados locais, porta de mão única que ele não quis | Renan (card) |
+| 25/12/2026 | O Renan não testa PR por PR: os testes ficam com o Claude e ele usa no merge final | Resposta dele no card ("testa vc e eu uso no merge final") | Renan (card) |
+| 25/12/2026 | Segurança (conectar por número, Ligações): sem superfície nova além das rotas locais já protegidas pelo `guard` | Sem segredo nem dependência nova | Claude |
+| 25/12/2026 | Botão de ligar de volta só na vista Ligações; a lista de conversas continua sem atalho de ligar | Ajusta a decisão de 14/12 sem desfazê-la | Claude (assumido) |
+| 25/12/2026 | Toda branch recebe a `main` antes do merge final | A `main` ganhou o sistema de movimento (v0.0.214): deu conflito em Ligações e no bloqueio, e um teste novo pegou um tempo de animação solto no conectar por número | Claude |
+| 25/12/2026 | Ensaio do vídeo: cabe no webview, com codec e câmera nativos em Rust e quadros por WebSocket local; veredito e plano em `ensaio-video.md` | Medido na VM; nada provado contra celular nem no WebView2 | Claude (ensaio) |
 | 25/12/2026 | Sem troca de biblioteca: `whatsapp-rust` 0.8.0 já tem convite, permissões, pareamento por código e vídeo | Conferido no código da crate | Claude |
 
 ## Tarefas e provas
@@ -34,17 +40,17 @@ Modelo Sonnet salvo indicação; Opus em segurança (bloqueio, trancadas) e temp
 | # | Tarefa | Depende de | Cenários (IDs da spec) | Modelo | Feita |
 |---|---|---|---|---|---|
 | 1 | PR Grupos: `invite_link` e `set_group_setting` no `WaClient`, rotas, seção no perfil do grupo (tela: emil-design-eng), fake-api e testes | — | G1–G5 | Sonnet |25/12/2026: código, testes e prints no #205; falta grupo real |
-| 2 | PR Conectar por número: pedido de código no `inbox-wa`, rota, caminho novo na tela de conexão e em Contas (tela: emil-design-eng), testes | — | P1–P4 | Sonnet | — |
-| 3 | PR Bloqueio do app: verificador no servidor, rotas `lock`, tela de bloqueio, bloqueio automático, atalho, aviso sem conteúdo (tela: emil-design-eng) | — | B1–B5 | Opus | — |
+| 2 | PR Conectar por número: pedido de código no `inbox-wa`, rota, caminho novo na tela de conexão e em Contas (tela: emil-design-eng), testes | — | P1–P4 | Sonnet | 25/12/2026: código, testes e prints no #206; falta parear com celular real |
+| 3 | PR Bloqueio do app: verificador no servidor, rotas `lock`, tela de bloqueio, bloqueio automático, atalho, aviso sem conteúdo (tela: emil-design-eng) | — | B1–B5 | Opus | 25/12/2026: código, testes e prints no #207; em ajuste para sair o "Esqueci a senha" |
 | 4 | PR Trancar conversa: `chats.locked`, filtro em toda leitura de `chats`, pasta Trancadas, MCP e IA de fora (tela: emil-design-eng) | 3 | T1–T6 | Opus | — |
-| 5 | PR Ligações: aba com histórico e filtro Perdidas (tela: emil-design-eng) | 4 (só L3) | L1–L3 | Sonnet | — |
-| 6 | Mesmo PR de Ligações: apertar para falar (preferência, tecla, microfone fechado, indicador na faixa) | — | L4–L5 | Sonnet | — |
+| 5 | PR Ligações: aba com histórico e filtro Perdidas (tela: emil-design-eng) | 4 (só L3) | L1–L3 | Sonnet | 25/12/2026: no #209; L3 fica para depois do tema 4 |
+| 6 | Mesmo PR de Ligações: apertar para falar (preferência, tecla, microfone fechado, indicador na faixa) | — | L4–L5 | Sonnet | 25/12/2026: no #209; falta chamada real |
 | 7 | PR Vídeo 1: oferta e aceite com vídeo no `inbox-wa`, `openh264` para codificar e decodificar, controle de banda e de perda portados do Zeus, registro no chat | 12 | V1, V2, V6, V7 | Opus | — |
 | 8 | PR Vídeo 1: câmera por sistema (Windows e Linux), escolha e teste em Configurações | 7 | V4, V8 | Opus | — |
 | 9 | PR Vídeo 2: painel de vídeo ao lado da conversa e modo Ampliar (variação C), quadros do servidor para a interface (tela: emil-design-eng) | 7, 8 | V1–V3 | Sonnet | — |
 | 10 | PR Vídeo 3: janela flutuante sempre no topo | 9 | V5 | Sonnet | — |
-| 12 | Ensaio técnico do vídeo (descartável): quadros do decodificador até a interface web, medido no PC do Renan; decide webview ou janela nativa | 6 | viabilidade de V1 e V6 | Opus | — |
-| 11 | Teste real de cada PR no PC do Renan (sessão local, instalador do PR) | cada PR | P2, G1–G3, L4, V1–V8 | Renan | — |
+| 12 | Ensaio técnico do vídeo (descartável): quadros do decodificador até a interface web, medido no PC do Renan; decide webview ou janela nativa | 6 | viabilidade de V1 e V6 | Opus | 25/12/2026: feito na VM (`ensaio-video.md`); a medida no PC ficou para o primeiro PR com chamada real |
+| 11 | Teste real de cada PR no app instalado (sessão local no PC do Renan, instalador do PR) | cada PR | P2, P4, G1–G3, B1, B4, L2, L4, V1–V8 | Claude | — |
 
 ## Ações críticas (só nível 3)
 | # | Ação | Alvo real (ambiente, tabela, registros) | Simulação | Backup conferido | Plano de volta | Executada em |
@@ -54,7 +60,10 @@ Modelo Sonnet salvo indicação; Opus em segurança (bloqueio, trancadas) e temp
 - Vídeo é a parte longa (estimativa: várias sessões). No Zeus são cerca de 5 mil linhas de câmera, codec e controle de banda, e no Inbox falta decidir como os quadros chegam à interface web (a decisão de 14/12 já previa janela nativa se o vídeo no webview travar).
 - Chamada em grupo e link de chamada: a `whatsapp-rust` 0.8.0 já tem (`group_call_by_id`, `call_link`); fica para um pedido futuro.
 - MCP sem ferramentas novas para convite, permissões ou pareamento (não pedido).
-- README do Inbox diz que ligação é só no celular: corrigir no PR de Ligações.
+- Vídeo: o plano do ensaio troca as tarefas 7 a 10 por 6 PRs (~3.300 linhas, estimativa). Antes de construir, o Renan decide: `whatsapp-rust` 0.8.0 ou 0.9.0, parar depois do PR 2 ou seguir os 6, o que a câmera faz ao bloquear o app e o Wayland sem "sempre por cima". Chamada de vídeo real pede um segundo aparelho e alguém do outro lado.
+- Conectar por número, abertos de baixo impacto: "Gerar outro" logo depois de digitar o código no celular pode abortar o pareamento; com duas janelas, uma fica com o código antigo; depois de "Voltar ao QR" em rede lenta, "Já estou gerando" por até 30 s.
+- Ligações, abertos de baixo impacto: recarregar no meio da chamada volta com o Mudo ligado; Ctrl ou Shift como tecla de falar abre o microfone em atalhos; ligação que chega durante a primeira carga do painel pode só aparecer na próxima atualização.
+- Roteiro de animações falhou uma vez no #206 em 25/12 (saída das Notas medida em 1,2 s num runner lento; passou no re-run). A `main` endureceu o roteiro no #208; se voltar, corrigir a medida em PR próprio.
 - Skill de layout `ui-ux-pro-max` e MCP de referências não existem na VM cloud; referências usadas: tela de chamada do Zeus e a faixa de voz do próprio Inbox.
 
 ## Retro

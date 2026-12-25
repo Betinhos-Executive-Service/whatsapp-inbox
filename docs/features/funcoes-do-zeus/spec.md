@@ -14,26 +14,26 @@ Uma linha por cenário. O ID nunca muda nem é reaproveitado; cenário que sai v
 | G3 | Admin muda quem pode editar os dados, enviar mensagens, adicionar pessoas e se a entrada precisa de aprovação → a opção fica gravada e reaparece ao reabrir | passou (local) | nível 4: teste `group_tests::link_e_permissoes_chegam_ao_whatsapp` e roteiro no navegador; falta grupo real |
 | G4 | Quem não é admin → vê as permissões sem poder mudar, com o motivo; só vê o link se o grupo permitir | passou (local) | nível 4: interruptores desabilitados com o motivo, sem Redefinir; print `prints/grupos-nao-admin.png` |
 | G5 | WhatsApp recusa ou está desconectado → aviso curto e a tela volta ao valor anterior | passou (local) | nível 4: testes `nao_grupo_400_e_recusa_do_whatsapp_vira_erro` e `whatsapp_desligado_responde_erro`; print `prints/grupos-recusa.png` |
-| P1 | Tela de conexão → "Conectar com número de telefone" → digita o número com DDI → aparece o código de 8 caracteres e o passo a passo | pendente | — |
-| P2 | Digita o código no celular → o app conecta e abre as conversas (WhatsApp real) | pendente | — |
-| P3 | Número inválido ou código vencido → mensagem clara, Gerar outro código e Voltar ao QR | pendente | — |
-| P4 | Conta nova (várias contas) também pode ser conectada por número | pendente | — |
-| B1 | Configurações → Bloqueio do app → define senha (6+ caracteres, digitada duas vezes) → `Ctrl+Shift+L` bloqueia e a janela mostra só a tela de bloqueio | pendente | — |
-| B2 | Senha certa → volta onde estava; senha errada → erro e espera crescente entre tentativas | pendente | — |
-| B3 | Bloqueio automático: ao abrir o app e depois do tempo parado escolhido (nunca, 1, 5, 15 ou 60 min) | pendente | — |
-| B4 | App bloqueado e chega mensagem → o aviso do sistema mostra só "Nova mensagem", sem nome nem texto | pendente | — |
-| B5 | Trocar ou remover a senha pede a senha atual; "Esqueci a senha" só apaga a senha saindo de todas as contas | pendente | — |
+| P1 | Tela de conexão → "Conectar com número de telefone" → digita o número com DDI → aparece o código de 8 caracteres e o passo a passo | passou (local) | nível 4: roteiro no navegador com respostas simuladas e `pair::tests::sucesso_manda_so_digitos_e_devolve_o_codigo`; prints `numero-*.png` no #206 |
+| P2 | Digita o código no celular → o app conecta e abre as conversas (WhatsApp real) | não provado | só com evento falso; falta parear com um celular de verdade no app instalado |
+| P3 | Número inválido ou código vencido → mensagem clara, Gerar outro código e Voltar ao QR | passou (local) | nível 4: `numero_invalido_nao_chama_o_whatsapp`, `falhas_do_whatsapp_viram_status`, roteiro e prints no #206 |
+| P4 | Conta nova (várias contas) também pode ser conectada por número | não provado | só por leitura do código: o app desktop não roda na nuvem |
+| B1 | Configurações → Bloqueio do app → define senha (6+ caracteres, digitada duas vezes) → `Ctrl+Shift+L` bloqueia e a janela mostra só a tela de bloqueio | passou (local) | nível 4: roteiro `bloqueio.mjs` no navegador e testes de `lock::tests`; prints `bloqueio-*.png` no #207; falta o atalho no app instalado |
+| B2 | Senha certa → volta onde estava; senha errada → erro e espera crescente entre tentativas | passou (local) | nível 4: `espera_e_imposta_e_sobrevive_a_reabrir`, `tentativas_em_paralelo_contam_uma_a_uma` e roteiro |
+| B3 | Bloqueio automático: ao abrir o app e depois do tempo parado escolhido (nunca, 1, 5, 15 ou 60 min) | passou (local) | nível 4: `bloqueia_ao_abrir_e_pelo_tempo_parado`, `uso_depois_do_prazo_avisa_as_paginas`; no roteiro bloqueou em 59 s com 1 min |
+| B4 | App bloqueado e chega mensagem → o aviso do sistema mostra só "Nova mensagem", sem nome nem texto | passou (local) | nível 4: `bloqueado_so_mostra_nova_mensagem` (conteúdo do aviso); falta o aviso real no Windows |
+| B5 | Trocar ou remover a senha pede a senha atual. Não há recuperação: quem esquece fecha o app e apaga `app-lock.json` na pasta do app (nada é apagado e nenhuma conta sai) | pendente | mudou em 25/12: saiu o "Esqueci a senha" (decisão do Renan); prova depois do ajuste no #207 |
 | T1 | Menu da conversa → Trancar (na 1ª vez define o código) → ela some da lista, da busca e do contador de não lidas | pendente | — |
 | T2 | Lista → Trancadas → código certo → vê as trancadas e usa a conversa normalmente; sair da pasta tranca de novo | pendente | — |
 | T3 | Mensagem nova em conversa trancada → sem aviso do sistema e sem classificação, resumo ou tradução por IA | pendente | — |
 | T4 | MCP (`listar_conversas`, `ler_mensagens`, `buscar_mensagens`, envio e ações) → a trancada não aparece e pedir por número devolve "conversa não encontrada" | pendente | — |
 | T5 | Destrancar pela pasta → a conversa volta à lista normal | pendente | — |
 | T6 | Código errado → erro e espera crescente; a API local não entrega mensagem de trancada sem a pasta aberta | pendente | — |
-| L1 | Lista → Ligações → histórico de chamadas feitas, recebidas e perdidas de todas as conversas, mais recentes primeiro, com filtro Perdidas | pendente | — |
-| L2 | Clicar numa linha abre a conversa na ligação; o botão ao lado liga de volta | pendente | — |
-| L3 | Ligação de conversa trancada não aparece na aba | pendente | — |
-| L4 | Configurações → Chamadas → Apertar para falar (tecla Espaço por padrão) → na chamada o microfone só abre com a tecla pressionada, e a faixa mostra o estado | pendente | — |
-| L5 | Com Apertar para falar desligado, a chamada de voz funciona como hoje | pendente | — |
+| L1 | Lista → Ligações → histórico de chamadas feitas, recebidas e perdidas de todas as conversas, mais recentes primeiro, com filtro Perdidas | passou (local) | nível 4: `historico_de_ligacoes_ordena_filtra_e_pagina`, `historico_de_ligacoes_pela_rota` e roteiro no navegador; prints `ligacoes-*.png` no #209 |
+| L2 | Clicar numa linha abre a conversa na ligação; o botão ao lado liga de volta | passou (local) | nível 4: roteiro (abre na ligação; ligar de volta chama a rota uma vez e trata o erro); falta ligação real |
+| L3 | Ligação de conversa trancada não aparece na aba | pendente | depende do tema Trancar conversa; a consulta já está num ponto só (`Store::list_calls`) |
+| L4 | Configurações → Chamadas → Apertar para falar (tecla Espaço por padrão) → na chamada o microfone só abre com a tecla pressionada, e a faixa mostra o estado | passou (local) | nível 4: `tests/ptt.test.ts` e roteiro com chamada simulada (segurar, soltar, perder o foco, repetição, campo de texto); falta chamada real |
+| L5 | Com Apertar para falar desligado, a chamada de voz funciona como hoje | passou (local) | nível 4: roteiro sem pedido automático de mudo com a opção desligada; testes de chamada existentes sem mudança |
 | V1 | Botão de vídeo no cabeçalho → chamando com a própria câmera à vista → o outro atende → vídeo dos dois lados | pendente | — |
 | V2 | Chamada de vídeo recebida → faixa com Atender → abre a tela de vídeo no desenho escolhido | pendente | — |
 | V3 | Durante o vídeo: mudo, ligar e desligar a câmera, trocar câmera, microfone e saída, encerrar; voltar às conversas deixa a chamada na faixa | pendente | — |
