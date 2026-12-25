@@ -200,9 +200,28 @@ fn extname(name: &str) -> &str {
     }
 }
 
+/// O tipo que quem enviou declarou, reduzido a `tipo/subtipo` em minúsculas. Parâmetros e o que não for um nome
+/// de tipo ficam de fora: o navegador lê `image/png, text/html` como HTML.
+fn clean_type(declared: &str) -> Option<String> {
+    let base = inbox_core::js::js_trim(declared.split(';').next().unwrap_or("")).to_lowercase();
+    let name = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"!#$&^_.+-".contains(&b));
+    base.split_once('/').is_some_and(|(kind, sub)| name(kind) && name(sub)).then_some(base)
+}
+
+/// O que o navegador pode abrir na origem do app: mídia, PDF e texto puro. O resto só sai como download, porque
+/// HTML, SVG e XML abertos como página rodam script com acesso à API local.
+pub fn opens_inline(served: &str) -> bool {
+    let Some(base) = clean_type(served) else { return false };
+    match base.split_once('/') {
+        Some(("image" | "video" | "audio", sub)) => !sub.ends_with("+xml"),
+        _ => matches!(base.as_str(), "application/pdf" | "text/plain" | "text/csv" | "application/json"),
+    }
+}
+
+/// O tipo devolvido ao navegador: nunca o texto que veio de fora, só um nome de tipo válido ou um fixo daqui.
 pub fn served_type(mimetype: &str, file_name: Option<&str>) -> String {
-    if !mimetype.is_empty() && mimetype != "application/octet-stream" {
-        return mimetype.to_string();
+    if let Some(declared) = clean_type(mimetype).filter(|t| t != "application/octet-stream") {
+        return declared;
     }
     let by_ext = match extname(file_name.unwrap_or("")).to_lowercase().as_str() {
         ".pdf" => Some("application/pdf"),
@@ -214,11 +233,7 @@ pub fn served_type(mimetype: &str, file_name: Option<&str>) -> String {
         ".csv" => Some("text/csv; charset=utf-8"),
         _ => None,
     };
-    match by_ext {
-        Some(t) => t.to_string(),
-        None if !mimetype.is_empty() => mimetype.to_string(),
-        None => "application/octet-stream".into(),
-    }
+    by_ext.unwrap_or("application/octet-stream").to_string()
 }
 
 /// Igual ao `KNOWN_EXT` de `server/mime.ts`.
@@ -267,6 +282,21 @@ mod tests {
         assert_eq!(album_kind("image/gif"), None);
         assert_eq!(album_kind("Video/MP4"), Some("video"));
         assert_eq!(served_type("application/octet-stream", Some("a.PDF")), "application/pdf");
+        let served = |declared: &str| served_type(declared, None);
+        assert_eq!(served(" Audio/OGG ; codecs=opus"), "audio/ogg");
+        assert_eq!(served("image/png;,text/html"), "image/png");
+        assert_eq!(served("image/png\n"), "image/png");
+        for garbage in ["image/png, text/html", "image/png,text/html", "image/svg+xml x", "image/é", "image/", "/png", "html", ""] {
+            assert_eq!(served(garbage), "application/octet-stream", "{garbage}");
+        }
+        assert_eq!(served_type("image/png, text/html", Some("a.pdf")), "application/pdf");
+        for inline in ["application/pdf", "image/png", "IMAGE/JPEG", "video/mp4", "audio/ogg; codecs=opus", "text/plain; charset=utf-8", "text/csv", "application/json", "application/pdf;,text/html"] {
+            assert!(opens_inline(&served(inline)), "{inline}");
+        }
+        for download in ["text/html", " Text/HTML ; charset=utf-8", "image/svg+xml", "image/x+xml", "video/x+xml", "application/xhtml+xml", "text/xml", "application/xml", "application/octet-stream", "application/msword", "text/javascript", "image/png, text/html", "image/svg+xml x"] {
+            assert!(!opens_inline(&served(download)), "{download}");
+        }
+        assert!(!opens_inline("image/png, text/html"));
         assert_eq!(download_name("image/png", Some("  ")), "arquivo.png");
         assert_eq!(download_name("image/png", Some("x.bin")), "x.bin.png");
         assert_eq!(download_name("application/pdf", Some("Booking #38.155 receipt")), "Booking #38.155 receipt.pdf");

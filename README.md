@@ -83,7 +83,7 @@ No app instalado, tudo fica em `%APPDATA%\WhatsApp Inbox\data` (no modo de desen
 
 Desinstalar o app não apaga essa pasta.
 
-O servidor só escuta em `127.0.0.1` e recusa pedidos de outras origens.
+O servidor só escuta em `127.0.0.1` e recusa pedidos de outras origens. Anexo recebido só abre no navegador se for mídia, PDF ou texto puro; HTML, SVG e XML sempre saem como download, porque abertos como página rodariam script com acesso às conversas.
 
 ## Desenvolvimento
 
