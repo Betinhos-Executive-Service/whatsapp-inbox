@@ -46,6 +46,7 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Só o vídeo do contato e uma barra de 44 px: nome, **Voltar** (também Esc) e **Encerrar**. Sem a própria imagem, sem mensagens.
 - Câmera do contato desligada: avatar e "Câmera desligada"; depois de 30 s a janela fecha. Fim da chamada, app bloqueado, conversa trancada com a pasta fechada ou vídeo indisponível: fecha.
 - Wayland não garante "sempre por cima": a janela abre e pode ficar atrás.
+- Comportamento conhecido, a conferir no Windows: um diálogo do próprio Inbox (Anexar, Salvar como) tira o foco da janela e faz a flutuante aparecer; o Alt+Tab mostra a miniatura dela com o vídeo; e Encerrar por ela pode trazer o Inbox para a frente.
 
 ## Própria câmera e pedido de vídeo (só com a opção ligada)
 - Cabeçalho da conversa: "Ligar com vídeo" ao lado do telefone; em cabeçalho com menos de 400 px, "Notas" fica só com o ícone. O painel abre já chamando, com "Vídeo · chamando".

@@ -568,7 +568,10 @@ async fn start_instance(app: AppHandle, account: Account) {
                             push_rail(&app2);
                             float::sync_soon(&app2, Duration::ZERO);
                         }
-                        Err(RecvError::Closed) => break,
+                        Err(RecvError::Closed) => {
+                            float::sync_soon(&app2, Duration::ZERO);
+                            break;
+                        }
                     }
                 }
             });
@@ -621,10 +624,10 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
     }
     let Ok(v) = serde_json::from_str::<Value>(data) else { return };
     let c = ctx(app);
-    // O que muda se a flutuante do vídeo deve existir. O bloqueio a fecha sem esperar.
+    // O que muda se a flutuante do vídeo deve existir. O que tira a imagem de vista a fecha sem esperar.
     match name {
-        "lock" => float::sync_soon(app, Duration::ZERO),
-        "call" | "locked-folder" | "chat-hidden" | "state" => float::sync_soon(app, float::SETTLE),
+        "lock" | "locked-folder" | "chat-hidden" => float::sync_soon(app, Duration::ZERO),
+        "call" | "state" => float::sync_soon(app, float::SETTLE),
         _ => {}
     }
     if matches!(name, "message" | "chat" | "reload" | "lock") {
@@ -839,6 +842,8 @@ async fn remove_existing(app: AppHandle, id: String) {
         persist(&c, next);
     }
     let removed = c.insts.lock().unwrap().remove(&id);
+    // Sem a conta, a chamada dela não tem mais flutuante.
+    float::sync_soon(&app, Duration::ZERO);
     if let Some(wv) = app.get_webview(&label(&id)) {
         let _ = wv.close();
     }
@@ -1429,6 +1434,8 @@ fn save_window_state_soon(app: &AppHandle) {
 
 async fn quit(app: AppHandle) {
     ctx(&app).quitting.store(true, Ordering::SeqCst);
+    // A flutuante do vídeo some já: desligar as contas pode levar até 10 s.
+    float::sync_soon(&app, Duration::ZERO);
     save_window_state(&app);
     // Sair nunca fica preso a uma conta que não termina de desligar.
     let _ = tokio::time::timeout(Duration::from_secs(10), close_all(&app)).await;

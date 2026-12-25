@@ -71,10 +71,14 @@ export function useVideoPanel(call: Call | null, enabled: boolean) {
   };
 }
 
-/** Uma das imagens da chamada. Conexão que cai é reaberta com espera crescente, até desistir. `onDrop`: caiu. */
-export function useVideoFeed(path: string, canvas: RefObject<HTMLCanvasElement | null>, stage: RefObject<HTMLElement | null>, enabled: boolean, onDrop?: () => void) {
+/** Uma das imagens da chamada. Conexão que cai é reaberta com espera crescente, até desistir. `onDrop`: caiu.
+ * `stale`: a câmera do outro lado parou; o que já chegou não volta à tela, só um quadro novo. */
+export function useVideoFeed(path: string, canvas: RefObject<HTMLCanvasElement | null>, stage: RefObject<HTMLElement | null>, enabled: boolean, onDrop?: () => void, stale = false) {
   const [hasFrame, setHasFrame] = useState(false);
   const [gaveUp, setGaveUp] = useState(false);
+  if (stale && hasFrame) setHasFrame(false);
+  const staleNow = useRef(stale);
+  staleNow.current = stale;
   useEffect(() => {
     if (!enabled) return;
     const painter = createPainter(canvas.current!);
@@ -87,7 +91,7 @@ export function useVideoFeed(path: string, canvas: RefObject<HTMLCanvasElement |
       close = openFeed(path, stage.current!, painter.paint, {
         frame: () => {
           drew = true;
-          setHasFrame(true);
+          if (!staleNow.current) setHasFrame(true);
         },
         close: () => {
           onDrop?.();
@@ -134,7 +138,7 @@ export function VideoPanel({ ctl, panel, onOpenChat }: { ctl: CallController; pa
   const root = useRef<HTMLElement>(null);
   useKeepFocus(root);
   const active = call?.state === "active";
-  const { hasFrame, gaveUp } = useVideoFeed("/api/calls/video", canvas, stage, active);
+  const { hasFrame, gaveUp } = useVideoFeed("/api/calls/video", canvas, stage, active, undefined, !!call?.peerCameraOff);
   // Quem abriu o painel (Atender, "Ver vídeo") estava na faixa, que sai junto: o foco fica no painel, não no `body`.
   useEffect(() => {
     if (document.activeElement === document.body) collapse.current?.focus();

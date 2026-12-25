@@ -15,6 +15,8 @@ export function FloatingVideo() {
   // `undefined`: ainda não perguntou.
   const [call, setCall] = useState<Call | null | undefined>(undefined);
   const [locked, setLocked] = useState(false);
+  // Algo foi trancado: sem imagem até o servidor dizer se ainda pode.
+  const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -22,7 +24,10 @@ export function FloatingVideo() {
 
   const refresh = useCallback(() => {
     void api.lock().then((s) => setLocked(s.locked), () => undefined);
-    void api.calls().then((r) => setCall(r.current), () => undefined);
+    void api.calls().then((r) => {
+      setCall(r.current);
+      setChecking(false);
+    }, () => undefined);
   }, []);
 
   useEffect(() => {
@@ -31,7 +36,12 @@ export function FloatingVideo() {
     events.onopen = refresh;
     events.addEventListener("call", (e) => setCall((current) => applyCallEvent(current ?? null, data(e) as Call) ?? null));
     events.addEventListener("lock", (e) => setLocked((data(e) as { locked: boolean }).locked));
-    events.addEventListener("locked-folder", refresh);
+    const recheck = () => {
+      setChecking(true);
+      refresh();
+    };
+    events.addEventListener("locked-folder", recheck);
+    events.addEventListener("chat-hidden", recheck);
     // Tema e aparência mudados no Inbox valem aqui na hora.
     const restyle = () => {
       applyTheme(storedTheme());
@@ -49,7 +59,7 @@ export function FloatingVideo() {
 
   // Chamada de conversa trancada com a pasta fechada chega sem `chatJid`.
   const shown = !locked && !!call?.chatJid && !!call.video && call.state !== "ended";
-  const { hasFrame, gaveUp } = useVideoFeed("/api/calls/video", canvas, stage, shown && call?.state === "active", refresh);
+  const { hasFrame, gaveUp } = useVideoFeed("/api/calls/video", canvas, stage, shown && call?.state === "active", refresh, !!call?.peerCameraOff);
 
   /** Por que não há mais o que mostrar: a janela pede para fechar. */
   const over = locked ? "App bloqueado"
@@ -62,9 +72,9 @@ export function FloatingVideo() {
     if (over) desktop()?.videoClose?.();
   }, [over]);
 
-  const name = shown ? callName(call) : "";
+  const name = shown && !checking ? callName(call) : "";
   const cameraOff = !over && !!call?.peerCameraOff;
-  const status = over ?? (cameraOff ? "Câmera desligada" : hasFrame ? null : "Conectando vídeo…");
+  const status = over ?? (cameraOff ? "Câmera desligada" : hasFrame && !checking ? null : "Conectando vídeo…");
 
   const hangup = () => {
     if (!call) return;
@@ -83,7 +93,7 @@ export function FloatingVideo() {
         <div className="call-video__status" role="status">
           {status && (
             <>
-              {shown && <Avatar jid={call.chatJid} name={name} className="call-float__avatar" />}
+              {shown && !checking && <Avatar jid={call.chatJid} name={name} className="call-float__avatar" />}
               <span className="call-video__label">
                 {(cameraOff || !!over) && <VideoOff size={14} aria-hidden />} {status}
               </span>

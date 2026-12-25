@@ -70,9 +70,6 @@ fn sync(app: &AppHandle) {
     let Some(main) = app.get_window("main") else { return };
     let visible = main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false);
     let focused = visible && main.is_focused().unwrap_or(false);
-    if focused {
-        st.dismissed = None;
-    }
     if let Some(m) = main.current_monitor().ok().flatten().filter(|_| visible) {
         st.area = Some(work_area(&m));
     }
@@ -121,9 +118,9 @@ fn sync(app: &AppHandle) {
         dismissed: st.dismissed.as_deref(),
         active_account: &active,
     };
-    let wanted = float_rule::wanted(&lines, screen);
-    let step = float_rule::step(open, wanted);
+    let float_rule::Decision { step, wanted, dismissed } = float_rule::decide(&lines, screen);
     let wanted = wanted.cloned();
+    st.dismissed = dismissed;
     if matches!(step, Step::Close | Step::Replace) {
         close(app, &mut st);
     }

@@ -34,8 +34,21 @@ pub struct Screen<'a> {
     pub active_account: &'a str,
 }
 
+pub struct Decision<'a> {
+    pub step: Step,
+    /// A chamada da flutuante a abrir ou manter.
+    pub wanted: Option<&'a Line>,
+    /// O "fechada pela pessoa" que segue valendo: o Inbox com o foco o esquece.
+    pub dismissed: Option<String>,
+}
+
+pub fn decide<'a>(lines: &'a [Line], screen: Screen) -> Decision<'a> {
+    let wanted = wanted(lines, screen);
+    Decision { step: step(screen.open, wanted), wanted, dismissed: screen.dismissed.filter(|_| !screen.inbox_focused).map(String::from) }
+}
+
 /// A chamada que deve ter flutuante agora. Uma só: a que já a tem, senão a da conta na tela, senão a primeira.
-pub fn wanted<'a>(lines: &'a [Line], screen: Screen) -> Option<&'a Line> {
+fn wanted<'a>(lines: &'a [Line], screen: Screen) -> Option<&'a Line> {
     if screen.inbox_focused || screen.app_locked {
         return None;
     }
@@ -64,7 +77,7 @@ pub enum Step {
     Replace,
 }
 
-pub fn step(open: Option<(&str, &str)>, wanted: Option<&Line>) -> Step {
+fn step(open: Option<(&str, &str)>, wanted: Option<&Line>) -> Step {
     match (open, wanted) {
         (None, None) => Step::Keep,
         (None, Some(_)) => Step::Open,
@@ -130,6 +143,7 @@ mod tests {
         assert_eq!(next(&[Line { video: false, ..line("1", "c") }], OPEN), Step::Close);
         assert_eq!(next(&[Line { hidden: true, ..line("1", "c") }], OPEN), Step::Close);
         assert_eq!(next(&[line("1", "c")], Screen { app_locked: true, ..OPEN }), Step::Close);
+        assert_eq!(next(&[Line { enabled: false, ..line("1", "c") }], OPEN), Step::Close);
     }
 
     #[test]
@@ -150,6 +164,17 @@ mod tests {
         let closed = Screen { dismissed: Some("c"), ..AWAY };
         assert_eq!(next(&[line("1", "c")], closed), Step::Keep);
         assert_eq!(next(&[line("1", "outra")], closed), Step::Open);
+    }
+
+    #[test]
+    fn o_inbox_com_o_foco_esquece_a_que_foi_fechada() {
+        let lines = [line("1", "c")];
+        let closed = Screen { dismissed: Some("c"), ..AWAY };
+        assert_eq!(decide(&lines, closed).dismissed.as_deref(), Some("c"));
+        let back = decide(&lines, Screen { inbox_focused: true, ..closed }).dismissed;
+        assert_eq!(back, None);
+        // Saindo de novo, a mesma chamada volta a ter a janela.
+        assert_eq!(next(&lines, Screen { dismissed: back.as_deref(), ..AWAY }), Step::Open);
     }
 
     #[test]

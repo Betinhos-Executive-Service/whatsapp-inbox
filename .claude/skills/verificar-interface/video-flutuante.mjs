@@ -48,7 +48,7 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 async function open({ current = call(), locked = false, theme = "light", bridge = true, refuse = false, path = "/?janela=video", viewport = { width: 320, height: 220 } } = {}) {
   await context?.close();
-  fake = { current, locked, refuse, posts: [], sockets: 0, pages: 0, fail: null };
+  fake = { current, locked, refuse, posts: [], sockets: 0, pages: 0, fail: null, number: 7, hold: false, held: [], calls: null };
   context = await browser.newContext({ viewport, locale: "pt-BR" });
   await context.addInitScript((t) => !localStorage.getItem("inbox:theme") && localStorage.setItem("inbox:theme", t), theme);
   await context.addInitScript(() => {
@@ -70,7 +70,9 @@ async function open({ current = call(), locked = false, theme = "light", bridge 
   });
   if (bridge) {
     await context.addInitScript(() => {
-      window.__TAURI_INTERNALS__ = { invoke: async (cmd, { channel }) => (window.__invoked.push(`${cmd} ${channel}`), null) };
+      // A página principal lê estas duas respostas ao abrir.
+      const answers = { "update:get": { status: "idle" }, "app:info": { version: "0.0.0", packaged: false } };
+      window.__TAURI_INTERNALS__ = { invoke: async (cmd, { channel }) => (window.__invoked.push(`${cmd} ${channel}`), answers[channel] ?? null) };
     });
     await context.addInitScript({ content: BRIDGE });
   }
@@ -79,7 +81,11 @@ async function open({ current = call(), locked = false, theme = "light", bridge 
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(8000);
   await page.route("**/api/lock", (r) => r.fulfill({ json: { locked: fake.locked, enabled: fake.locked, autoLockMinutes: 0 } }));
-  await page.route("**/api/calls", (r) => r.fulfill({ json: { supported: true, current: fake.current, devices: [], device: null } }));
+  await page.route("**/api/calls", async (r) => {
+    // `calls`: segura a resposta até o roteiro soltar.
+    await fake.calls;
+    await r.fulfill({ json: { supported: true, current: fake.current, devices: [], device: null } });
+  });
   await page.route("**/api/calls/*/hangup", (r) => {
     fake.posts.push(new URL(r.request().url()).pathname);
     if (fake.fail) return r.fulfill({ status: 500, json: { error: fake.fail } });
@@ -91,7 +97,9 @@ async function open({ current = call(), locked = false, theme = "light", bridge 
     if (fake.refuse) return void ws.close();
     let closed = false;
     ws.onClose(() => (closed = true));
-    ws.onMessage(() => setTimeout(() => !closed && ws.send(frame(7)), 60));
+    const answer = () => !closed && ws.send(frame(fake.number));
+    // `hold`: o contato não manda imagem; o pedido fica esperando.
+    ws.onMessage(() => (fake.hold ? fake.held.push(answer) : setTimeout(answer, 60)));
   });
   await page.goto(base + path);
 }
@@ -103,8 +111,8 @@ const asked = async (what) => (await invoked()).filter((i) => i === `bridge ${wh
 const sse = (type, data) => page.evaluate(([t, d]) => window.__sse[t](d), [type, data]);
 const status = (text) => page.locator(".call-float [role=status]").filter({ hasText: text }).waitFor();
 /** O número desenhado no canvas é o da imagem do contato. */
-const showsContact = () =>
-  page.waitForFunction(() => {
+const showsContact = (number = 7) =>
+  page.waitForFunction((n) => {
     const canvas = document.querySelector(".call-float canvas");
     if (!canvas?.width || canvas.hidden) return false;
     const copy = document.createElement("canvas");
@@ -113,8 +121,8 @@ const showsContact = () =>
     context.drawImage(canvas, 0, 0);
     let read = 0;
     for (let bit = 0; bit < 16; bit++) if (context.getImageData((bit % 8) * 16 + 8, (bit >> 3) * 16 + 8, 1, 1).data[1] > 128) read |= 1 << bit;
-    return read === 7;
-  });
+    return read === n;
+  }, number);
 const shot = async (name) => {
   await page.mouse.move(1, 1);
   await wait(150);
@@ -183,6 +191,20 @@ const steps = {
     await status("Conversa trancada");
     assert.equal(await page.locator(".call-float canvas").isHidden(), true);
     assert.equal(await page.getByText("Mariana").count(), 0);
+    // A imagem sai na hora do aviso, sem esperar a resposta das rotas nem o socket cair.
+    for (const [event, data] of [["chat-hidden", { jid }], ["locked-folder", { open: false }]]) {
+      await open();
+      await showsContact();
+      let release;
+      fake.calls = new Promise((done) => (release = done));
+      fake.current = hidden();
+      await sse(event, data);
+      await page.locator(".call-float canvas").waitFor({ state: "hidden", timeout: 1000 });
+      assert.equal(await page.getByText("Mariana").count(), 0, event);
+      assert.equal(await asked("video:close"), 0, "pediu para fechar antes de saber");
+      release();
+      await status("Conversa trancada");
+    }
     // Bloqueado, ao abrir e com ela aberta.
     await open({ locked: true, refuse: true });
     await status("App bloqueado");
@@ -208,6 +230,7 @@ const steps = {
   async 4() {
     await open();
     await showsContact();
+    fake.hold = true;
     await sse("call", call({ peerCameraOff: true }));
     await status("Câmera desligada");
     assert.equal(await page.locator(".call-float canvas").isHidden(), true);
@@ -215,8 +238,14 @@ const steps = {
     assert.equal(await asked("video:close"), 0, "quem decide fechar por isso é o app");
     await shot("camera-desligada");
     await sse("call", call());
-    await showsContact();
-    return "avatar e aviso; a imagem volta com a câmera";
+    await status("Conectando vídeo…");
+    await wait(300);
+    assert.equal(await page.locator(".call-float canvas").isHidden(), true, "o quadro de antes de desligar voltou");
+    fake.number = 8;
+    fake.hold = false;
+    fake.held.splice(0).forEach((answer) => answer());
+    await showsContact(8);
+    return "avatar e aviso; religada, só o quadro novo aparece";
   },
   async 5() {
     for (const [theme, name] of [["light", "claro"], ["dark", "escuro"]]) {
@@ -246,21 +275,29 @@ const steps = {
     return "320×220 sem corte nem rolagem, claro e escuro, foco visível, tema acompanha";
   },
   async 6() {
-    await open({ bridge: false, path: "/", viewport: { width: 1280, height: 800 } });
-    await page.locator(".chat-item").first().waitFor();
-    await sse("call", call());
-    await page.locator(".call-bar").waitFor();
-    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-    await wait(1000);
-    assert.equal(fake.pages, 1, "o navegador abriu outra janela");
-    assert.equal(await page.locator(".call-float").count(), 0);
-    assert.deepEqual(await invoked(), []);
+    const app = { path: "/", viewport: { width: 1280, height: 800 } };
+    const blurInCall = async () => {
+      await page.locator(".chat-item").first().waitFor();
+      await sse("call", call());
+      await page.locator(".call-bar").waitFor();
+      await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+      await wait(1000);
+      assert.equal(fake.pages, 1, "abriu outra janela");
+      assert.equal(await page.locator(".call-float").count(), 0);
+    };
+    await open({ ...app, bridge: false });
+    await blurInCall();
+    // Com a ponte: quem decide é o app, a página principal não pede nada sobre a flutuante.
+    await open(app);
+    await blurInCall();
+    assert.ok((await invoked()).length, "a ponte não foi usada");
+    assert.deepEqual((await invoked()).filter((i) => i.includes("video:")), []);
     // A página da flutuante aberta à mão, sem o app: os botões não quebram.
     await open({ bridge: false });
     await showsContact();
     await button("Voltar").click();
     await page.keyboard.press("Escape");
-    return "sem Tauri nada pede a flutuante, e a página dela não quebra";
+    return "a página principal não abre janela nem pede video:* ao perder o foco, com e sem a ponte; a da flutuante não quebra sem o app";
   },
 };
 

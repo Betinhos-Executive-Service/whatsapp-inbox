@@ -355,9 +355,10 @@ try {
   assert.equal(await page.locator(".call-video__canvas").isVisible(), false);
   await shot(page, "camera-desligada");
   await emit(page, { ...current, peerCameraOff: undefined });
-  await page.locator(".call-video__canvas").waitFor();
+  await panel(page).getByText("Conectando vídeo…").waitFor();
+  assert.equal(await page.locator(".call-video__canvas").isVisible(), false, "o quadro de antes de desligar voltou");
   await show(page, 900, 640, 360, 0);
-  ok("6: câmera desligada mostra avatar e aviso; religada, a imagem volta");
+  ok("6: câmera desligada mostra avatar e aviso; religada, só um quadro novo volta à tela");
   let count = sockets.length;
   await asks.at(-1).socket.ws.close();
   await until(() => sockets.length === count + 1);
