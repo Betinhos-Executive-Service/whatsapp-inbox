@@ -207,27 +207,18 @@ function QuickRejectMenu({ onPick, onClose, disabled }: { onPick: (text: string)
 
 /** Faixa no topo da janela. Empurra o app para baixo (grid), sem cobrir nada. */
 export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: (jid: string) => void }) {
-  const { call, busy, error } = ctl;
-  const [menu, setMenu] = useState(false);
-  // Estável: o menu registra os listeners e foca o 1º item uma vez, não a cada render da faixa.
-  const closeMenu = useCallback(() => setMenu(false), []);
-  const callId = call?.id;
-  useEffect(() => setMenu(false), [callId, call?.state]);
+  const { call } = ctl;
   if (!ctl.supported || !call) return null;
-  return <CallStrip ctl={ctl} call={call} busy={busy} error={error} menu={menu} setMenu={setMenu} closeMenu={closeMenu} onOpenChat={onOpenChat} />;
+  return <CallStrip ctl={ctl} call={call} onOpenChat={onOpenChat} />;
 }
 
 /** A faixa em si, montada só enquanto há chamada: aparecer não troca nada, só a mudança de estado. */
-function CallStrip({ ctl, call, busy, error, menu, setMenu, closeMenu, onOpenChat }: {
-  ctl: CallController;
-  call: Call;
-  busy: boolean;
-  error: string | null;
-  menu: boolean;
-  setMenu: (update: (v: boolean) => boolean) => void;
-  closeMenu: () => void;
-  onOpenChat: (jid: string) => void;
-}) {
+function CallStrip({ ctl, call, onOpenChat }: { ctl: CallController; call: Call; onOpenChat: (jid: string) => void }) {
+  const { busy, error } = ctl;
+  const [menu, setMenu] = useState(false);
+  // Estável: o menu registra os listeners e foca o 1º item uma vez, não a cada render da faixa.
+  const closeMenu = useCallback(() => setMenu(false), []);
+  useEffect(() => setMenu(false), [call.id, call.state]);
   // Tocando → em chamada → encerrada: o conteúdo troca no lugar, a faixa não entra de novo.
   const who = usePulse<HTMLSpanElement>(call.state, SWAP_IN, MOTION.fast);
   const text = usePulse<HTMLSpanElement>(call.state, SWAP_IN, MOTION.fast);

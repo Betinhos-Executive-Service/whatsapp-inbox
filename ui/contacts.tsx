@@ -1,4 +1,4 @@
-import { MOTION, useExit } from "./motion.ts";
+import { useExit } from "./motion.ts";
 import { exitAttrs, useReturnFocus } from "./exit.tsx";
 import { ArrowLeft, Check, Copy, LoaderCircle, MessageSquareText, Pencil, Trash2, UserRound, UserRoundPen, UserRoundPlus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -293,7 +293,7 @@ export function ContactsPanel({ paused, onClose, onOpen, onNewContact, onNewGrou
 }) {
   const { contacts, error, recent } = useContacts();
   const [query, setQuery] = useState("");
-  const [closing, close] = useExit(onClose, MOTION.exit.duration);
+  const [closing, close] = useExit(onClose);
   const panel = useRef<HTMLElement>(null);
   useReturnFocus(panel, closing);
   const sections = useMemo(() => contactSections(contacts ?? [], query), [contacts, query]);

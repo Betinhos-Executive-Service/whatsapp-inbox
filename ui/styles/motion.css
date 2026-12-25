@@ -73,13 +73,11 @@
 
 /* ===== Conversa ===== */
 /* Entrada e quique de balão, tique e subida das linhas são feitos por script (ui/motion.ts). */
-.messages__jump[data-closing] .jump-end { animation: motion-grow-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.messages__jump[data-closing] .jump-end { animation: motion-grow-in var(--bt-motion-fast) var(--bt-spring-fast) paused, motion-grow-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
 .jump-end .count { animation: motion-bounce var(--bt-motion-detail) var(--bt-spring-detail); }
-.bubble { transform-origin: 0 100%; }
-.bubble--me { transform-origin: 100% 100%; }
-/* Na cascata de abertura quem se move é o conjunto balão + reações, a partir do mesmo canto. */
-.bubble-wrap { transform-origin: 0 100%; }
-.message-row--me .bubble-wrap { transform-origin: 100% 100%; }
+/* Na cascata de abertura quem se move é o conjunto balão + reações, a partir do mesmo canto do balão. */
+.bubble, .bubble-wrap { transform-origin: 0 100%; }
+.bubble--me, .message-row--me .bubble-wrap { transform-origin: 100% 100%; }
 
 /* ===== Menus e seletores ===== */
 /* Crescem do clique ou do botão que abriu. `.bt-menu__panel.ctx-menu` vence a entrada do Menu do DS. */
@@ -119,7 +117,7 @@
 /* Fica atrás das abas, dentro do próprio `tablist`; o visual de "aba escolhida" é de cada estilo. Com ele
  * no lugar, a aba escolhida deixa o fundo, a borda e a sombra para ele (`!important`: vale por cima das
  * regras de cada estilo, tema e destaque sem repetir a lista delas). O anel de foco continua na aba. */
-:has(> .tab-indicator) { position: relative; isolation: isolate; }
+:where(.segmented, .settings-tabs):has(> .tab-indicator) { position: relative; isolation: isolate; }
 .tab-indicator { display: none; position: absolute; z-index: -1; pointer-events: none; transform-origin: 0 0; }
 /* Camada de rótulos (opcional): por cima das abas, cada cópia no lugar medido da aba dela. */
 .tab-indicator__labels { display: none; position: absolute; top: 0; left: 0; z-index: 1; pointer-events: none; }

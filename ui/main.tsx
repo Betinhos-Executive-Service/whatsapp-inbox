@@ -100,7 +100,7 @@ import { UpdateDialog } from "./update.tsx";
 import { ForwardDialog } from "./forward.tsx";
 import { exitAttrs, Exit, useClosing } from "./exit.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
-import { animate, BUBBLE_IN, flipMoves, freshTail, MOTION, motionOff, toastPoses, OPEN_IN, openingCascade, openingGate, POP_IN, SPIN_BACK, SPIN_IN, STATUS_IN, SWAP_IN, TICK_IN, useLinger, usePulse, centerOf, type Point } from "./motion.ts";
+import { animate, BUBBLE_IN, flipMoves, freshTail, MOTION, motionOff, toastPoses, OPEN_IN, openingCascade, openingGate, POP_IN, SPIN_BACK, SPIN_IN, STATUS_IN, SWAP_IN, TICK_IN, transformNow, useLinger, useLingerList, usePulse, centerOf, type Point } from "./motion.ts";
 import { RollingCount } from "./rolling-count.tsx";
 import { TabIndicator } from "./tab-indicator.tsx";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
@@ -214,24 +214,8 @@ function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) =>
   const [pinned, setPinned] = useState(false);
   const open = hover || focus || pinned;
 
-  // Quem sai continua no mesmo elemento até a saída terminar. Ajuste feito durante o desenho: num efeito,
-  // o React tiraria o elemento e criaria outro, que entraria de novo antes de sair.
-  const [seen, setSeen] = useState(toasts);
-  const [leaving, setLeaving] = useState<Toast[]>([]);
-  if (seen !== toasts) {
-    setSeen(toasts);
-    const gone = seen.filter((t) => !toasts.some((x) => x.id === t.id));
-    if (gone.length && !motionOff()) setLeaving((list) => [...list, ...gone]);
-  }
-  const timers = useRef(new Set<number>());
-  useEffect(() => {
-    for (const { id } of leaving) {
-      if (timers.current.has(id)) continue;
-      timers.current.add(id);
-      window.setTimeout(() => setLeaving((list) => list.filter((x) => x.id !== id)), MOTION.exit.duration);
-    }
-  }, [leaving]);
-  const rows = [...toasts, ...leaving].sort((a, b) => b.id - a.id);
+  // Quem sai continua no mesmo elemento até a saída terminar.
+  const rows = [...useLingerList(toasts)].sort((a, b) => b.item.id - a.item.id);
 
   // O tempo de quem some sozinho só corre com a pilha fechada.
   const left = useRef(new Map<number, number>());
@@ -280,19 +264,17 @@ function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) =>
     if (box.current) layoutToasts(box.current, open);
   });
   // A largura muda com a janela e o texto quebra em outra altura.
-  const openRef = useRef(open);
-  openRef.current = open;
   useEffect(() => {
     const el = box.current!;
     let width = el.offsetWidth; // só a largura: a altura quem grava é o próprio layout
     const observer = new ResizeObserver(() => {
       if (el.offsetWidth === width) return;
       width = el.offsetWidth;
-      layoutToasts(el, openRef.current);
+      layoutToasts(el, open);
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [open]);
 
   let level = 0;
   return (
@@ -306,8 +288,7 @@ function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) =>
       onFocus={(e) => e.target.matches(":focus-visible") && setFocus(true)}
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFocus(false)}
     >
-      {rows.map((t) => {
-        const closing = !toasts.some((x) => x.id === t.id);
+      {rows.map(({ item: t, closing }) => {
         const behind = !closing && level++ > 0;
         const back = behind && !open;
         return (
@@ -768,7 +749,7 @@ function ChatList(props: {
       const row = rows.get(key)!;
       const old = rowAnims.current.get(key);
       let carry = 0;
-      if (old && old.playState === "running") carry = new DOMMatrixReadOnly(getComputedStyle(row).transform).m42;
+      if (old && old.playState === "running") carry = transformNow(row).m42;
       old?.cancel();
       const a = animate(row, [{ transform: `translateY(${dy + carry}px)` }, { transform: "none" }], MOTION.move);
       if (!a) {
@@ -1873,7 +1854,8 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
    */
   const contentHeight = (el: HTMLElement) => {
     if (!tailAnims.current.some((a) => a.playState === "running")) return el.scrollHeight;
-    const last = [...el.querySelectorAll<HTMLElement>(".message-row")].at(-1);
+    const rows = el.getElementsByClassName("message-row");
+    const last = rows[rows.length - 1] as HTMLElement | undefined;
     if (!last) return el.scrollHeight;
     const top = last.offsetTop - (last.offsetParent === el ? 0 : el.offsetTop);
     return Math.max(el.clientHeight, top + last.offsetHeight + parseFloat(getComputedStyle(el).paddingBottom));
@@ -2176,7 +2158,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       // aqui está atrasado. Sem acertar, a subida voltaria atrás a cada chegada e a rajada acumularia.
       const start = sliding[0].startTime;
       if (typeof start === "number") sliding[0].currentTime = performance.now() - start;
-      carry = new DOMMatrixReadOnly(getComputedStyle(targetOf(sliding[0])).transform).m42;
+      carry = transformNow(targetOf(sliding[0])).m42;
     }
     sliding.forEach((a) => a.cancel());
     // O balão que ainda está nascendo termina a entrada dele; só a subida recomeça.
@@ -3312,7 +3294,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
           />
         )}
         {jumpShown && (
-          <div className="messages__jump" data-closing={jumpClosing || undefined}>
+          <div className="messages__jump" {...exitAttrs(jumpClosing)}>
             <button
               type="button"
               className="jump-end"

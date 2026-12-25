@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { QuickReply } from "./api.ts";
-import { exitAttrs, useClosing } from "./exit.tsx";
+import { exitAttrs, useClosing, useHeld } from "./exit.tsx";
 import { centerOf, growFrom } from "./motion.ts";
 
 export { fillQuickReply, quickQuery } from "./quick-text.ts";
@@ -19,16 +19,15 @@ export function QuickReplyMenu({ items, active, onPick, onHover }: {
 }) {
   const closing = useClosing();
   // Na saída a lista já esvaziou: desenha a última que houve.
-  const kept = useRef(items);
-  if (items.length) kept.current = items;
+  const kept = useHeld(items, !items.length);
   // A cascata é só de quem abriu: depois que o filtro muda a lista, nada mais entra animado.
-  const signature = kept.current.map((q) => q.shortcut).join();
+  const signature = kept.map((q) => q.shortcut).join();
   const [first] = useState(signature);
   const settled = useRef(false);
   if (signature !== first) settled.current = true;
   return (
     <ul ref={growFromFocus} className="quick-menu quick-menu--replies" role="listbox" id="quick-menu" aria-label="Respostas rápidas" data-settled={settled.current || undefined} {...exitAttrs(closing)}>
-      {kept.current.map((q, i) => (
+      {kept.map((q, i) => (
         <li
           key={q.shortcut}
           id={`quick-${q.shortcut}`}

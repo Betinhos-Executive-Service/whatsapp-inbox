@@ -2,7 +2,7 @@
 // na hora (a ação roda na hora e reabrir funciona), e a Exit segura o último valor pelo tempo da saída
 // para a saída ter o que desenhar. Quem está dentro lê `useClosing()` e põe `data-closing`.
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { useLinger } from "./motion.ts";
+import { growFrom, useLinger, type Point } from "./motion.ts";
 
 const ClosingContext = createContext(false);
 
@@ -11,6 +11,13 @@ export const useClosing = () => useContext(ClosingContext);
 
 /** Atributos do elemento que sai: o CSS toca a saída e `inert` tira clique, foco e tecla. */
 export const exitAttrs = (closing: boolean) => ({ "data-closing": closing || undefined, inert: closing || undefined });
+
+/** O valor de antes da saída: quem sai continua mostrando o que mostrava, com os dados já zerados. */
+export function useHeld<T>(value: T, leaving: boolean): T {
+  const held = useRef(value);
+  if (!leaving) held.current = value;
+  return held.current;
+}
 
 /**
  * Para quem sai e dá o lugar na hora a outro (barra de gravação, barra de seleção): guarda onde o
@@ -36,9 +43,9 @@ export function useLeaveInPlace(el: RefObject<HTMLElement | null>, closing: bool
 
 /** Devolve o foco a quem abriu, sem roubá-lo de quem já clicou em outro lugar: só age com o foco
  * solto (no `body`, num elemento que saiu da tela) ou ainda dentro do que está fechando. */
-export function giveFocusBack(opener: Pick<HTMLElement, "focus"> | null, panel: HTMLElement | null): void {
+export function giveFocusBack(opener: HTMLElement | null, panel: HTMLElement | null, options?: FocusOptions): void {
   const active = document.activeElement;
-  if (!active || active === document.body || !active.isConnected || panel?.contains(active)) opener?.focus?.();
+  if (!active || active === document.body || !active.isConnected || panel?.contains(active)) opener?.focus?.(options);
 }
 
 /** Guarda quem tinha o foco ao abrir e devolve assim que a saída começa (o painel fica `inert` na
@@ -62,11 +69,24 @@ export function useReturnFocus(panel: RefObject<HTMLElement | null>, closing: bo
 
 /** Menus de contexto: devolve o foco a onde ele estava antes de o menu abrir, sem rolar a tela até lá
  * (o menu também fecha por rolagem). Guarda no primeiro desenho: o menu foca o primeiro item logo depois. */
-export function useMenuReturnFocus(panel: RefObject<HTMLElement | null>, closing: boolean): void {
+function useMenuReturnFocus(panel: RefObject<HTMLElement | null>, closing: boolean): void {
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
   useEffect(() => {
-    if (closing) giveFocusBack(opener && { focus: () => opener.focus({ preventScroll: true }) }, panel.current);
+    if (closing) giveFocusBack(opener, panel.current, { preventScroll: true });
   }, [closing, opener, panel]);
+}
+
+/**
+ * Movimento comum dos menus de contexto: devolve o foco ao fechar, cresce a partir de `from` e diz se o
+ * painel já trocou de conteúdo (submenu, emojis): daí em diante o conteúdo novo entra junto, sem cascata.
+ * Chame depois do efeito que posiciona o menu: a origem depende de onde ele ficou.
+ */
+export function useMenuMotion(panel: RefObject<HTMLElement | null>, closing: boolean, from: Point, swappedNow: boolean): true | undefined {
+  const swapped = useRef(false);
+  if (swappedNow) swapped.current = true;
+  useMenuReturnFocus(panel, closing);
+  useLayoutEffect(() => growFrom(panel.current, from));
+  return swapped.current || undefined;
 }
 
 export function Exit<T>({ value, children }: { value: T | null | undefined | false; children: (value: T) => ReactNode }) {

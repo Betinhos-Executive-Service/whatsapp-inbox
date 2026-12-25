@@ -126,22 +126,22 @@ export function freshTail(prev: readonly string[], next: readonly string[], max 
 export const RAPID_SWITCH = 600;
 
 /** Trava da abertura: recebe a hora de cada conversa aberta e diz se ela anima. Conta até as que não animaram. */
-export function openingGate(gap = RAPID_SWITCH): (now: number) => boolean {
+export function openingGate(): (now: number) => boolean {
   let last = -Infinity;
   return (now) => {
-    const calm = now - last >= gap;
+    const calm = now - last >= RAPID_SWITCH;
     last = now;
     return calm;
   };
 }
 
 /**
- * Cascata ao abrir a conversa: as `max` linhas visíveis mais próximas do fim, da mais nova para a mais
+ * Cascata ao abrir a conversa: as 8 linhas visíveis mais próximas do fim, da mais nova para a mais
  * antiga. A última, que se lê primeiro, começa na hora. `rows` vem na ordem da tela.
  */
-export function openingCascade(rows: readonly { top: number; bottom: number }[], view: { top: number; bottom: number }, max = 8): { index: number; delay: number }[] {
+export function openingCascade(rows: readonly { top: number; bottom: number }[], view: { top: number; bottom: number }): { index: number; delay: number }[] {
   const out: { index: number; delay: number }[] = [];
-  for (let index = rows.length - 1; index >= 0 && out.length < max; index--) {
+  for (let index = rows.length - 1; index >= 0 && out.length < 8; index--) {
     const row = rows[index]!;
     if (row.bottom <= view.top) break;
     if (row.top < view.bottom) out.push({ index, delay: out.length * STAGGER.bubble });
@@ -221,7 +221,7 @@ export function clipTo(box: Box, area: { width: number; height: number }, radius
  * Fechar duas vezes não repete; com animações reduzidas fecha na hora. Usa relógio e não
  * `animationend`, que não dispara se o elemento estiver oculto ou sem animação.
  */
-export function useExit(onClose: () => void, ms: number = MOTION.exit.duration): [closing: boolean, close: () => void] {
+export function useExit(onClose: () => void): [closing: boolean, close: () => void] {
   const [closing, setClosing] = useState(false);
   const busy = useRef(false);
   const timer = useRef<number | undefined>(undefined);
@@ -237,8 +237,8 @@ export function useExit(onClose: () => void, ms: number = MOTION.exit.duration):
       busy.current = false;
       setClosing(false);
       cb.current();
-    }, ms);
-  }, [ms]);
+    }, MOTION.exit.duration);
+  }, []);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   return [closing, close];
 }
@@ -247,17 +247,18 @@ export function useExit(onClose: () => void, ms: number = MOTION.exit.duration):
  * Saída animada para o que o pai mostra com `valor && <Coisa />`: segura o último valor por
  * `ms` depois que ele some, para a saída ter o que desenhar. Devolve `[valor, saindo]`.
  */
-export function useLinger<T>(value: T | null | undefined | false, ms: number = MOTION.exit.duration): [shown: T | null, closing: boolean] {
+export function useLinger<T>(value: T | null | undefined | false): [shown: T | null, closing: boolean] {
   const live = value || null;
   const [held, setHeld] = useState<T | null>(live);
   if (live !== null && held !== live) setHeld(live);
-  const off = motionOff();
+  // Só consulta com saída em curso: este gancho roda a cada render de cada balão.
+  const off = live === null && held !== null && motionOff();
   useEffect(() => {
     if (live !== null || held === null) return;
     if (off) return setHeld(null);
-    const t = window.setTimeout(() => setHeld(null), ms);
+    const t = window.setTimeout(() => setHeld(null), MOTION.exit.duration);
     return () => window.clearTimeout(t);
-  }, [live, held, ms, off]);
+  }, [live, held, off]);
   if (live !== null) return [live, false];
   return off ? [null, false] : [held, held !== null];
 }
@@ -284,8 +285,8 @@ export function mergeLeaving<T extends { id: number }>(shown: readonly Lingering
   return out;
 }
 
-/** `useLinger` para listas: cada item removido fica `ms` na tela, marcado com `closing`. */
-export function useLingerList<T extends { id: number }>(items: readonly T[], ms: number = MOTION.exit.duration): Lingering<T>[] {
+/** `useLinger` para listas: cada item removido fica na tela o tempo da saída, marcado com `closing`. */
+export function useLingerList<T extends { id: number }>(items: readonly T[]): Lingering<T>[] {
   const [state, setState] = useState(() => ({ from: items, list: mergeLeaving<T>([], items) }));
   let list = state.list;
   if (state.from !== items) {
@@ -300,7 +301,7 @@ export function useLingerList<T extends { id: number }>(items: readonly T[], ms:
       timers.current.set(item.id, window.setTimeout(() => {
         timers.current.delete(item.id);
         setState((s) => ({ ...s, list: s.list.filter((e) => !(e.closing && e.item.id === item.id)) }));
-      }, ms));
+      }, MOTION.exit.duration));
     }
   });
   useEffect(() => () => {
@@ -309,6 +310,9 @@ export function useLingerList<T extends { id: number }>(items: readonly T[], ms:
   }, []);
   return motionOff() ? list.filter((e) => !e.closing) : list;
 }
+
+/** O `transform` que o elemento tem agora, no meio de uma animação inclusive. */
+export const transformNow = (el: Element) => new DOMMatrixReadOnly(getComputedStyle(el).transform);
 
 export interface Point {
   x: number;

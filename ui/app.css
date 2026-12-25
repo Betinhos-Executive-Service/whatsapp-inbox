@@ -1953,7 +1953,7 @@ body:has(.app--call) .toast { top: auto; bottom: 0; transform-origin: 50% 0; }
 .call-bar--incoming { background-color: var(--bt-color-success-soft); color: var(--bt-color-text-primary); border-bottom-color: color-mix(in srgb, var(--bt-color-success) 28%, transparent); }
 .call-bar--live, .call-bar--ended { background-color: var(--bt-color-navy-900); color: var(--bt-color-white); }
 /* Saída mais curta que a entrada. */
-.call-bar--leaving { opacity: 0; transform: translateY(-4px); transition-duration: var(--bt-motion-exit); }
+.call-bar--leaving { opacity: 0; transform: translateY(-4px); }
 .call-bar__who { flex: 0 0 auto; display: grid; place-items: center; position: relative; }
 .call-bar__avatar.avatar { width: 30px; height: 30px; font-size: var(--bt-font-size-11); }
 .call-bar__who--ring::before, .call-bar__who--ring::after {

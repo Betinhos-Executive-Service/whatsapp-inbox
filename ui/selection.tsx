@@ -1,7 +1,7 @@
 import { Copy, Forward, X } from "lucide-react";
 import { useRef } from "react";
 import { Button } from "./ds/index.ts";
-import { exitAttrs, useClosing, useLeaveInPlace } from "./exit.tsx";
+import { exitAttrs, useClosing, useHeld, useLeaveInPlace } from "./exit.tsx";
 
 /** Barra do modo de seleção, no lugar do composer. Esc ou X saem. */
 export function SelectionBar(props: {
@@ -13,9 +13,7 @@ export function SelectionBar(props: {
 }) {
   const closing = useClosing();
   // Ao sair a seleção já foi zerada: a barra desce mostrando o que mostrava.
-  const held = useRef(props);
-  if (!closing) held.current = props;
-  const { count, canForward, onCopy, onForward, onCancel } = held.current;
+  const { count, canForward, onCopy, onForward, onCancel } = useHeld(props, closing);
   const bar = useRef<HTMLDivElement>(null);
   useLeaveInPlace(bar, closing);
   return (

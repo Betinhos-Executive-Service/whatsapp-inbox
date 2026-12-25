@@ -10,7 +10,7 @@ import { ChatGallery } from "./gallery.tsx";
 import { ImageReady, ZoomableImage, type ZoomableImageHandle } from "./zoomable-image.tsx";
 import { useCrispSrcSet } from "./crisp-image.ts";
 import { animate, MOTION, motionOff, useExit, useLingerList } from "./motion.ts";
-import { exitAttrs, useClosing, useLeaveInPlace, useReturnFocus } from "./exit.tsx";
+import { exitAttrs, useClosing, useHeld, useLeaveInPlace, useReturnFocus } from "./exit.tsx";
 import { messageBody } from "./conversation.tsx";
 import { Button, Select } from "./ds/index.ts";
 
@@ -394,7 +394,7 @@ const shrunk = (box: HTMLElement, k = 0.96) => `translate(${(box.offsetWidth * (
  * Com `enabled` falso, `close` é o `onClose` puro.
  */
 function useViewerMotion(panel: React.RefObject<HTMLElement | null>, id: string | null, image: boolean, onClose: () => void, enabled: boolean) {
-  const [closing, exit] = useExit(onClose, MOTION.exit.duration);
+  const [closing, exit] = useExit(onClose);
   const opener = useRef<Element | null | undefined>(undefined);
   if (opener.current === undefined) opener.current = typeof document === "undefined" ? null : document.activeElement;
   const st = useRef({ t0: 0, shown: false, leaving: false, anim: null as Animation | null, img: null as HTMLImageElement | null });
@@ -1465,9 +1465,7 @@ export type Recorder = ReturnType<typeof useRecorder>;
 export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Recorder; onTranscript: (text: string) => void; onError: (text: string) => void }) {
   const closing = useClosing();
   // Ao sair o gravador já zerou: a barra esmaece mostrando o que mostrava.
-  const held = useRef(recorder);
-  if (!closing) held.current = recorder;
-  const { paused, devices, deviceId, preview, sample } = held.current;
+  const { paused, devices, deviceId, preview, sample } = useHeld(recorder, closing);
   const bar = useRef<HTMLDivElement>(null);
   useLeaveInPlace(bar, closing);
   const toggle = useRef<HTMLButtonElement>(null);

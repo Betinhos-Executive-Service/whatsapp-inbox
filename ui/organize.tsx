@@ -1,5 +1,5 @@
-import { exitAttrs, useClosing, useMenuReturnFocus } from "./exit.tsx";
-import { growFrom, type Point } from "./motion.ts";
+import { exitAttrs, useClosing, useMenuMotion } from "./exit.tsx";
+import { type Point } from "./motion.ts";
 import { Archive, ArchiveRestore, AudioLines, Bell, BellOff, Check, ChevronLeft, ChevronRight, Clock, Keyboard, Languages, Mail, MailOpen, MessageSquareText, Pin, PinOff, Tags, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { type Chat, type ChatPatch, type SearchHit } from "./api.ts";
@@ -106,10 +106,6 @@ export function ChatItemMenu({ chat, x, y, from, onChange, onClose }: { chat: Ch
   const languages = translateCfg?.languages ?? {};
   const muted = isMuted(chat);
   const snoozed = isSnoozed(chat);
-  /** Depois de abrir um submenu, o conteúdo novo (e o "voltar") entra junto, sem cascata. */
-  const swapped = useRef(false);
-  if (view !== "main") swapped.current = true;
-  useMenuReturnFocus(panel, closing);
 
   // Cabe na tela: encosta na borda quando falta espaço. Refaz ao trocar de submenu.
   useLayoutEffect(() => {
@@ -125,7 +121,7 @@ export function ChatItemMenu({ chat, x, y, from, onChange, onClose }: { chat: Ch
     el.querySelector<HTMLElement>("[role^=menuitem]")?.focus();
   }, [x, y, view]);
 
-  useLayoutEffect(() => growFrom(panel.current, from ?? { x, y }));
+  const swapped = useMenuMotion(panel, closing, from ?? { x, y }, view !== "main");
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => !panel.current?.contains(e.target as Node) && onClose();
@@ -184,7 +180,7 @@ export function ChatItemMenu({ chat, x, y, from, onChange, onClose }: { chat: Ch
       role="menu"
       aria-label={`Organizar ${chat.name}`}
       style={pos}
-      data-swapped={swapped.current || undefined}
+      data-swapped={swapped}
       onKeyDown={onKeyDown}
       {...exitAttrs(closing)}
       onContextMenu={(e) => e.preventDefault()}

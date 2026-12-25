@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
-import { animate, clipTo, MOTION, slideFrom, transformedBox, type Box } from "./motion.ts";
+import { animate, clipTo, MOTION, slideFrom, transformedBox, transformNow, type Box } from "./motion.ts";
 
 /**
  * Posição da aba no conteúdo do `tablist`, em px de layout. Não depende do `transform` da própria aba
@@ -74,9 +74,11 @@ export function TabIndicator({ active, children }: { active: string | null; chil
     const layer = labels.current;
     const area = { width: list.clientWidth, height: list.clientHeight };
     if (layer) {
-      list.querySelectorAll<HTMLElement>(':scope > [role="tab"]').forEach((node, i) => {
+      // Mede todas antes de escrever: intercalado, cada aba forçava um layout.
+      const boxes = [...list.querySelectorAll<HTMLElement>(':scope > [role="tab"]')].map((node) => measure(list, node));
+      boxes.forEach((tabBox, i) => {
         const copy = layer.children[i] as HTMLElement | undefined;
-        if (copy) putAt(copy, measure(list, node));
+        if (copy) putAt(copy, tabBox);
       });
       Object.assign(layer.style, { width: `${area.width}px`, height: `${area.height}px` });
       layer.style.clipPath = clipTo(snap(list, box), area, getComputedStyle(el).borderTopLeftRadius);
@@ -85,7 +87,7 @@ export function TabIndicator({ active, children }: { active: string | null; chil
     if (prev && prev.tab === tab && !slideFrom(prev.box, box)) return;
     // Trocou no meio de um deslize: parte de onde o destaque está agora, sem salto.
     let from = prev && prev.tab !== tab ? prev.box : null;
-    if (from && anims.current[0]?.playState === "running") from = transformedBox(from, new DOMMatrixReadOnly(getComputedStyle(el).transform));
+    if (from && anims.current[0]?.playState === "running") from = transformedBox(from, transformNow(el));
     for (const a of anims.current) a?.cancel();
     at.current = { tab, box };
     el.style.display = "block";
@@ -110,7 +112,10 @@ export function TabIndicator({ active, children }: { active: string | null; chil
     if (!list || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(place);
     for (const node of [list, ...list.querySelectorAll(':scope > [role="tab"]')]) observer.observe(node, { box: "border-box" });
-    const root = new MutationObserver(place);
+    // Arrastar a divisória de um painel grava `style` no `<html>` a cada movimento: tamanho é com o observador acima.
+    const root = new MutationObserver((changes) => {
+      if (changes.some((c) => c.attributeName !== "style")) place();
+    });
     root.observe(document.documentElement, { attributes: true });
     return () => {
       observer.disconnect();

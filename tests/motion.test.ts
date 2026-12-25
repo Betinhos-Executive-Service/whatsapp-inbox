@@ -234,7 +234,7 @@ test("keyframes: nenhum corpo repetido (nem nome) entre app.css e os estilos", (
 test("fichas do script iguais às do CSS", () => {
   const at = css.indexOf("@supports (animation-timing-function: linear(0, 1))");
   const root = css.slice(css.indexOf(":root {"), at);
-  const supported = css.slice(at, css.indexOf("[data-closing]"));
+  const supported = css.slice(at, css.indexOf("\n}", at));
   const value = (block: string, name: string) => block.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1];
   for (const [name, ficha] of Object.entries(MOTION)) {
     const other = substitute(ficha);

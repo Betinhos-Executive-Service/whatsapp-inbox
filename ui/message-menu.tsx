@@ -1,5 +1,5 @@
-import { exitAttrs, useClosing, useMenuReturnFocus } from "./exit.tsx";
-import { growFrom, type Point } from "./motion.ts";
+import { exitAttrs, useClosing, useMenuMotion } from "./exit.tsx";
+import { type Point } from "./motion.ts";
 import { Brush, Languages, CheckSquare, ChevronLeft, Copy, Download, Eye, Forward, ImageIcon, Info, MessageCircleReply, Pencil, Pin, PinOff, Plus, Reply, Star, StarOff, Sticker, Trash2, UserRound } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { mediaUrl, type Message } from "./api.ts";
@@ -82,10 +82,6 @@ export function MessageMenu({ at, canAct, hasText, canTranslate, album, author, 
   /** Painel completo de emojis no lugar das 6 reações. */
   const [more, setMore] = useState(false);
   const call = m.kind === "call";
-  /** Depois de trocar de painel (submenu, emojis), o conteúdo novo entra junto, sem cascata. */
-  const swapped = useRef(false);
-  if (view !== "main" || more) swapped.current = true;
-  useMenuReturnFocus(panel, closing);
 
   const items: Item[] = m.deleted
     ? [{ id: "delete", label: "Apagar", icon: <Trash2 size={16} aria-hidden />, danger: true, run: () => actions.onDelete(m) }]
@@ -136,7 +132,7 @@ export function MessageMenu({ at, canAct, hasText, canTranslate, album, author, 
     if (!more) el.querySelector<HTMLElement>("[role=menuitem]:not(:disabled)")?.focus();
   }, [at, view, more]);
 
-  useLayoutEffect(() => growFrom(panel.current, at.from ?? at));
+  const swapped = useMenuMotion(panel, closing, at.from ?? at, view !== "main" || more);
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => !panel.current?.contains(e.target as Node) && onClose();
@@ -189,7 +185,7 @@ export function MessageMenu({ at, canAct, hasText, canTranslate, album, author, 
   };
 
   return (
-    <div ref={panel} className={`bt-menu__panel ctx-menu${more ? " ctx-menu--emoji" : ""}`} role="menu" aria-label="Opções da mensagem" style={pos} data-swapped={swapped.current || undefined} onKeyDown={onKeyDown} {...exitAttrs(closing)} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={panel} className={`bt-menu__panel ctx-menu${more ? " ctx-menu--emoji" : ""}`} role="menu" aria-label="Opções da mensagem" style={pos} data-swapped={swapped} onKeyDown={onKeyDown} {...exitAttrs(closing)} onContextMenu={(e) => e.preventDefault()}>
       {more && (
         <EmojiPicker
           onPick={(emoji) => {
