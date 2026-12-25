@@ -10,6 +10,7 @@ import { ClaudeOptionsPanel, DeepSeekOptionsPanel, JevContextField } from "./ai-
 import { applyAppearance, applyTheme } from "./theme.ts";
 import { Button, buttonClassName, Checkbox, Field, Input, Radio, SegmentedControl, Select, Textarea } from "./ds/index.ts";
 import { AiUsagePanel } from "./ai-usage.tsx";
+import { CameraSettings } from "./camera-settings.tsx";
 import { useLock } from "./lock.tsx";
 import { LockPanel } from "./lock-settings.tsx";
 import { languageLabel } from "./organize.tsx";
@@ -1061,6 +1062,7 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
                 label="Chamada de vídeo (experimental)"
                 hint="Atende chamadas de vídeo e mostra o contato. Sua câmera ainda não é enviada."
               />
+              {prefs.videoCalls && <CameraSettings value={prefs.camera ?? null} onChange={(id) => setPref("camera", id)} />}
             </section>
           )}
           {tab === "chamadas" && prefs.pushToTalk && <CallsPanel value={prefs.pushToTalk} onChange={(v) => setPref("pushToTalk", v)} />}

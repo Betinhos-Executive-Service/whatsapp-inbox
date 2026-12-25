@@ -182,7 +182,7 @@ mod http {
     use serde_json::Value;
 
     async fn server(dir: &Path, lock: &Arc<AppLock>) -> Running {
-        let cfg = Config { port: 0, data_dir: dir.into(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: Some(lock.clone()) };
+        let cfg = Config { port: 0, data_dir: dir.into(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: Some(lock.clone()) };
         start(cfg).await.unwrap()
     }
 

@@ -23,29 +23,38 @@ use crate::http::{HttpError, own_origin};
 /// Página que parou de ler não segura a conexão: sem o prazo, o fim da chamada e o bloqueio esperariam por ela.
 const SEND_LIMIT: Duration = Duration::from_secs(5);
 
-pub async fn open(State(app): State<Shared>, headers: HeaderMap, ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
-    // Vídeo é só para a tela: o MCP não tem esta rota.
+/// As travas de quem mostra imagem na tela: vídeo da chamada e prévia da câmera.
+pub(crate) fn refusal(app: &Shared, headers: &HeaderMap) -> Option<HttpError> {
+    // Imagem é só para a tela: o MCP não tem estas rotas.
     if headers.contains_key("x-inbox-token") {
-        return HttpError::new(404, "Rota não encontrada.").into_response();
+        return Some(HttpError::new(404, "Rota não encontrada."));
     }
     // WebSocket abre por GET, que o `guard` não confere: sem isto um site aberto neste PC leria o vídeo.
     if !headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()).is_some_and(|o| own_origin(o, app.port)) {
-        return HttpError::new(403, "Origem não permitida.").into_response();
+        return Some(HttpError::new(403, "Origem não permitida."));
     }
-    if app.lock.locked() {
-        return HttpError::new(423, "O app está bloqueado.").into_response();
+    app.lock.locked().then(|| HttpError::new(423, "O app está bloqueado."))
+}
+
+pub async fn open(State(app): State<Shared>, headers: HeaderMap, ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>) -> Response {
+    if let Some(e) = refusal(&app, &headers) {
+        return e.into_response();
     }
     let Some(frames) = app.wa.call_video().filter(|_| app.store.video_calls()) else {
         return HttpError::new(409, "Não há vídeo para mostrar.").into_response();
     };
     match ws {
-        Ok(ws) => ws.on_upgrade(move |socket| stream(app, socket, frames)),
+        Ok(ws) => ws.on_upgrade(move |mut socket| async move {
+            stream(&app, &mut socket, frames).await;
+            send(&mut socket, Message::Close(None)).await;
+        }),
         Err(e) => e.into_response(),
     }
 }
 
-/// Até a chamada acabar, o app ser bloqueado ou a página sair.
-async fn stream(app: Shared, mut socket: WebSocket, mut frames: Frames) {
+/// Até as imagens acabarem (fim da chamada, câmera que para), o app ser bloqueado ou a página sair.
+/// Quem chama fecha o WebSocket.
+pub(crate) async fn stream(app: &Shared, socket: &mut WebSocket, mut frames: Frames) {
     let mut lock = app.lock.changes();
     let mut end = frames.clone();
     let ended = async move {
@@ -70,17 +79,16 @@ async fn stream(app: Shared, mut socket: WebSocket, mut frames: Frames) {
                 if let (Some(frame), Some(width)) = (frame, asked.take()) {
                     // Reduzir 720p custa alguns ms: fora das threads do tokio.
                     let Ok(bytes) = tokio::task::spawn_blocking(move || encode(&frame, width)).await else { break };
-                    if app.lock.locked() || !send(&mut socket, Message::Binary(bytes.into())).await {
+                    if app.lock.locked() || !send(socket, Message::Binary(bytes.into())).await {
                         break;
                     }
                 }
             }
         }
     }
-    send(&mut socket, Message::Close(None)).await;
 }
 
-async fn send(socket: &mut WebSocket, message: Message) -> bool {
+pub(crate) async fn send(socket: &mut WebSocket, message: Message) -> bool {
     matches!(tokio::time::timeout(SEND_LIMIT, socket.send(message)).await, Ok(Ok(())))
 }
 

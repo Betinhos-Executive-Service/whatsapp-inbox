@@ -28,6 +28,7 @@ static DEFAULTS: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::
         "usePersona": true,
         "pushToTalk": { "enabled": false, "key": "Space" },
         "videoCalls": false,
+        "camera": null,
     });
     v.as_object().cloned().unwrap()
 });
@@ -67,6 +68,7 @@ pub fn valid(key: &str, v: &Value) -> bool {
         "density" => matches!(v.as_str(), Some("comfortable" | "compact")),
         "corners" => matches!(v.as_str(), Some("rounded" | "square")),
         "pushToTalk" => v["enabled"].is_boolean() && v["key"].as_str().is_some_and(valid_key) && v.as_object().is_some_and(|o| o.len() == 2),
+        "camera" => v.is_null() || v.as_str().is_some_and(|id| !id.is_empty() && id.len() <= 500),
         k if DEFAULTS.contains_key(k) => v.is_boolean(),
         _ => false,
     }
@@ -199,6 +201,20 @@ mod tests {
         save(&s, patch).unwrap();
         assert!(read(&s)["videoCalls"] == true && s.video_calls());
         assert!(crate::schemas::settings(&json!({ "prefs": { "videoCalls": "sim" } })).is_err());
+    }
+
+    #[test]
+    fn camera_escolhida_e_um_id_ou_nada() {
+        let s = open("camera");
+        assert!(read(&s)["camera"].is_null());
+        let patch = |v: Value| crate::schemas::settings(&json!({ "prefs": { "camera": v } }));
+        for good in [json!("/dev/video0"), json!(null)] {
+            save(&s, patch(good.clone()).unwrap().prefs.unwrap()).unwrap();
+            assert_eq!(read(&s)["camera"], good);
+        }
+        for bad in [json!(""), json!(3), json!("x".repeat(501))] {
+            assert!(patch(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]

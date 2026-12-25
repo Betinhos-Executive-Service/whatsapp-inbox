@@ -4,7 +4,7 @@ Código de outros projetos copiado ou adaptado neste repositório, e bibliotecas
 
 ## Zeus
 
-Trechos em: `rust/inbox-video/src/loss.rs` (detector de imagem perdida na chamada de vídeo).
+Trechos em: `rust/inbox-video/src/loss.rs` (detector de imagem perdida na chamada de vídeo) e `rust/inbox-camera/` (leitura da câmera, escolha do modo e conversão dos formatos para I420, com os testes).
 
 ```text
 MIT License
@@ -59,3 +59,13 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Câmera
+
+Bibliotecas ligadas ao executável para ler a câmera:
+
+| Crate | Onde | Licença |
+|---|---|---|
+| `nokhwa`, `nokhwa-core`, `nokhwa-bindings-windows` | Windows | Apache-2.0 (texto em <https://www.apache.org/licenses/LICENSE-2.0>) |
+| `linuxvideo` | Linux | 0BSD (não pede aviso) |
+| `image` (JPEG) | Windows e Linux | MIT ou Apache-2.0 |

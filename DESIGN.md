@@ -41,6 +41,10 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Sem imagem: avatar e uma linha ("Conectando vídeo…", "Câmera desligada", "Vídeo indisponível").
 - Entrada `panel` de 32 px do lado dele, saída `exit`; ampliar e reduzir são instantâneos. Esc no painel só reduz, nunca encerra.
 
+## Teste da câmera (Configurações → Chamadas → Vídeo, `ui/camera-settings.tsx`)
+- Aparece só com a chamada de vídeo marcada e num app com câmera: seletor **Câmera**, botão **Testar câmera** (vira **Parar**) e, rodando, a prévia 16:9 de até 420 px sobre `--bt-color-navy-900`, com a imagem inteira e espelhada (só no desenho) e o selo "Câmera ligada". Antes da primeira imagem, "Abrindo a câmera".
+- Sem câmera: "Nenhuma câmera encontrada" e o botão desabilitado. Aviso de erro ou do prazo de 2 minutos em `hint--warning`, abaixo do botão. Trocar de câmera, minimizar ou esconder a janela param a prévia.
+
 ## Perfil do grupo: link e permissões (`ui/group-admin.tsx`)
 - Ordem no painel: Descrição, Link de convite, Permissões, Participantes; mesmas seções e eyebrows do perfil.
 - Link em texto quebrável, selecionável com um clique, e abaixo Copiar (secundário, com texto; confirma "Copiado" por 1,5 s) e Redefinir (ghost, só admin, sempre com o diálogo de ação irreversível). Para admin a seção já nasce no lugar, com os botões desabilitados, para os interruptores não descerem sob o cursor.

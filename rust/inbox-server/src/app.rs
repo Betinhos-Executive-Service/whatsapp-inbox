@@ -45,6 +45,8 @@ pub struct AppState {
     pub photos: Arc<Photos>,
     /// Eventos já serializados no formato SSE (`event: x\ndata: {...}\n\n`).
     pub events: broadcast::Sender<Arc<str>>,
+    /// Prévia da câmera; `None` num servidor sem câmera.
+    pub camera: Option<Arc<crate::camera::Preview>>,
     /// Bloqueio por senha, o mesmo em todas as contas do app.
     pub lock: Arc<crate::lock::AppLock>,
 }

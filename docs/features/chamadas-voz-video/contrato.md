@@ -55,6 +55,13 @@ Fonte única para as tarefas 2, 3 e 4. Mudou aqui, muda nas três.
 - Desligar `videoCalls` no meio da chamada não fecha a conexão aberta: vale para a próxima abertura; a tela fecha o painel.
 - Outro método na rota responde como rota inexistente.
 
+## Câmera: escolha e teste (só o app Rust; a câmera ainda não entra na chamada)
+- Preferência `prefs.camera`: id do aparelho ou `null` (a primeira). Id que não existe mais vale como `null`; a tela avisa. Os ids são do sistema (`/dev/videoN` no Linux, link simbólico no Windows), não os do webview.
+- `GET /api/calls/cameras` → `{ "cameras": [{ "id", "name" }] }`, sem ligar câmera nenhuma. 404 num servidor sem câmera (Node, `inbox-server` sozinho): a tela não mostra o seletor. O seletor só aparece com `videoCalls` marcado.
+- `GET /api/calls/camera?id=` (WebSocket): prévia, no mesmo pedido e binário do vídeo recebido. A câmera só fica ligada enquanto a conexão existe. Não depende de `videoCalls` salvo (dá para testar antes de salvar).
+- Uma prévia por vez no app inteiro (as contas dividem a vez): a seguinte espera até 2 s a anterior soltar a câmera antes do 409. Fecha no bloqueio e, sozinha, em 2 minutos; a tela a fecha quando a janela é minimizada ou escondida. Antes de fechar por conta própria o servidor manda um **texto** com o motivo (sem câmera, não abriu, parou de responder, prazo).
+- Recusas: 404 com `x-inbox-token` ou sem câmera no servidor, 403 outra origem ou sem `Origin`, 423 app bloqueado, 409 com chamada em curso (inclusive tocando; a chamada vai usar a câmera) ou outra prévia aberta. Chamada que chega com a prévia aberta não a fecha (a câmera ainda não é usada na chamada).
+
 ## Apertar para falar (só interface; `ui/ptt.ts`)
 - Preferência `prefs.pushToTalk`: `{ "enabled": false, "key": "Space" }` (`key` = `KeyboardEvent.code`; `Escape` e `Tab` não valem). Ausente no Node: a seção Chamadas não aparece.
 - Ligada: a interface pede `mute` com `muted: true` já em `calling`/`connecting` e de novo ao virar `active`; a tecla abre (`false`) e soltar, perder o foco ou ocultar a janela fecha. Tocando (`ringing`) não há pedido. Atendendo (`connecting` sem mídia ainda) o servidor guarda o pedido e o aplica ao anexar.

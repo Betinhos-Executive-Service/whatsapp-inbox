@@ -280,6 +280,8 @@ export type Prefs = {
   pushToTalk?: PushToTalk;
   /** Chamada de vídeo (experimental). Ausente em servidor sem o recurso. */
   videoCalls?: boolean;
+  /** Câmera escolhida (`null` = a primeira). Só tem uso onde `GET /api/calls/cameras` existe. */
+  camera?: string | null;
 };
 export type AppState = {
   prefs: Prefs;
@@ -328,6 +330,8 @@ export const api = {
   rejectCall: (id: string, message?: string) => request<Call>("POST", `${callPath(id)}/reject`, message ? { message } : {}),
   hangupCall: (id: string) => request<Call>("POST", `${callPath(id)}/hangup`, {}),
   muteCall: (id: string, muted: boolean) => request<Call>("POST", `${callPath(id)}/mute`, { muted }),
+  /** Câmeras do aparelho (só o app Rust no PC: 404 sem o recurso). */
+  cameras: () => request<{ cameras: { id: string; name: string }[] }>("GET", "/api/calls/cameras"),
   /** Ligações de todas as conversas, mais recentes primeiro (só o servidor Rust: 404 no Node). */
   callHistory: (missed = false, before?: string) =>
     request<CallHistoryPage>("GET", `/api/calls/history?${new URLSearchParams({ ...(missed && { missed: "1" }), ...(before && { before }) })}`),

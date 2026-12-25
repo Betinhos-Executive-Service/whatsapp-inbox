@@ -239,6 +239,9 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     if path == "/api/calls" && get {
         return json(&crate::calls::info(&app));
     }
+    if path == "/api/calls/cameras" && get {
+        return crate::camera::list(&app).await;
+    }
     if path == "/api/calls/history" && get {
         let missed = ctx.q("missed") == Some("1");
         let before = match ctx.q("before") {

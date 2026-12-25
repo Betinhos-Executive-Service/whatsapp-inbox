@@ -94,6 +94,12 @@ description: "Verifica a interface do WhatsApp Inbox no navegador, sem WhatsApp:
 - Armadilhas: o `EventSource` falso precisa mandar `state` ao conectar (como o servidor), senão a página recarregada fica sem preferências; o servidor real recusa bloquear com chamada em curso (aqui a chamada é falsa, por isso o cenário 8 bloqueia); o fim do roteiro devolve as preferências e remove a senha, e morto no meio deixa `app-lock.json` na pasta.
 - Não prova: chamada real, WebView2/WebKitGTK, fluidez, câmera.
 
+## Teste da câmera (Configurações → Chamadas, `ui/camera-settings.tsx`, `ui/call-video-feed.ts`)
+- Roteiro contra o servidor de verdade com câmera de mentira (`rust/inbox-server/examples/camera_falsa.rs`), que ele mesmo sobe e encerra: `cargo build -p inbox-server --example camera_falsa`, `pnpm build`, `seed.ts <dados>` e `PORT=<porta> DATA_DIR=<dados> CAMERA_BIN=$CARGO_TARGET_DIR/debug/examples/camera_falsa PLAYWRIGHT_CORE=<pasta do playwright-core> node .claude/skills/verificar-interface/camera.mjs <saída>`. Esperado: linhas `ok` 1, 2, 6, 3, 4, 5, borda, 5, 8 e "Tudo certo." (~1,5 min). Grava `camera-*.png`; uma seleção fica em `docs/features/funcoes-do-zeus/prints/`.
+- Mudou `ui/call-video-feed.ts`: rode este e o `video.mjs`.
+- Armadilhas: o prazo do roteiro é 15 s (`INBOX_CAMERA_LIMIT`), então a prévia pode vencer no meio de uma série de prints (o cenário 8 religa); o aviso na tela diz "2 minutos" mesmo assim. O servidor reduz o quadro à largura da prévia: ler os blocos em proporção. Trocar a câmera suja o rascunho e o fechar pede "Descartar". O seletor é `role="combobox"`. A segunda prévia leva 2 s para ser recusada (o servidor espera a primeira soltar a câmera).
+- Não prova: câmera física, permissão do Windows, luz da câmera, WebView2/WebKitGTK, nem o `nokhwa` (só o CI compila com MSVC).
+
 ## Ligações e apertar para falar (servidor Rust)
 - Dados: depois do `seed.ts`, `node .claude/skills/verificar-interface/seed-chamadas.ts <pasta> [--muitas]` (7 ligações; `--muitas` soma 60 para "Mostrar mais").
 - Telefone "Ligações" no cabeçalho da lista → linhas da mais nova à mais antiga; "Perdidas" deixa 3; clicar abre a conversa na ligação (o painel fica); Esc com o foco no painel fecha; `remove` no SSE falso tira a linha. 404 em `GET /api/calls/history` = sem o botão. Funciona com `WA_DISABLED=1`.

@@ -4,7 +4,8 @@ import { Maximize2, Minimize2, PanelRightClose, VideoOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { Avatar } from "./avatar.tsx";
 import { createPainter } from "./call-video-draw.ts";
-import { askWidth, parseFrame, RETRY_MS, STABLE_MS } from "./call-video-state.ts";
+import { openFeed } from "./call-video-feed.ts";
+import { RETRY_MS, STABLE_MS } from "./call-video-state.ts";
 import { callName, type Call } from "./call-state.ts";
 import { Elapsed, HangupButton, MuteButton, TalkBadge, type CallController } from "./call.tsx";
 import { exitAttrs, useHeld } from "./exit.tsx";
@@ -69,57 +70,35 @@ export function useVideoPanel(call: Call | null, enabled: boolean, selected: str
   };
 }
 
-/**
- * Pede um quadro, desenha e pede o próximo no quadro de tela seguinte (janela escondida não pede).
- * Conexão que cai é reaberta com espera crescente, até desistir.
- */
+/** O vídeo do contato. Conexão que cai é reaberta com espera crescente, até desistir. */
 function useVideoFeed(canvas: RefObject<HTMLCanvasElement | null>, stage: RefObject<HTMLElement | null>) {
   const [hasFrame, setHasFrame] = useState(false);
   const [gaveUp, setGaveUp] = useState(false);
   useEffect(() => {
     const painter = createPainter(canvas.current!);
-    let socket: WebSocket;
+    let close: () => void;
     let retry: ReturnType<typeof setTimeout>;
-    let next = 0;
     let attempts = 0;
-    let alive = true;
     const connect = () => {
-      const url = new URL("/api/calls/video", location.href);
-      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-      socket = new WebSocket(url);
-      socket.binaryType = "arraybuffer";
       const since = performance.now();
       let drew = false;
-      const ask = () => {
-        next = requestAnimationFrame(() => {
-          if (socket.readyState === WebSocket.OPEN) socket.send(String(askWidth(stage.current!.clientWidth, devicePixelRatio)));
-        });
-      };
-      socket.onopen = ask;
-      socket.onmessage = (e: MessageEvent<ArrayBuffer>) => {
-        const frame = parseFrame(e.data);
-        if (frame) {
-          painter.paint(frame);
+      close = openFeed("/api/calls/video", stage.current!, painter.paint, {
+        frame: () => {
           drew = true;
           setHasFrame(true);
-        }
-        ask();
-      };
-      socket.onclose = () => {
-        cancelAnimationFrame(next);
-        if (!alive) return;
-        if (drew && performance.now() - since >= STABLE_MS) attempts = 0;
-        const wait = RETRY_MS[attempts++];
-        if (wait === undefined) setGaveUp(true);
-        else retry = setTimeout(connect, wait);
-      };
+        },
+        close: () => {
+          if (drew && performance.now() - since >= STABLE_MS) attempts = 0;
+          const wait = RETRY_MS[attempts++];
+          if (wait === undefined) setGaveUp(true);
+          else retry = setTimeout(connect, wait);
+        },
+      });
     };
     connect();
     return () => {
-      alive = false;
       clearTimeout(retry);
-      cancelAnimationFrame(next);
-      socket.close();
+      close();
       painter.dispose();
     };
   }, [canvas, stage]);

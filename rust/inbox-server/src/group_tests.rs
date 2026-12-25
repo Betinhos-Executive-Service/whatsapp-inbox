@@ -22,6 +22,7 @@ pub(crate) struct FakeWa {
     fail: bool,
     /// Vídeo da chamada em curso.
     pub video: Mutex<Option<inbox_core::call_video::Frames>>,
+    pub call: Mutex<Option<inbox_core::calls::Call>>,
 }
 
 impl FakeWa {
@@ -44,6 +45,9 @@ impl WaClient for FakeWa {
         self.record(format!("{setting:?}"))
     }
 
+    fn current_call(&self) -> Option<inbox_core::calls::Call> {
+        self.call.lock().unwrap().clone()
+    }
     fn call_video(&self) -> Option<inbox_core::call_video::Frames> { self.video.lock().unwrap().clone() }
     fn state(&self) -> ConnectionState { ConnectionState::disabled() }
     fn subscribe(&self) -> broadcast::Receiver<WaEvent> { broadcast::channel(1).0.subscribe() }
@@ -99,7 +103,7 @@ pub(crate) async fn server(name: &str, wa: Option<Arc<dyn WaClient>>) -> (Runnin
     let dir = std::env::temp_dir().join(format!("inbox-grupo-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     // `wa_disabled` só evita a IA e a conexão; as rotas olham o `enabled()` do cliente falso.
-    let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None };
+    let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, camera: None, lock: None };
     let running = start_with(cfg, wa).await.unwrap();
     for jid in [GROUP, PERSON] {
         running.state.store.ensure_chat(&jid.replace("%40", "@"), &ChatInit::default()).unwrap();

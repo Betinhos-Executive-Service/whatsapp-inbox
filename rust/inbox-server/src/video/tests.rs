@@ -162,7 +162,7 @@ async fn outro_metodo_responde_como_rota_inexistente() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (s, _wa, _camera) = rig("metodo").await;
     let mut answers = vec![];
-    for path in ["/api/calls/video", "/api/calls/nada"] {
+    for path in ["/api/calls/video", "/api/calls/camera", "/api/calls/nada"] {
         let mut tcp = TcpStream::connect(("127.0.0.1", s.port)).await.unwrap();
         let head = format!("POST {path} HTTP/1.1\r\nhost: 127.0.0.1:{}\r\nx-inbox-token: {}\r\ncontent-type: application/json\r\n", s.port, s.token);
         tcp.write_all(format!("{head}content-length: 2\r\nconnection: close\r\n\r\n{{}}").as_bytes()).await.unwrap();
@@ -171,7 +171,7 @@ async fn outro_metodo_responde_como_rota_inexistente() {
         let (head, body) = answer.split_once("\r\n\r\n").unwrap();
         answers.push((head.lines().next().unwrap().to_owned(), body.to_owned()));
     }
-    assert_eq!(answers[0], answers[1]);
+    assert_eq!([&answers[0], &answers[1]], [&answers[2]; 2]);
     assert!(answers[0].0.contains("404"), "{answers:?}");
     s.shutdown().await;
 }

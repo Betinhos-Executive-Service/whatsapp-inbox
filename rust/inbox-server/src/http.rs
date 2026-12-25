@@ -245,5 +245,9 @@ async fn dispatch(State(app): State<Shared>, req: Request) -> Response {
 }
 
 pub fn router(app: Shared) -> Router {
-    Router::new().route("/api/calls/video", axum::routing::get(crate::video::open).fallback(dispatch)).fallback(dispatch).layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app)
+    Router::new()
+        .route("/api/calls/video", axum::routing::get(crate::video::open).fallback(dispatch))
+        .route("/api/calls/camera", axum::routing::get(crate::camera::open).fallback(dispatch))
+        .fallback(dispatch)
+        .layer(middleware::from_fn_with_state(app.clone(), guard)).with_state(app)
 }

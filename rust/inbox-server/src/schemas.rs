@@ -599,11 +599,13 @@ fn prefs_partial(v: &Value) -> V<serde_json::Map<String, Value>> {
             out.insert(k.into(), Value::Bool(b));
         }
     }
-    if let Some(p) = o.raw("pushToTalk") {
-        if !crate::prefs::valid("pushToTalk", p) {
-            return Err(bad("Invalid input: pushToTalk".to_string()));
+    for k in ["pushToTalk", "camera"] {
+        if let Some(x) = o.raw(k) {
+            if !crate::prefs::valid(k, x) {
+                return Err(bad(format!("Invalid input: {k}")));
+            }
+            out.insert(k.into(), x.clone());
         }
-        out.insert("pushToTalk".into(), p.clone());
     }
     Ok(out)
 }

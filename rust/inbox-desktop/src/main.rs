@@ -74,6 +74,8 @@ struct Ctx {
     lock: Arc<AppLock>,
     /// Uma gravação do `mcp.json` por vez: as contas sobem em paralelo.
     mcp_write: Mutex<()>,
+    /// Uma prévia de câmera por vez no app inteiro, não uma por conta.
+    camera: Arc<inbox_server::camera::Preview>,
     insts: Mutex<HashMap<String, Inst>>,
     counter: Mutex<UnreadCounter>,
     /// Linux: id do toast vivo de cada conversa (chave conta:jid), para a mensagem seguinte substituí-lo.
@@ -497,6 +499,7 @@ async fn start_instance(app: AppHandle, account: Account) {
         mcp_file,
         // Microfone e alto-falante do aparelho para as chamadas de voz.
         audio: Some(std::sync::Arc::new(inbox_audio::DeviceAudio::new())),
+        camera: Some(c.camera.clone()),
         lock: Some(c.lock.clone()),
     };
     let mut started = inbox_server::start(cfg.clone()).await;
@@ -1809,6 +1812,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         registry: Mutex::new(registry.clone()),
         lock,
         mcp_write: Mutex::new(()),
+        camera: inbox_server::camera::Preview::new(Arc::new(inbox_camera::DeviceCamera), inbox_server::camera::PREVIEW_LIMIT),
         insts: Mutex::new(HashMap::new()),
         counter: Mutex::new(UnreadCounter::default()),
         toasts: Mutex::new(HashMap::new()),
