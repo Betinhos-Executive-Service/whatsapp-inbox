@@ -21,7 +21,7 @@ use crate::ai::AiCall;
 use crate::app::Shared;
 use crate::export::{content_disposition, encode_uri_component};
 use crate::http::{ApiResult, HttpError, json, json_status, raw_json};
-use crate::media::{album_kind, download_name, served_type};
+use crate::media::{album_kind, download_name, opens_inline, served_type};
 use crate::schemas as sc;
 
 /// Limite de anexo enviado pelo app (o JSON leva base64, ~33% maior).
@@ -318,11 +318,10 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
             if *which == "media" && get {
                 let Some(media) = draft.media else { return Err(HttpError::new(404, "O rascunho não tem anexo.")) };
                 let mut res = Response::new(Body::from(media.body.clone()));
-                header(&mut res, header::CONTENT_TYPE, &served_type(&media.mimetype, Some(&media.file_name)));
-                header(&mut res, header::CONTENT_DISPOSITION, &format!("inline; filename*=UTF-8''{}", encode_uri_component(&download_name(&media.mimetype, Some(&media.file_name)))));
+                let served = served_type(&media.mimetype, Some(&media.file_name));
+                file_headers(&mut res, &served, &download_name(&media.mimetype, Some(&media.file_name)), false);
                 header(&mut res, header::CONTENT_LENGTH, &media.body.len().to_string());
                 header(&mut res, header::CACHE_CONTROL, "no-store");
-                header(&mut res, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
                 return Ok(res);
             }
             if *which == "send" && post {
@@ -993,6 +992,20 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
 
 // ---- mídia com Range
 
+/// Cabeçalhos de um arquivo que veio de fora (anexo recebido, anexo de rascunho): o que o navegador abriria
+/// como página sai como download. `sandbox` é a segunda barreira: aberto mesmo assim, não roda script. O PDF
+/// fica sem ela porque o visualizador do Chromium não abre em página isolada.
+fn file_headers(res: &mut Response, served: &str, name: &str, download: bool) {
+    let inline = opens_inline(served);
+    header(res, header::CONTENT_TYPE, served);
+    header(res, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if served != "application/pdf" {
+        header(res, header::CONTENT_SECURITY_POLICY, "sandbox");
+    }
+    let how = if download || !inline { "attachment" } else { "inline" };
+    header(res, header::CONTENT_DISPOSITION, &format!("{how}; filename*=UTF-8''{}", encode_uri_component(name)));
+}
+
 async fn media(ctx: &Ctx, jid: &str, id: &str) -> ApiResult {
     let file = actions::read_media(&ctx.app, jid, id, true)
         .await
@@ -1000,13 +1013,9 @@ async fn media(ctx: &Ctx, jid: &str, id: &str) -> ApiResult {
     let size = tokio::fs::metadata(&file.file).await.map_err(anyhow::Error::from)?.len();
     let served = served_type(&file.mimetype, file.file_name.as_deref());
     let base = |res: &mut Response| {
-        header(res, header::CONTENT_TYPE, &served);
+        file_headers(res, &served, &download_name(&file.mimetype, file.file_name.as_deref()), ctx.has("download"));
         header(res, header::CACHE_CONTROL, "private, max-age=31536000, immutable");
         header(res, header::ACCEPT_RANGES, "bytes");
-        header(res, header::X_CONTENT_TYPE_OPTIONS, "nosniff");
-        if ctx.has("download") {
-            header(res, header::CONTENT_DISPOSITION, &format!("attachment; filename*=UTF-8''{}", encode_uri_component(&download_name(&file.mimetype, file.file_name.as_deref()))));
-        }
     };
     // `^bytes=(\d*)-(\d*)$` com ao menos um número
     let range = ctx.headers.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("bytes=")).and_then(|v| v.split_once('-')).filter(|(a, b)| {
