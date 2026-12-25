@@ -1,5 +1,5 @@
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, LoaderCircle, Mic, Pause, Pencil, Play, RefreshCw, Reply, Sparkles, Sticker, Trash2, TriangleAlert, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { api, mediaUrl, type AudioSummary, type Message, type OutgoingMedia } from "./api.ts";
 import { mediaPreview } from "./media-preview.ts";
 import { desktop } from "./desktop.ts";
@@ -9,8 +9,8 @@ import { computeWaveform } from "./waveform.ts";
 import { ChatGallery } from "./gallery.tsx";
 import { ImageReady, ZoomableImage, type ZoomableImageHandle } from "./zoomable-image.tsx";
 import { useCrispSrcSet } from "./crisp-image.ts";
-import { animate, DUR, EASE_OUT, motionOff, useExit } from "./motion.ts";
-import { useReturnFocus } from "./exit.tsx";
+import { animate, MOTION, motionOff, useExit, useLingerList } from "./motion.ts";
+import { exitAttrs, useClosing, useHeld, useLeaveInPlace, useReturnFocus } from "./exit.tsx";
 import { messageBody } from "./conversation.tsx";
 import { Button, Select } from "./ds/index.ts";
 
@@ -306,10 +306,6 @@ const closeOnBackdrop = (onClose: () => void) => (e: React.MouseEvent<HTMLDivEle
   if (t === e.currentTarget || t.classList.contains("zoomable") || t.classList.contains("viewer-shell__center")) onClose();
 };
 
-/** Volta da imagem para a miniatura: mais longa que a saída comum (190 ms) porque viaja pela tela. */
-const FLY_BACK = 240;
-/** Troca de foto dentro do visualizador: só esmaece. */
-const NAV_FADE = 140;
 /** Imagem que demora mais que isto para ter tamanho entra sem crescer da miniatura (não espera a rede). */
 const READY_WAIT = 150;
 const REST = "translate(0px, 0px) scale(1)";
@@ -398,7 +394,7 @@ const shrunk = (box: HTMLElement, k = 0.96) => `translate(${(box.offsetWidth * (
  * Com `enabled` falso, `close` é o `onClose` puro.
  */
 function useViewerMotion(panel: React.RefObject<HTMLElement | null>, id: string | null, image: boolean, onClose: () => void, enabled: boolean) {
-  const [closing, exit] = useExit(onClose, FLY_BACK);
+  const [closing, exit] = useExit(onClose);
   const opener = useRef<Element | null | undefined>(undefined);
   if (opener.current === undefined) opener.current = typeof document === "undefined" ? null : document.activeElement;
   const st = useRef({ t0: 0, shown: false, leaving: false, anim: null as Animation | null, img: null as HTMLImageElement | null });
@@ -412,7 +408,7 @@ function useViewerMotion(panel: React.RefObject<HTMLElement | null>, id: string 
     // Vídeo: não há miniatura para crescer; entra pelo plano B.
     const b = box();
     st.current.shown = true;
-    if (b) st.current.anim = animate(b, [{ opacity: 0, transform: shrunk(b) }, { opacity: 1, transform: REST }], { duration: DUR.enter, easing: EASE_OUT });
+    if (b) st.current.anim = animate(b, [{ opacity: 0, transform: shrunk(b) }, { opacity: 1, transform: REST }], MOTION.move);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -423,13 +419,13 @@ function useViewerMotion(panel: React.RefObject<HTMLElement | null>, id: string 
       s.img = img;
       s.anim?.cancel();
       if (s.shown) {
-        s.anim = animate(b, [{ opacity: 0 }, { opacity: 1 }], { duration: NAV_FADE, easing: EASE_OUT });
+        s.anim = animate(b, [{ opacity: 0 }, { opacity: 1 }], MOTION.fade);
         return;
       }
       s.shown = true;
       const thumb = performance.now() - s.t0 <= READY_WAIT ? findThumb(p, idRef.current, opener.current ?? null) : null;
       if (thumb) {
-        const fly = animate(b, [thumbPose(b, img, thumb), restPose(b, img)], { duration: DUR.move, easing: EASE_OUT });
+        const fly = animate(b, [thumbPose(b, img, thumb), restPose(b, img)], MOTION.move);
         s.anim = fly;
         if (!fly) return;
         // Palco ou imagem mudaram de tamanho no voo (a tira de miniaturas da galeria chega depois):
@@ -442,7 +438,7 @@ function useViewerMotion(panel: React.RefObject<HTMLElement | null>, id: string 
         void fly.finished.catch(() => undefined).finally(() => ro.disconnect());
         return;
       }
-      s.anim = animate(b, [{ opacity: 0, transform: shrunk(b) }, { opacity: 1, transform: REST }], { duration: DUR.enter, easing: EASE_OUT });
+      s.anim = animate(b, [{ opacity: 0, transform: shrunk(b) }, { opacity: 1, transform: REST }], MOTION.move);
     },
     [panel, enabled],
   );
@@ -461,8 +457,8 @@ function useViewerMotion(panel: React.RefObject<HTMLElement | null>, id: string 
     const thumb = img && !b.classList.contains("zoomable--zoomed") ? findThumb(p, idRef.current, opener.current ?? null) : null;
     s.anim =
       img && thumb
-        ? animate(b, [{ ...from, clipPath: clip && clip !== "none" ? clip : restPose(b, img).clipPath }, { ...thumbPose(b, img, thumb), opacity: 1 }], { duration: FLY_BACK, easing: EASE_OUT, fill: "forwards" })
-        : animate(b, [from, { transform: shrunk(b), opacity: 0 }], { duration: DUR.exit, easing: EASE_OUT, fill: "forwards" });
+        ? animate(b, [{ ...from, clipPath: clip && clip !== "none" ? clip : restPose(b, img).clipPath }, { ...thumbPose(b, img, thumb), opacity: 1 }], { ...MOTION.exit, fill: "forwards" })
+        : animate(b, [from, { transform: shrunk(b), opacity: 0 }], { ...MOTION.exit, fill: "forwards" });
     exit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panel, enabled, exit]);
@@ -1163,9 +1159,12 @@ export function AttachmentTray({
   viewOnce: boolean;
   onViewOnce: (on: boolean) => void;
 }) {
-  const eligible = items.some(canViewOnce);
+  // Anexo tirado fica na bandeja o tempo da saída.
+  const shown = useLingerList(items);
+  const closing = useClosing();
+  const eligible = shown.some((e) => canViewOnce(e.item));
   return (
-    <ul className="attachments" aria-label="Anexos a enviar">
+    <ul className="attachments" aria-label="Anexos a enviar" {...exitAttrs(closing)}>
       {eligible && (
         <li className="attachments__tools">
           <Button
@@ -1182,8 +1181,8 @@ export function AttachmentTray({
           </Button>
         </li>
       )}
-      {items.map((a) => (
-        <li key={a.id} className="attachment">
+      {shown.map(({ item: a, closing: leaving, batch }) => (
+        <li key={a.id} className="attachment" style={{ "--batch": batch } as CSSProperties} {...exitAttrs(leaving || closing)}>
           {a.preview ? (
             <img className={`attachment__thumb${a.sticker ? " attachment__thumb--sticker" : ""}`} src={a.preview} alt="" />
           ) : (
@@ -1464,7 +1463,11 @@ export function useRecorder(onError: (text: string) => void) {
 export type Recorder = ReturnType<typeof useRecorder>;
 
 export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Recorder; onTranscript: (text: string) => void; onError: (text: string) => void }) {
-  const { paused, devices, deviceId, preview, sample } = recorder;
+  const closing = useClosing();
+  // Ao sair o gravador já zerou: a barra esmaece mostrando o que mostrava.
+  const { paused, devices, deviceId, preview, sample } = useHeld(recorder, closing);
+  const bar = useRef<HTMLDivElement>(null);
+  useLeaveInPlace(bar, closing);
   const toggle = useRef<HTMLButtonElement>(null);
   const meter = useRef<HTMLDivElement>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -1473,6 +1476,7 @@ export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Re
   useEffect(() => toggle.current?.focus(), [paused]);
   // Medidor desenhado direto no DOM (~15x/s); o React só re-renderiza quando muda o segundo ou o aviso.
   useEffect(() => {
+    if (closing) return;
     const levels: number[] = Array(LEVEL_BARS).fill(0);
     const tick = () => {
       const s = sample();
@@ -1488,7 +1492,7 @@ export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Re
     tick();
     const timer = window.setInterval(tick, 66);
     return () => window.clearInterval(timer);
-  }, [sample]);
+  }, [sample, closing]);
   const transcribe = async () => {
     setTranscribing(true);
     try {
@@ -1506,6 +1510,8 @@ export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Re
   const current = devices.find((d) => d.deviceId === deviceId);
   return (
     <div
+      ref={bar}
+      {...exitAttrs(closing)}
       className={`recording${paused ? " recording--paused" : ""}`}
       role="group"
       aria-label="Gravação de mensagem de voz"
