@@ -629,7 +629,7 @@ ul, ol { margin: 0; padding: 0; }
 .connect__icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background-color: var(--bt-color-action); color: var(--bt-color-white); }
 .connect__steps { align-self: stretch; padding-left: var(--bt-space-5); text-align: left; display: flex; flex-direction: column; gap: var(--bt-space-1); font-size: var(--bt-font-size-13); color: var(--bt-color-slate-700); }
 .connect__qr { width: 280px; height: 280px; border-radius: var(--bt-radius-md); border: var(--bt-border-width-default) solid var(--bt-color-border); background-color: var(--bt-color-white); }
-.connect__phone { align-self: stretch; display: flex; flex-direction: column; align-items: center; gap: var(--bt-space-3); transition: opacity 150ms var(--bt-ease-out); }
+.connect__phone { align-self: stretch; display: flex; flex-direction: column; align-items: center; gap: var(--bt-space-3); transition: opacity var(--bt-motion-fade) var(--bt-ease-out); }
 @starting-style { .connect__phone { opacity: 0; } }
 .connect__phone .bt-field { align-self: stretch; text-align: left; }
 .connect__code { display: flex; align-items: center; justify-content: center; gap: var(--bt-space-2); align-self: stretch; min-height: 72px; border-radius: var(--bt-radius-md); border: var(--bt-border-width-default) solid var(--bt-color-border); background-color: var(--bt-color-surface-soft); font-family: var(--bt-font-family-mono); font-size: var(--bt-font-size-34); font-weight: var(--bt-font-weight-semibold); letter-spacing: .12em; color: var(--bt-color-text-primary); user-select: all; }
