@@ -116,6 +116,8 @@ import { ContactCards, ContactForm, ContactPicker, ContactsPanel, type ContactTa
 import { SelectionBar } from "./selection.tsx";
 import { selectionText } from "./selection-text.ts";
 import { desktop, useAccount } from "./desktop.ts";
+import { LockGate, useLock } from "./lock.tsx";
+import { isLockShortcut, LOCK_EVENT, resume } from "./lock-state.ts";
 import { BADGE_FONT, badgeImage } from "./badge.ts";
 import "./ds/styles.css";
 import "./app.css";
@@ -3722,7 +3724,9 @@ function App() {
   useEffect(() => publishTranslateConfig(state?.translate), [state?.translate]);
   const [chats, setChats] = useState<Map<string, Chat>>(new Map());
   const [loaded, setLoaded] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
+  // Depois do bloqueio o app é montado de novo: volta na conversa em que estava.
+  const [selected, setSelected] = useState<string | null>(resume.jid);
+  resume.jid = selected;
   const [focus, setFocus] = useState<{ id: string; seq: number; query?: string } | null>(null);
   const [privateReply, setPrivateReply] = useState<PrivateReply | null>(null);
   const [dialog, setDialog] = useState<"new-group" | "starred" | null>(null);
@@ -3755,8 +3759,22 @@ function App() {
   const settingsUsed = useRef(false);
   if (settingsOpen) settingsUsed.current = true;
   const [settingsTab, setSettingsTab] = useState<"geral" | "ia" | "conta" | undefined>(undefined);
-  const [skipConnect, setSkipConnect] = useState(false);
+  const [skipConnect, setSkipConnect] = useState(resume.jid !== null);
   const { toasts, push, dismiss } = useToasts();
+  const lock = useLock();
+  const canLock = !!lock?.status.enabled;
+  const setLock = lock?.set;
+  useEffect(() => {
+    if (!canLock) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!isLockShortcut(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) void api.lockNow().then(setLock, (err: Error) => push("error", err.message));
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [canLock, setLock, push]);
   const [quickReplies, setQuickReplies] = useState<QuickReply[]>([]);
   const loadQuickReplies = useCallback(() => {
     api.quickReplies().then(setQuickReplies).catch(() => undefined);
@@ -3892,6 +3910,7 @@ function App() {
     es.addEventListener("audio-status", (e) => window.dispatchEvent(new CustomEvent("inbox:audio-status", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("transcript", (e) => window.dispatchEvent(new CustomEvent("inbox:transcript", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("call", (e) => window.dispatchEvent(new CustomEvent(CALL_EVENT, { detail: JSON.parse((e as MessageEvent).data) })));
+    es.addEventListener("lock", (e) => window.dispatchEvent(new CustomEvent(LOCK_EVENT, { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("translation", (e) => window.dispatchEvent(new CustomEvent("inbox:translation", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("presence", (e) => window.dispatchEvent(new CustomEvent("inbox:presence", { detail: JSON.parse((e as MessageEvent).data) })));
     es.addEventListener("update", (e) => {
@@ -4302,4 +4321,8 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <LockGate>
+    <App />
+  </LockGate>,
+);

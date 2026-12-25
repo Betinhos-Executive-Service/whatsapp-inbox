@@ -49,3 +49,11 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 ## Ligações (`ui/call-history.tsx`)
 - Entra pelo telefone no cabeçalho da lista e desliza sobre ela, como o painel "Nova conversa"; fica aberta enquanto a conversa é lida ao lado. Esc fecha só com o foco no painel.
 - Filtro Todas/Perdidas em controle segmentado. Linha: avatar, nome, ícone de direção com o tipo e a duração, quando à direita e botão de ligar (mesmas regras do cabeçalho). Perdida em `--bt-color-danger`.
+
+## Bloqueio do app (`ui/lock.tsx`, `ui/lock-settings.tsx`)
+- Tela de bloqueio: um cartão `.surface` de até 400 px no centro do fundo `--bt-color-canvas`, com o ícone azul da tela de conexão. Nada do app aparece em volta: nem lista, nem contas, nem versão borrada (o app não é montado).
+- Sem animação para bloquear nem desbloquear: é ação de teclado, repetida o dia todo.
+- Senha errada: erro no próprio campo e a espera no botão ("Tente de novo em 4 s"), desabilitado. Sem tremer e sem toast.
+- Durante uma chamada feita ou atendida o app não bloqueia: aviso "Encerre a chamada antes de bloquear o app.", para o Encerrar nunca sumir com o microfone aberto. Chamada recebida com o app bloqueado: só o aviso do sistema, sem nome.
+- A tela de bloqueio tem só o campo, o erro ou a espera e o botão Desbloquear: não há recuperação de senha. Como tirar a senha (remover o `app-lock.json`) fica em um aviso sempre visível em Configurações → Bloqueio do app.
+- Configurações: formulário de senha com até 360 px, dentro da própria seção; cada ação vale na hora, sem o "Salvar alterações".

@@ -402,6 +402,12 @@ impl Store {
         Ok(chats)
     }
 
+    /// Não lidas da conta, como a interface soma para o selo: arquivadas não entram.
+    pub fn unread_total(&self) -> Result<u32> {
+        let conn = self.read();
+        Ok(conn.prepare_cached("select coalesce(sum(unread), 0) from chats where last_at > 0 and unread > 0 and archived = 0")?.query_row([], |r| r.get(0))?)
+    }
+
     fn ai_totals(&self, conn: &Connection) -> Result<Arc<HashMap<String, AiUsageTotals>>> {
         let sig: (i64, i64, i64) = conn
             .prepare_cached("select count(*), coalesce(max(rowid), 0), coalesce(sum(rowid), 0) from ai_usage")?

@@ -189,13 +189,17 @@ pub fn default_file() -> PathBuf {
 }
 
 pub fn write_file(file: &Path, info: &McpInfo) -> std::io::Result<()> {
+    let body = json!({ "port": info.port, "token": info.token, "account": info.account, "pid": info.pid, "accounts": info.accounts }).to_string();
+    write_private(file, body.as_bytes())
+}
+
+/// Grava ao lado e troca: ninguém lê o arquivo pela metade.
+pub(crate) fn write_private(file: &Path, body: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let body = json!({ "port": info.port, "token": info.token, "account": info.account, "pid": info.pid, "accounts": info.accounts }).to_string();
-    // Grava ao lado e troca: o processo MCP nunca lê o arquivo pela metade.
     let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-    // O arquivo guarda o token da execução: no Unix, só o dono lê.
+    // Guarda segredo (token da execução, verificador da senha): no Unix, só o dono lê.
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -203,7 +207,11 @@ pub fn write_file(file: &Path, info: &McpInfo) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    std::io::Write::write_all(&mut opts.open(&tmp)?, body.as_bytes())?;
+    let mut out = opts.open(&tmp)?;
+    std::io::Write::write_all(&mut out, body)?;
+    // Queda de energia logo depois da troca não pode deixar o arquivo vazio: o do bloqueio abriria sem senha que sirva.
+    out.sync_all()?;
+    drop(out);
     std::fs::rename(&tmp, file).inspect_err(|_| remove_file(&tmp))
 }
 

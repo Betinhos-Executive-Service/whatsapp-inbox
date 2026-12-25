@@ -218,6 +218,76 @@ jobs:
           "getUserMedia na página da conta: $r"
           if ($r -ne '"ok"' -and $r -ne '"NotFoundError"') { throw "O microfone não foi liberado na página da conta: $r." }
           'Microfone conferido.'
+      - name: Bloqueio do app pelo atalho e pela senha (entrada real do Windows)
+        shell: pwsh
+        run: |
+          # Prova no app instalado: Ctrl+Shift+L bloqueia a janela e a senha digitada desbloqueia.
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class L {
+            [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, int d, UIntPtr e);
+          }
+          '@
+          $js = { param($e) node scripts/ci/webview-eval.mjs $e }
+          $estado = { & $js "fetch('/api/lock').then((r) => r.json()).then((s) => (s.enabled ? 'com senha' : 'sem senha') + ', ' + (s.locked ? 'bloqueado' : 'aberto'))" }
+          $post = { param($rota, $corpo) & $js "fetch('/api/lock/$rota', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify($corpo) }).then((r) => r.status)" }
+          $app = Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1
+          if (-not $app) { throw 'Janela do app não encontrada.' }
+          $h = $app.MainWindowHandle
+          # Senha só deste passo, gerada na hora: letras e números, que o SendKeys digita como estão.
+          $senha = 'ci' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+          $erros = @()
+          try {
+            # O passo da roda deixa uma camada por cima da página: sai para a tela de bloqueio aparecer no print.
+            & $js "document.getElementById('rolagem')?.remove(); document.getElementById('campo')?.remove(); 'limpo'" | Out-Null
+            $antes = & $estado
+            $definir = & $post 'password' "{ password: '$senha' }"
+            $comSenha = & $estado
+            "Antes: $antes. Definir senha: HTTP $definir. Depois: $comSenha."
+            if ($definir -ne '200' -or $comSenha -ne '"com senha, aberto"') { $erros += "Definir a senha deveria deixar o app com senha e aberto ($definir, $comSenha)." }
+            # Foco de verdade na página: janela na frente e um clique no meio dela.
+            $r = New-Object L+R; [L]::GetWindowRect($h, [ref]$r) | Out-Null
+            [L]::SetForegroundWindow($h) | Out-Null
+            [L]::SetCursorPos([int](($r.L + $r.Rt) / 2), [int](($r.T + $r.B) / 2)) | Out-Null
+            Start-Sleep -Seconds 1
+            [L]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); [L]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Seconds 1
+            [System.Windows.Forms.SendKeys]::SendWait('^+l')
+            Start-Sleep -Seconds 3
+            $bloqueado = & $estado
+            $tela = & $js "document.querySelector('main.lock')?.parentElement?.children.length === 1"
+            $campo = & $js "document.activeElement && document.activeElement.type"
+            "Ctrl+Shift+L: $bloqueado; só a tela de bloqueio na página: $tela; foco em campo do tipo $campo."
+            New-Item -ItemType Directory -Force prova | Out-Null
+            $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $img = New-Object System.Drawing.Bitmap($area.Width, $area.Height)
+            [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+            $img.Save("$PWD\prova\bloqueio.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            if ($bloqueado -ne '"com senha, bloqueado"') { $erros += "O atalho não bloqueou o app ($bloqueado)." }
+            if ($tela -ne 'true') { $erros += 'Bloqueado, a página deveria mostrar só a tela de bloqueio.' }
+            if ($campo -ne '"password"') { $erros += "O foco deveria estar no campo da senha (está em $campo)." }
+            [L]::SetForegroundWindow($h) | Out-Null
+            [System.Windows.Forms.SendKeys]::SendWait("$senha{ENTER}")
+            Start-Sleep -Seconds 4
+            $aberto = & $estado
+            $voltou = & $js "!document.querySelector('main.lock')"
+            "Senha digitada e Enter: $aberto; a tela de bloqueio saiu: $voltou."
+            if ($aberto -ne '"com senha, aberto"' -or $voltou -ne 'true') { $erros += "A senha digitada não desbloqueou o app ($aberto)." }
+          } finally {
+            # Nunca deixa o app bloqueado nem com senha para os passos seguintes.
+            & $post 'unlock' "{ password: '$senha' }" | Out-Null
+            $remover = & $post 'remove' "{ current: '$senha' }"
+            $fim = & $estado
+            "Remover a senha: HTTP $remover. Fim: $fim."
+          }
+          if ($fim -ne '"sem senha, aberto"') { $erros += "O passo deveria terminar sem senha ($fim)." }
+          if ($erros) { throw ($erros -join ' ') }
+          'Bloqueio conferido no app instalado.'
       - name: Download da página abre "Salvar como" e cancelar não baixa (paridade, cenário 8)
         shell: pwsh
         run: |

@@ -167,6 +167,12 @@ impl WaClient for Fake {
     async fn business_quick_replies(&self) -> anyhow::Result<Vec<QuickReply>> {
         unimplemented!()
     }
+    async fn invite_link(&self, _: &str, _: bool) -> anyhow::Result<String> {
+        unimplemented!()
+    }
+    async fn set_group_setting(&self, _: &str, _: GroupSetting) -> anyhow::Result<()> {
+        unimplemented!()
+    }
 }
 
 async fn failure(wa: &dyn WaClient, disabled: bool, phone: &str) -> (u16, String) {

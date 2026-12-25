@@ -225,5 +225,6 @@ pub fn start(app: &Shared) -> Vec<JoinHandle<()>> {
             a.broadcast("ping", &now_ms());
         }
     });
-    vec![consumer, reminders, beat]
+    let lock = tokio::spawn(crate::lock::watch(app.clone()));
+    vec![consumer, reminders, beat, lock]
 }

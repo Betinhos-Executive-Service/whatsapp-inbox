@@ -78,8 +78,10 @@ export function NotesPanel({ chat, onChat, onClose, notify }: {
     api.reminders(chat.jid).then(setReminders).catch(() => undefined);
   }, [chat.jid, chat.reminderAt]);
 
+  const unsaved = useRef<{ jid: string; note: string } | null>(null);
   const saveNote = async (value: string) => {
     clearTimeout(timer.current);
+    unsaved.current = null;
     if (value === lastSaved.current) return;
     setSaveState("saving");
     try {
@@ -93,11 +95,20 @@ export function NotesPanel({ chat, onChat, onClose, notify }: {
   };
 
   // Salva 800 ms depois da última tecla, e ao sair do campo ou fechar o painel.
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // O bloqueio do app desmonta o painel com o cursor no campo, sem `blur`: o que faltava salvar sai aqui.
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      const last = unsaved.current;
+      if (last) void api.update(last.jid, { note: last.note }).catch(() => undefined);
+    },
+    [],
+  );
   const onNoteChange = (value: string) => {
     setNote(value);
     setSaveState("idle");
     clearTimeout(timer.current);
+    unsaved.current = { jid: chat.jid, note: value };
     timer.current = setTimeout(() => void saveNote(value), 800);
   };
 

@@ -378,6 +378,7 @@ const SHORTCUTS: [string, string][] = [
   ["Alt + ↓ / Alt + ↑", "Próxima / conversa anterior da lista"],
   ["Ctrl + Enter", "Marcar como resolvida (fora do campo de mensagem)"],
   ["Ctrl + E", "Arquivar ou desarquivar a conversa aberta"],
+  ["Ctrl + Shift + L", "Bloquear o app (com senha definida em Configurações)"],
   ["Esc", "Fechar painel, cancelar resposta ou edição"],
   ["Botão direito / Shift + F10", "Organizar a conversa da lista: fixar, arquivar, silenciar, adiar"],
   ["/", "Respostas rápidas (no começo do campo)"],

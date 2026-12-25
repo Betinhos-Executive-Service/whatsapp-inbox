@@ -44,6 +44,7 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 
 - Link de convite e permissões de grupo: `group_tests` sobe o servidor com um `WaClient` falso (`start_with`); método novo na trait entra também no falso. Aplicação real no grupo só com WhatsApp real.
 - `CARGO_TARGET_DIR` dividido entre clones do repositório: os crates do workspace têm o mesmo hash e a checagem é por data, então um clone pode ligar o `inbox-core` do outro (erro "no `X` in `wa`"). Use um alvo por clone.
+- Bloqueio do app (mudou `password.rs`, `lock.rs` ou um toast): `cargo test -p inbox-server lock` e `password`, `cargo test -p inbox-desktop bloqueado`. O relógio é injetado: nada de `sleep`. Todo toast novo com dado de conversa passa por `show_toast` (`main.rs`), nunca direto por `toast::show`; canal novo da ponte já nasce descartado no bloqueio (`policy::allowed_while_locked`).
 
 ## Evidência obrigatória
 - Saída do `cargo test` e das duas paridades em `.verificacao/<data>-<branch>/`.

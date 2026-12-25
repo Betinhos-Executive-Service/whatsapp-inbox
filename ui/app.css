@@ -637,6 +637,12 @@ ul, ol { margin: 0; padding: 0; }
 .connect__actions { justify-content: center; }
 .connect__qr--loading { display: grid; place-content: center; justify-items: center; gap: var(--bt-space-2); color: var(--bt-color-text-secondary); background-color: var(--bt-color-surface-soft); }
 
+/* ---- bloqueio do app */
+.lock { height: 100dvh; overflow-y: auto; display: grid; place-items: center; padding: var(--bt-space-4); background-color: var(--bt-color-canvas); }
+.lock__card { width: min(100%, 400px); display: flex; flex-direction: column; gap: var(--bt-space-3); padding: var(--bt-space-6); }
+.lock__card > .connect__icon, .lock__card > .connect__icon + h1 { align-self: center; }
+.lock-form { max-width: 360px; }
+
 /* ---- drawer */
 .drawer { position: fixed; inset: 0; z-index: var(--bt-z-index-drawer); }
 .drawer__overlay { position: absolute; inset: 0; background-color: rgba(0, 26, 61, var(--bt-opacity-backdrop)); animation: motion-fade-in var(--bt-motion-fade) var(--bt-ease-out); }
