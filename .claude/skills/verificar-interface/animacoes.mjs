@@ -2193,6 +2193,9 @@ if (process.env.PRINTS) {
 
   await openWithMedia(p, "Carlos");
   await esperaFicha(p, "fast");
+  // A miniatura carrega sob demanda: longe do fim da conversa ela fica sem tamanho até entrar na tela.
+  await p.locator('img[data-media-id="IMG-PAISAGEM"]').evaluate((el) => (el.closest("button") ?? el).scrollIntoView({ block: "center", behavior: "instant" }));
+  await p.waitForFunction(() => document.querySelector('img[data-media-id="IMG-PAISAGEM"]')?.naturalWidth > 0);
   await p.locator('img[data-media-id="IMG-PAISAGEM"]').click();
   await p.waitForSelector(".viewer-shell .zoomable img");
   await freeze("imagem-abrindo", 110, 70);

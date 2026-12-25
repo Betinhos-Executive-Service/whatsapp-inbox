@@ -5,12 +5,12 @@
 - Fora do escopo: layout, cor, texto, sons, componentes do Design System (`ui/ds/`), popup de atualização e instalador
 - Nível: 2 (várias telas, questão de gosto)
 - Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 7 (visualizador de imagem) · sozinho
+- Próximo passo: tarefa 8 (microinterações e faixa de chamada) · sozinho
 - Branch e PR: claude/determined-allen-9iqzvx (da `main`) · ainda não
 - Protótipo: C · Expressiva, escolhida em 24/12/2026 (`prototipos/tres-direcoes.html`, que guarda as três para comparação)
 - Go: 24/12/2026 19:58 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 25/12/2026 00:31
+- Atualizado: 25/12/2026 01:08
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -37,7 +37,7 @@ Hoje: entrada 260 ms e saída 190 ms com curva fixa; mola (~9% de passagem) só 
 | 4 | Lista e abas: deslize com mola, contador que rola, alfinete; indicador deslizante nas abas da lista e das Configurações (`ui/main.tsx`, `ui/settings.tsx`) · prova: cenas 5, 5b e a nova de abas (tela: emil-design-eng) | 1, 2 | C5, C11 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos com a cena 11 (abas); 358 testes ok; abas paradas iguais às de antes (diferença máxima 1/255 no Clássico) |
 | 5 | Menus e seletores: origem no clique ou no botão, cascata dos itens, seletor de reação e de emoji, respostas rápidas (`ui/message-menu.tsx`, `ui/organize.tsx`, `ui/emoji.tsx`, `ui/quick.tsx`) · prova: cena 8 (menus) e a nova de origem (tela: emil-design-eng) | 1, 2 | C8 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos com a cena 12 (origem e cascata); 359 testes ok |
 | 6 | Modais, painéis e avisos: entrada com mola e cascata, interrupção, saídas; pilha de avisos (`ui/dialogs.tsx`, `ui/settings.tsx`, `ui/contacts.tsx`, `ui/notes.tsx`, `ui/profile.tsx`, `ui/exit.tsx`, `Toasts`) · prova: cena 8 (painéis), a nova de avisos e `envio-falhas.mjs` (tela: emil-design-eng) | 1, 2 | C9, C10 | Sonnet | 25/12/2026 · roteiro verde nos 3 estilos com as cenas 13 (modais e painéis) e 14 (pilha de avisos), Vidro 3 de 3; `envio-falhas.mjs` ok; 360 testes ok |
-| 7 | Visualizador: voo com mola, volta sem quique, interrupção no meio (`ui/media.tsx`, `ui/gallery.tsx`) · prova: cena 7 em 10 rodadas (tela: emil-design-eng) | 1, 2 | C7 | Opus | |
+| 7 | Visualizador: voo com mola, volta sem quique, interrupção no meio (`ui/media.tsx`, `ui/gallery.tsx`) · prova: cena 7 em 10 rodadas (tela: emil-design-eng) | 1, 2 | C7 | Opus | 25/12/2026 · feita na sessão principal, sem subagente (o código já veio da tarefa 1; faltava prova): cena 7 ampliada, 10 de 10 rodadas isolada no Clássico e verde nos 3 estilos |
 | 8 | Microinterações e o que sobrou: enviar ↔ microfone, reação, estrela, marcação, bandeja de anexos, gravação, barra de resposta e de seleção, faixa de chamada nas fichas (`DESIGN.md` junto) · prova: cena 9 e a nova de bandeja e gravação (tela: emil-design-eng) | 1, 2 | C12 | Sonnet | |
 | 9 | Revisar e entregar: `code-review`, `qualidade-antes-do-pr`, `verificacao-manter`, `ux-audit` Fluxo, vídeo de depois, PR | 3 a 8 | C14, C15, C18 | Sonnet (revisão) | |
 
@@ -84,6 +84,11 @@ Achados da tarefa 6 (pilha de avisos):
 - No Clássico escuro e no Minimalista a borda dos avisos de trás fica bem discreta (é cor; não mudei).
 - Roteiro: duas corridas no Vidro corrigidas (ler `[data-new]` antes de o terceiro aviso existir; esperar 60 ms fixos pela transição de .01 ms): agora espera o aviso existir e as animações curtas acabarem (`esperaCurtas`).
 - "Copiar" no Chromium sem janela precisa de permissão de área de transferência; a cena 14 concede.
+
+Achados da tarefa 7:
+- O voo com a ficha `move` (mola) e a volta de onde a imagem está já estavam em `useViewerMotion` (`ui/media.tsx`) desde a tarefa 1; nenhum código de tela mudou aqui. A cena 7 ganhou o quique do pouso e o Esc a ~90 ms do voo (a volta parte de onde a imagem está, a até 2 px).
+- A volta ficou em 170 ms (ficha `exit`; antes da feature eram 240 ms). Na VM não dá para sentir se ficou seca para uma imagem grande: conferir no app instalado (C18); se ficar, a volta do visualizador ganha tempo próprio.
+- Roteiro, modo `PRINTS=1`: travava esperando `decode()` de miniatura fora da tela e depois clicava numa miniatura que ainda não tinha carregado; agora rola até ela e espera carregar. O CI não usa esse modo.
 
 ## Pendências e fora de escopo
 - Nível "Suave" (direção B) como preferência ao lado de "Reduzir animações": só se a Expressiva cansar no uso real. As fichas ficam numa tabela, então é trocar a tabela; exigiria preferência nova nos dois servidores (Node e Rust).
