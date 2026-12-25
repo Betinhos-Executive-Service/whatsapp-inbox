@@ -182,6 +182,69 @@ test("Jev: perguntas, estado e resposta validados", () => {
   assert.throws(() => parseResponse({ ...ok, answers: { ...ok.answers, etiqueta: { ...ok.answers.etiqueta, choice: "Inventada" } } }, labels));
 });
 
+test("HTTP: anexo que o navegador abriria como página (HTML, SVG, XML) só sai como download", async () => {
+  const store = new Store(":memory:");
+  store.addMessage(msg(), true);
+  let mimetype = "";
+  let fileName = "anexo";
+  const body = Buffer.from("<script>alert(1)</script>");
+  const api = fakeApi(store, { media: async () => ({ body, mimetype, fileName }) });
+  const server = createServer(createHandler(api));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  api.port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${api.port}/api`;
+  const jid = encodeURIComponent(PN);
+  try {
+    // tipo declarado por quem enviou, tipo devolvido, abre no navegador
+    const cases = [
+      ["text/html", "text/html", false],
+      [" Text/HTML ; charset=utf-8", "text/html", false],
+      ["image/svg+xml", "image/svg+xml", false],
+      ["image/x+xml", "image/x+xml", false],
+      ["application/xhtml+xml", "application/xhtml+xml", false],
+      ["text/xml", "text/xml", false],
+      ["application/msword", "application/msword", false],
+      // O Chromium lê a lista separada por vírgula e fica com o último tipo; com espaço, lê só o começo.
+      ["image/png, text/html", "application/octet-stream", false],
+      ["image/svg+xml x", "application/octet-stream", false],
+      ["image/é", "application/octet-stream", false],
+      ["image/png;,text/html", "image/png", true],
+      ["application/pdf;,text/html", "application/pdf", true],
+      ["application/pdf", "application/pdf", true],
+      ["image/png", "image/png", true],
+      ["video/mp4", "video/mp4", true],
+      ["audio/ogg; codecs=opus", "audio/ogg", true],
+      ["text/plain", "text/plain", true],
+    ] as const;
+    for (const [type, served, inline] of cases) {
+      mimetype = type;
+      store.setPendingDraft(PN, { text: "", media: { body, mimetype, fileName: "anexo" }, source: "claude" });
+      const media = `/media/${jid}/X1`;
+      // O pedido parcial é o do vídeo e do áudio: leva os mesmos cabeçalhos.
+      for (const [path, range] of [[media, ""], [media, "bytes=0-3"], [`${media}/anexo.pdf`, ""], [`/chats/${jid}/pending-draft/media`, ""]]) {
+        const res = await fetch(base + path, range ? { headers: { range } } : undefined);
+        await res.arrayBuffer();
+        assert.equal(res.status, range ? 206 : 200, `${type} em ${path}`);
+        assert.ok(res.headers.get("content-disposition")?.startsWith(`${inline ? "inline" : "attachment"}; filename*=UTF-8''anexo`), `${type} em ${path}`);
+        assert.equal(res.headers.get("content-type"), served, `${type} em ${path}`);
+        assert.equal(res.headers.get("content-security-policy"), served === "application/pdf" ? null : "sandbox", `${type} em ${path}`);
+        assert.equal(res.headers.get("x-content-type-options"), "nosniff", `${type} em ${path}`);
+      }
+      const download = await fetch(`${base}/media/${jid}/X1?download=2`);
+      await download.arrayBuffer();
+      assert.ok(download.headers.get("content-disposition")?.startsWith("attachment"), `${type} com download`);
+    }
+    mimetype = "image/png";
+    fileName = "foto\ud800.png";
+    const broken = await fetch(`${base}/media/${jid}/X1`);
+    await broken.arrayBuffer();
+    assert.equal(broken.status, 200, "nome com meio caractere solto");
+    assert.equal(broken.headers.get("content-disposition"), "inline; filename*=UTF-8''foto%EF%BF%BD.png");
+  } finally {
+    server.close();
+  }
+});
+
 test("HTTP: bloqueia Host/Origin estranhos e escrita sem JSON; valida etiquetas", async () => {
   const store = new Store(":memory:");
   store.addMessage(msg(), true);

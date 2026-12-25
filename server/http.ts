@@ -14,9 +14,48 @@ import { prefsSchema, type Prefs } from "./prefs.ts";
 import { LANGUAGE_CODES, type LanguageCode } from "./translate.ts";
 import { voucherSchema, type Voucher } from "./voucher.ts";
 
+/**
+ * O tipo que quem enviou declarou, reduzido a `tipo/subtipo` em minúsculas. Parâmetros e o que não for um nome
+ * de tipo ficam de fora: o navegador lê `image/png, text/html` como HTML.
+ */
+function cleanType(declared: string): string | null {
+  const base = declared.split(";")[0].trim().toLowerCase();
+  return /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(base) ? base : null;
+}
+
+/**
+ * O que o navegador pode abrir na origem do app: mídia, PDF e texto puro. O resto só sai como download, porque
+ * HTML, SVG e XML abertos como página rodam script com acesso à API local.
+ */
+export function opensInline(served: string): boolean {
+  const base = cleanType(served);
+  if (!base) return false;
+  if (/^(image|video|audio)\//.test(base)) return !base.endsWith("+xml");
+  return ["application/pdf", "text/plain", "text/csv", "application/json"].includes(base);
+}
+
+/**
+ * Cabeçalhos de um arquivo que veio de fora: o que o navegador abriria como página sai como download. `nosniff`: o
+ * arquivo abre só pelo tipo devolvido (um "PDF" com HTML dentro não vira página). `sandbox` é a segunda barreira:
+ * aberto mesmo assim, não roda script. O PDF fica sem ela porque o visualizador do Chromium não abre em página isolada.
+ */
+function fileHeaders(mimetype: string, fileName: string | null, download: boolean): Record<string, string> {
+  const served = servedType(mimetype, fileName);
+  const inline = opensInline(served);
+  return {
+    "content-type": served,
+    "x-content-type-options": "nosniff",
+    ...(served === "application/pdf" ? {} : { "content-security-policy": "sandbox" }),
+    // Meio caractere solto no nome faria o encodeURIComponent lançar erro.
+    "content-disposition": `${download || !inline ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(downloadName(mimetype, fileName).replace(/\p{Cs}/gu, "\uFFFD"))}`,
+  };
+}
+
+/** O tipo devolvido ao navegador: nunca o texto que veio de fora, só um nome de tipo válido ou um fixo daqui. */
 export function servedType(mimetype: string, fileName: string | null): string {
-  if (mimetype && mimetype !== "application/octet-stream") return mimetype;
-  return TYPE_BY_EXT[extname(fileName ?? "").toLowerCase()] ?? (mimetype || "application/octet-stream");
+  const declared = cleanType(mimetype);
+  if (declared && declared !== "application/octet-stream") return declared;
+  return TYPE_BY_EXT[extname(fileName ?? "").toLowerCase()] ?? "application/octet-stream";
 }
 
 export type McpStatus = {
@@ -467,11 +506,9 @@ export function createHandler(api: Api) {
       if (draftMatch[2] === "media" && method === "GET") {
         if (!draft.media) throw new HttpError(404, "O rascunho não tem anexo.");
         res.writeHead(200, {
-          "content-type": servedType(draft.media.mimetype, draft.media.fileName),
-          "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(downloadName(draft.media.mimetype, draft.media.fileName))}`,
+          ...fileHeaders(draft.media.mimetype, draft.media.fileName, false),
           "content-length": String(draft.media.body.length),
           "cache-control": "no-store",
-          "x-content-type-options": "nosniff",
         });
         return res.end(draft.media.body);
       }
@@ -925,11 +962,7 @@ export function createHandler(api: Api) {
         throw new HttpError(502, `Não foi possível baixar a mídia. Ela pode ter expirado no WhatsApp. (${error.message})`);
       });
       // A mídia de uma mensagem nunca muda: o navegador pode guardar sem revalidar.
-      // nosniff: o arquivo abre na visualização só pelo tipo declarado (um "PDF" com HTML dentro não vira página).
-      const headers: Record<string, string> = { "content-type": servedType(file.mimetype, file.fileName), "cache-control": "private, max-age=31536000, immutable", "accept-ranges": "bytes", "x-content-type-options": "nosniff" };
-      if (url.searchParams.has("download")) {
-        headers["content-disposition"] = `attachment; filename*=UTF-8''${encodeURIComponent(downloadName(file.mimetype, file.fileName))}`;
-      }
+      const headers: Record<string, string> = { ...fileHeaders(file.mimetype, file.fileName, url.searchParams.has("download")), "cache-control": "private, max-age=31536000, immutable", "accept-ranges": "bytes" };
       const size = file.body.length;
       const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
       if (range && (range[1] || range[2])) {

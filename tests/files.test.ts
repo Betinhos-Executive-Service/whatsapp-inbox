@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { requestLine } from "../desktop/clipboard-files.ts";
 import { bundleNames, bundlePaths, fileNameFromDisposition, mediaToTemp, safeFileName } from "../desktop/files.ts";
-import { servedType } from "../server/http.ts";
+import { opensInline, servedType } from "../server/http.ts";
 import { downloadName } from "../server/mime.ts";
 
 test("nome de arquivo seguro no Windows", () => {
@@ -30,6 +30,19 @@ test("documento sem tipo ganha o tipo pela extensão para abrir na visualizaçã
   assert.equal(servedType("application/pdf", "x.bin"), "application/pdf");
   assert.equal(servedType("application/octet-stream", "pagina.html"), "application/octet-stream");
   assert.equal(servedType("", null), "application/octet-stream");
+});
+
+test("só mídia, PDF e texto puro abrem no navegador; o resto baixa", () => {
+  const served = (declared: string) => servedType(declared, null);
+  assert.equal(served(" Audio/OGG ; codecs=opus"), "audio/ogg");
+  assert.equal(served("image/png;,text/html"), "image/png");
+  assert.equal(served("image/png\n"), "image/png");
+  for (const garbage of ["image/png, text/html", "image/png,text/html", "image/svg+xml x", "image/é", "image/", "/png", "html", ""]) assert.equal(served(garbage), "application/octet-stream", garbage);
+  assert.equal(servedType("image/png, text/html", "a.pdf"), "application/pdf");
+  for (const type of ["application/pdf", "image/png", "IMAGE/JPEG", "video/mp4", "audio/ogg; codecs=opus", "text/plain; charset=utf-8", "text/csv", "application/json", "application/pdf;,text/html"]) assert.ok(opensInline(served(type)), type);
+  for (const type of ["text/html", " Text/HTML ; charset=utf-8", "image/svg+xml", "image/x+xml", "video/x+xml", "application/xhtml+xml", "text/xml", "application/xml", "application/octet-stream", "application/msword", "text/javascript", "image/png, text/html", "image/svg+xml x"])
+    assert.ok(!opensInline(served(type)), type);
+  assert.ok(!opensInline("image/png, text/html"));
 });
 
 test("nome baixado: ponto no nome não vale como extensão", () => {
