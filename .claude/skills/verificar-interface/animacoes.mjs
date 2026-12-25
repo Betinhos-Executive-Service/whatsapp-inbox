@@ -1180,7 +1180,7 @@ async function vigiaEntrada(p, sel, itens) {
         a.currentTime = a.effect.getTiming().delay;
         const cs = getComputedStyle(el);
         const m = new DOMMatrixReadOnly(cs.transform);
-        const r = { escala: +m.a.toFixed(3), y: +m.f.toFixed(1), opacidade: +cs.opacity };
+        const r = { escala: +m.a.toFixed(3), x: +m.e.toFixed(1), y: +m.f.toFixed(1), opacidade: +cs.opacity };
         a.currentTime = agora;
         return r;
       };
@@ -1225,7 +1225,7 @@ function confereEntrada(check, nome, e, ponto, escala = 0.8) {
 function confereCascata(check, nome, itens, ficha = "fast", de = { y: 4, escala: 1 }, ate = 4) {
   const atrasos = itens.map((x) => x?.atraso);
   check(itens.length > 1 && atrasos.every((d, i) => d === Math.min(i, ate - 1) * STAGGER.item), `${nome}: cascata de ${STAGGER.item} ms até o ${ate}º item`, atrasos);
-  check(itens.every((x) => x && usa(x, ficha) && x.props.every((k) => k === "transform" || k === "opacity") && x.de.opacidade === 0 && Math.abs(x.de.y - de.y) < 0.5 && Math.abs(x.de.escala - de.escala) < 0.01), `${nome}: cada item com a ficha ${ficha}`, itens[0]);
+  check(itens.every((x) => x && usa(x, ficha) && x.props.every((k) => k === "transform" || k === "opacity") && x.de.opacidade === 0 && Math.abs(x.de.y - de.y) < 0.5 && Math.abs(x.de.escala - de.escala) < 0.01), `${nome}: cada item com a ficha ${ficha}`, itens.find((x) => !(x && usa(x, ficha) && x.de.opacidade === 0 && Math.abs(x.de.y - de.y) < 0.5 && Math.abs(x.de.escala - de.escala) < 0.01)) ?? itens);
 }
 /** Saída quadro a quadro: escala só diminui, de 1 até no máximo .95 (encolhe de leve, sem quique). */
 async function saidaSemQuique(p, check, nome, sel, como) {
@@ -1251,11 +1251,6 @@ async function saidaSemQuique(p, check, nome, sel, como) {
 const entrando = (p, sel) => p.evaluate((s) => [...document.querySelectorAll(s)].flatMap((el) => el.getAnimations()).filter((a) => a instanceof CSSAnimation && a.playState === "running").map((a) => ({ nome: a.animationName, atraso: a.effect.getTiming().delay, fichas: window.__fichas(a) })), sel);
 
 await scene(p, "12 menus: origem e cascata", async (check) => {
-  // A cena do seletor de emoji o reabre durante a saída, sem foco nele: o Esc não o alcança e ele fica.
-  if (await p.locator(".composer .emoji-picker").count()) {
-    await p.locator('.composer button[aria-label="Emojis"]').click();
-    await esperaFicha(p, "exit");
-  }
   await p.evaluate(() => window.__mark("menu da mensagem no meio"));
   const linha = (texto) => p.locator(".message-row", { hasText: texto });
   const jidAtual = (await p.evaluate(() => fetch("/api/chats").then((x) => x.json()))).find((c) => c.name.startsWith("Carlos")).jid;
@@ -1477,6 +1472,226 @@ await scene(p, "12 menus: origem e cascata", async (check) => {
   confereEntrada(check, "conversa em tela estreita", await q(), c);
   await p.keyboard.press("Escape");
   await esperaFicha(p, "exit");
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.waitForTimeout(150);
+}, { principal: true });
+
+// ---------- modais e painéis: entrada, cascata e interrupção (C9) ----------
+// `abre` e `fecha` são o que se clica ('Escape' fecha pela tecla); `itens` são os blocos da cascata.
+const PAINEIS = {
+  modal: { nome: "modal (favoritas)", raiz: ".modal", sel: ".modal__panel", itens: ".modal__panel > *", abre: '[aria-label="Mensagens favoritas"]', fecha: "Escape" },
+  config: { nome: "Configurações", raiz: ".drawer", sel: ".drawer__panel--settings", itens: ".drawer__panel--settings > .drawer__header, .settings-layout > *, .drawer__panel--settings > .drawer__footer", abre: '[aria-label="Abrir configurações"]', fecha: "Escape" },
+  notas: { nome: "Notas", raiz: ".notes", sel: ".notes", itens: ".notes > .notes__header, .notes__body > *", abre: ".chat-pane__notes-toggle", fecha: '[aria-label="Fechar notas e lembretes"]' },
+  perfil: { nome: "Perfil", raiz: ".profile", sel: ".profile", itens: ".profile > .notes__header, .profile .notes__body > *", abre: ".chat-pane__who", fecha: '[aria-label="Fechar perfil"]' },
+  contatos: { nome: "Nova conversa", raiz: ".contacts-panel", sel: ".contacts-panel", itens: ".contacts-panel > *", abre: '[aria-label="Nova conversa"]:is(button)', fecha: '[aria-label="Voltar para as conversas"]' },
+};
+/**
+ * Abre `alvo`, fecha a ~80 ms da entrada e lê, no mesmo instante da linha do tempo, onde ele estava (último
+ * quadro da entrada) e onde a saída começa (primeiro dela); depois acompanha a saída até sair do DOM.
+ */
+const interrompe = (p, alvo) => p.evaluate(async ({ sel, abre, fecha, clique }) => {
+  const quadro = () => new Promise((ok) => requestAnimationFrame(ok));
+  const botao = document.querySelector(abre);
+  botao.focus();
+  if (clique) {
+    const r = botao.getBoundingClientRect();
+    botao.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 }));
+  } else botao.click();
+  let el, a;
+  const t0 = performance.now();
+  do {
+    await quadro();
+    el = document.querySelector(sel);
+    a = el?.getAnimations().find((n) => n instanceof CSSAnimation);
+  } while ((!a || a.currentTime < 80) && performance.now() - t0 < 2500);
+  if (!a) return null;
+  const ler = () => {
+    const cs = getComputedStyle(el);
+    const m = new DOMMatrixReadOnly(cs.transform);
+    return { escala: +m.a.toFixed(4), x: +m.e.toFixed(2), y: +m.f.toFixed(2), opacidade: +(+cs.opacity).toFixed(3) };
+  };
+  const em = Math.round(a.currentTime);
+  const antes = ler();
+  if (fecha === "Escape") document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  else document.querySelector(fecha).click();
+  // O React aplica o `data-closing` em microtarefas, ainda no mesmo quadro.
+  for (let i = 0; i < 5 && !el.closest("[data-closing]"); i++) await null;
+  const saindo = !!el.closest("[data-closing]");
+  const depois = ler();
+  const resto = [];
+  while (el.isConnected && resto.length < 60) {
+    await quadro();
+    if (el.isConnected) resto.push(ler());
+  }
+  return { em, saindo, antes, depois, resto };
+}, alvo);
+/** O primeiro quadro da saída coincide com o último da entrada e a saída segue dali, sem voltar para o tamanho cheio. */
+function confereInterrupcao(check, nome, r) {
+  check(r?.saindo, `${nome}: fechado no meio da entrada, começa a sair no mesmo quadro`, r && { em: r.em, saindo: r.saindo });
+  check(r && Math.abs(r.depois.escala - r.antes.escala) <= 0.02 && Math.abs(r.depois.x - r.antes.x) <= 2 && Math.abs(r.depois.y - r.antes.y) <= 2 && Math.abs(r.depois.opacidade - r.antes.opacidade) <= 0.05, `${nome}: a saída parte de onde a entrada estava (até 2% de escala e 2 px)`, r && { em: r.em, antes: r.antes, depois: r.depois });
+  const opacidades = r ? [r.depois, ...r.resto].map((q) => q.opacidade) : [];
+  // Contatos não esmaece: sai deslizando para a esquerda.
+  const caminho = r ? [r.depois, ...r.resto] : [];
+  const soDesce = opacidades.every((v, i) => i === 0 || v <= opacidades[i - 1] + 0.001);
+  check(r && r.resto.length > 0 && soDesce && (nome === "Nova conversa" ? caminho.every((q, i) => i === 0 || q.x <= caminho[i - 1].x + 0.5) : opacidades.at(-1) < opacidades[0]), `${nome}: a saída segue dali, sem voltar atrás`, r && { opacidades, x: caminho.map((q) => q.x) });
+}
+/** Para a entrada no pico do quique e compara a faixa da borda esquerda com a de dentro do painel, com o que
+ * está atrás pintado de magenta: fresta apareceria como diferença. */
+async function fresta(p) {
+  await p.locator(PAINEIS.contatos.abre).click();
+  await p.waitForSelector(".contacts-panel");
+  const marca = await p.addStyleTag({ content: ".list-pane > :not(.contacts-slot) { background: rgb(255, 0, 255) !important; } .list-pane > :not(.contacts-slot) * { visibility: hidden !important; }" });
+  const pico = await p.evaluate(() => {
+    const el = document.querySelector(".contacts-panel");
+    const a = el.getAnimations().find((n) => n instanceof CSSAnimation);
+    let t = 0, x = 0;
+    for (let i = 0; i < Number(a.effect.getTiming().duration); i += 8) {
+      a.currentTime = i;
+      const e = new DOMMatrixReadOnly(getComputedStyle(el).transform).e;
+      if (e > x) [t, x] = [i, e];
+    }
+    for (const anim of document.getAnimations()) if (anim.effect?.target?.closest(".contacts-panel")) { anim.pause(); anim.currentTime = t; }
+    const s = document.querySelector(".contacts-slot").getBoundingClientRect();
+    const fora = document.elementFromPoint(Math.max(0, s.x - 3), s.y + s.height / 2);
+    return { t, x: +x.toFixed(1), slot: { x: s.x, y: s.y, w: s.width, h: s.height }, vazou: s.x >= 3 && !!fora?.closest(".contacts-panel") };
+  });
+  const { slot } = pico;
+  const largura = Math.ceil(pico.x) + 4;
+  const png = await p.screenshot({ clip: { x: slot.x + 2, y: slot.y + 30, width: largura, height: slot.h - 60 } });
+  const diferentes = await p.evaluate(async ({ src, x }) => {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const c = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height });
+    const g = c.getContext("2d");
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    const px = (col, row) => [0, 1, 2].map((k) => d[(row * c.width + col) * 4 + k]);
+    // Coluna na faixa que o quique descobre × coluna logo depois da borda do painel.
+    let n = 0;
+    for (let row = 0; row < c.height; row++) if (px(1, row).some((v, k) => Math.abs(v - px(Math.min(c.width - 1, Math.round(x) + 1), row)[k]) > 12)) n++;
+    return { linhas: c.height, diferentes: n };
+  }, { src: `data:image/png;base64,${png.toString("base64")}`, x: pico.x });
+  await marca.evaluate((el) => el.remove());
+  await p.evaluate(() => { for (const a of document.getAnimations()) if (a.playState === "paused") a.play(); });
+  return { ...pico, ...diferentes };
+}
+
+await p.setViewportSize({ width: 1280, height: 800 });
+await openChat(p, "Carlos");
+await esperaFicha(p, "bubble", 8);
+await scene(p, "13 modais e painéis: entrada, cascata e interrupção", async (check) => {
+  const fechar = async (alvo) => {
+    if (alvo.fecha === "Escape") await p.keyboard.press("Escape");
+    else await p.locator(alvo.fecha).click();
+    await esperaFicha(p, "exit");
+  };
+  const poses = {
+    modal: { escala: 0.86, x: () => 0, y: 18, opacidade: 0 },
+    config: { escala: 0.94, x: () => 0, y: 12, opacidade: 0 },
+    notas: { escala: 1, x: () => 32, y: 0, opacidade: 0 },
+    perfil: { escala: 1, x: () => 32, y: 0, opacidade: 0 },
+    contatos: { escala: 1, x: (w) => -w, y: 0, opacidade: 1 },
+  };
+  for (const [chave, alvo] of Object.entries(PAINEIS)) {
+    await p.evaluate((n) => window.__mark(`entrar: ${n}`), alvo.nome);
+    const quique = chave === "modal" || chave === "contatos" ? await vigiaQuique(p, alvo.sel) : null;
+    const q = await vigiaEntrada(p, alvo.sel, alvo.itens);
+    await p.locator(alvo.abre).click();
+    const e = await q();
+    const pose = poses[chave];
+    check(e && usa(e, "panel") && e.props.every((k) => k === "transform" || k === "opacity"), `${alvo.nome}: entra com a ficha panel, sem desfoque`, e && { fichas: e.fichas, props: e.props });
+    check(e && Math.abs(e.de.escala - pose.escala) < 0.01 && Math.abs(e.de.x - pose.x(e.caixa.w)) < 1.5 && Math.abs(e.de.y - pose.y) < 0.5 && e.de.opacidade === pose.opacidade, `${alvo.nome}: pose inicial (escala ${pose.escala}, y ${pose.y})`, e && { de: e.de, largura: e.caixa.w });
+    const blocos = e?.itens.filter(Boolean) ?? [];
+    confereCascata(check, alvo.nome, blocos, "panel", { y: 8, escala: 1 }, 6);
+    check(blocos.length === e?.itens.length, `${alvo.nome}: todo bloco do conteúdo entra em cascata`, e?.itens.map((x) => x?.nome ?? null));
+    // Favoritas abre carregando, sem nada além do X para focar (já era assim): o foco do modal é conferido no "Novo grupo".
+    if (chave === "config") check(e?.foco.dentro || (await p.evaluate((s) => !!document.querySelector(s)?.contains(document.activeElement), alvo.sel)), `${alvo.nome}: o foco entra sem esperar a animação`, e?.foco);
+    if (quique) {
+      const m = await quique();
+      if (chave === "modal") check(m.passou.escala > 0.001, "modal: passa do tamanho final e volta (quique)", m);
+      else check(m.passou.x > 2, "Nova conversa: passa do lugar e volta (quique)", m);
+    }
+    await esperaAnims(p, alvo.raiz);
+    // Sem rolagem horizontal sobrando na página por causa do que entra de lado.
+    check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${alvo.nome}: a página não ganha rolagem lateral`);
+    if (chave === "config") {
+      await p.getByRole("tab", { name: "Aparência" }).click();
+      await p.waitForTimeout(20);
+      const refez = await entrando(p, alvo.itens);
+      check(refez.length === 0, "Configurações: trocar de aba não refaz a cascata", refez);
+      await esperaFicha(p, "fast");
+    }
+    await fechar(alvo);
+    check((await p.locator(alvo.raiz).count()) === 0, `${alvo.nome}: fechou`);
+  }
+
+  // Fechar no meio da entrada.
+  for (const alvo of Object.values(PAINEIS)) {
+    await p.evaluate((n) => window.__mark(`interromper: ${n}`), alvo.nome);
+    confereInterrupcao(check, alvo.nome, await interrompe(p, alvo));
+    await esperaFicha(p, "exit");
+  }
+  const ultima = p.locator(".message-row .bubble").last();
+  await ultima.evaluate((el) => el.setAttribute("data-prova", ""));
+  confereInterrupcao(check, "menu da mensagem", await interrompe(p, { sel: MENU, abre: "[data-prova]", fecha: "Escape", clique: true }));
+  await esperaFicha(p, "exit");
+
+  // Contatos: sem fresta à esquerda no pico do quique e saída como os outros.
+  await p.evaluate(() => window.__mark("fresta dos contatos"));
+  const f = await fresta(p);
+  check(f.x > 2 && f.diferentes === 0 && !f.vazou, "Nova conversa: no pico do quique nada aparece atrás, à esquerda do painel", f);
+  await esperaAnims(p, ".contacts-panel");
+  // Modal em cima do painel: fechar o de cima (com "Descartar alterações?") não mexe no de baixo.
+  await p.locator(".contacts-panel__row", { hasText: "Novo contato" }).click();
+  await p.waitForSelector(".modal__panel");
+  check((await entrando(p, ".contacts-panel, .contacts-panel > *")).length === 0, "modal por cima: o painel de baixo não anima");
+  await esperaAnims(p, ".modal");
+  await p.locator(".modal__panel input").first().fill("Fulano");
+  await p.keyboard.press("Escape");
+  await p.getByRole("button", { name: "Descartar" }).click();
+  await esperaFicha(p, "exit");
+  check((await p.locator(".modal").count()) === 0 && (await p.locator(".contacts-panel:not([data-closing])").count()) === 1, "descartar fecha só o modal; o painel de baixo fica");
+  await exitChecks(p, check, "Nova conversa (voltar)", ".contacts-panel", () => p.locator(PAINEIS.contatos.fecha).click(), { focus: focusIs(p, PAINEIS.contatos.abre) });
+
+  // Reabrir durante a saída: o conteúdo começa do zero, com o foco no lugar.
+  for (const [nome, botao, painel, foco] of [
+    ["seletor de emoji", '.composer button[aria-label="Emojis"]', ".composer .emoji-picker", ".composer .emoji-picker input"],
+    ["modal (novo grupo)", ".contacts-panel__actions > button:first-child", ".modal", ".modal__panel input"],
+  ]) {
+    if (nome === "modal (novo grupo)") {
+      await p.locator(PAINEIS.contatos.abre).click();
+      await esperaAnims(p, ".contacts-panel");
+    }
+    await p.evaluate((n) => window.__mark(`reabrir: ${n}`), nome);
+    const focado = () => p.evaluate((s) => !!document.activeElement?.matches(s), foco);
+    await p.locator(botao).click();
+    await p.waitForSelector(painel);
+    await esperaAnims(p, painel);
+    check(await focado(), `${nome}: abre com o foco dentro`);
+    await p.keyboard.press("Escape");
+    await p.waitForTimeout(MOTION.exit.duration * 0.4);
+    await p.evaluate((s) => document.querySelector(s).click(), botao);
+    await esperaFicha(p, "panel");
+    check((await p.locator(painel).count()) === 1 && (await focado()), `${nome}: reaberto durante a saída, o foco volta para o lugar certo`, await p.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+    await p.keyboard.press("Escape");
+    await esperaFicha(p, "exit");
+    check((await p.locator(painel).count()) === 0, `${nome}: o Esc fecha o que foi reaberto`);
+  }
+
+  await p.locator(PAINEIS.contatos.fecha).click();
+  await esperaFicha(p, "exit");
+
+  // Tela estreita: Notas em tela cheia.
+  await p.evaluate(() => window.__mark("notas em tela estreita"));
+  await p.setViewportSize({ width: 600, height: 800 });
+  await p.waitForTimeout(150);
+  if (!(await p.locator(".chat-pane__notes-toggle").isVisible())) await p.locator(".chat-item", { hasText: "Carlos" }).first().click();
+  const q = await vigiaEntrada(p, ".notes", null);
+  await p.locator(".chat-pane__notes-toggle").click();
+  const e = await q();
+  check(e && Math.abs(e.de.x - 32) < 1.5 && usa(e, "panel"), "tela estreita: Notas entra do lado, 32 px", e?.de);
+  await exitChecks(p, check, "Notas em tela estreita", ".notes", () => p.locator(PAINEIS.notas.fecha).click());
   await p.setViewportSize({ width: 1280, height: 800 });
   await p.waitForTimeout(150);
 }, { principal: true });
@@ -1753,8 +1968,12 @@ for (const how of ["sistema", "app"]) {
     const confere = async (nome, sel, abrir, fechar = () => p.keyboard.press("Escape")) => {
       await abrir();
       await p.waitForSelector(sel);
-      // Dois quadros: a animação de .01ms ainda não andou no instante em que o painel aparece.
-      await p.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+      // A animação de .01 ms só anda quando o quadro sai (no Vidro, sem placa de vídeo, leva mais de dois
+      // quadros): espera ela acabar, no máximo 300 ms; passou disso, o item parado em opacidade 0 é defeito.
+      await p.evaluate((s) => {
+        const curtas = document.querySelector(s).getAnimations({ subtree: true }).filter((a) => !(Number(a.effect?.getTiming?.().duration) > 1));
+        return Promise.race([Promise.all(curtas.map((a) => a.finished.catch(() => {}))), new Promise((ok) => setTimeout(ok, 300))]).then(() => new Promise((ok) => requestAnimationFrame(ok)));
+      }, sel);
       const r = await p.evaluate((s) => { const el = document.querySelector(s); return { anims: window.__anims(s).length, invisiveis: [el, ...el.children].filter((x) => getComputedStyle(x).opacity === "0").length }; }, sel);
       check(r.anims === 0 && r.invisiveis === 0, `${nome}: abre na hora, sem animação nem item esperando`, r);
       await watchExit(p, sel);
@@ -1768,6 +1987,27 @@ for (const how of ["sistema", "app"]) {
     await confere("seletor de reação", ".reaction-picker", async () => { await ultima().hover(); await ultima().getByRole("button", { name: "Reagir", exact: true }).click(); });
     await confere("seletor de emoji", ".composer .emoji-picker", () => p.locator('.composer button[aria-label="Emojis"]').click());
     await confere("respostas rápidas", "#quick-menu", async () => { await p.locator(".composer textarea").fill("/"); }, () => p.locator(".composer textarea").fill(""));
+  }, { principal: true });
+  await scene(p, `13 painéis com animações reduzidas (${how})`, async (check) => {
+    for (const [abre, sel, fecha] of [
+      ['[aria-label="Abrir configurações"]', ".drawer__panel--settings", null],
+      [".chat-pane__notes-toggle", ".notes", '[aria-label="Fechar notas e lembretes"]'],
+      [".chat-pane__who", ".profile", '[aria-label="Fechar perfil"]'],
+      ['button[aria-label="Nova conversa"]', ".contacts-panel", null],
+      ['[aria-label="Mensagens favoritas"]', ".modal__panel", null],
+    ]) {
+      await p.locator(abre).click();
+      await p.waitForSelector(sel);
+      // O Perfil busca os dados depois de abrir: os blocos que chegam têm a animação de .01ms, que leva um quadro.
+      await p.waitForTimeout(150);
+      const r = await p.evaluate((s) => { const el = document.querySelector(s); const blocos = [el, ...el.querySelectorAll(":scope > *, .settings-layout > *, .notes__body > *")]; return { anims: window.__anims(s).length, invisiveis: blocos.filter((x) => getComputedStyle(x).opacity === "0" && getComputedStyle(x).display !== "none").map((x) => x.className), deslocados: blocos.filter((x) => !/resize/.test(String(x.className)) && getComputedStyle(x).transform !== "none").map((x) => x.className) }; }, sel);
+      check(r.anims === 0 && r.invisiveis.length === 0 && r.deslocados.length === 0, `${sel}: abre na hora, sem animação nem bloco esperando`, r);
+      await watchExit(p, sel);
+      if (fecha) await p.locator(fecha).click();
+      else await p.keyboard.press("Escape");
+      const out = await exitResult(p);
+      check(out.gone !== null && out.gone <= 100 && out.anims === 0 && !out.closing, `${sel}: fecha na hora`, out);
+    }
   }, { principal: true });
   errors.push(...p.errors);
   await close(p);

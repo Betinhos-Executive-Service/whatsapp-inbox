@@ -49,11 +49,14 @@ export function useMenuReturnFocus(panel: RefObject<HTMLElement | null>, closing
 
 export function Exit<T>({ value, children }: { value: T | null | undefined | false; children: (value: T) => ReactNode }) {
   const [shown, closing] = useLinger(value);
-  // Valor novo (menu aberto em outra mensagem durante a saída do anterior) começa do zero.
+  // Valor novo (menu aberto em outra mensagem) ou o mesmo que volta no meio da saída (seletor reaberto)
+  // começa do zero: foco inicial, Esc e efeitos de abertura rodam de novo.
   const last = useRef<T | null>(null);
+  const left = useRef(false);
   const gen = useRef(0);
-  if (shown !== null && shown !== last.current) gen.current += 1;
+  if (shown !== null && (shown !== last.current || (left.current && !closing))) gen.current += 1;
   last.current = shown;
+  left.current = closing;
   if (shown === null) return null;
   return (
     <ClosingContext.Provider key={gen.current} value={closing}>

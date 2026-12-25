@@ -52,7 +52,9 @@
 @keyframes motion-grow-out { to { opacity: 0; transform: translateY(4px) scale(.95); } }
 /* Menu que cresce do gatilho (a origem vem do script, `growFrom`) e os itens dele, que sobem. */
 @keyframes motion-menu-in { from { opacity: 0; transform: scale(var(--bt-menu-from, .8)); } }
-@keyframes motion-item-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes motion-item-in { from { opacity: 0; transform: translateY(var(--bt-item-y, 4px)); } }
+/* Modal (de .86, 18 px abaixo) e painel grande, que viaja menos (Configurações). */
+@keyframes motion-panel-in { from { opacity: 0; transform: translateY(var(--bt-panel-y, 18px)) scale(var(--bt-panel-scale, .86)); } }
 /* Quique de detalhe pequeno, sem e com esmaecer. */
 @keyframes motion-bounce { from { transform: scale(.6); } }
 @keyframes motion-bounce-in { from { opacity: 0; transform: scale(.6); } }
@@ -61,10 +63,9 @@
 @keyframes motion-drop-in { from { opacity: 0; transform: translateY(-10px); } }
 @keyframes motion-drop-out { to { opacity: 0; transform: translateY(-10px); } }
 @keyframes motion-peek-in { from { opacity: 0; transform: translateX(-4px); } }
-@keyframes motion-side-in { from { opacity: 0; transform: translateX(8px); } }
-@keyframes motion-side-out { to { opacity: 0; transform: translateX(8px); } }
-@keyframes motion-drawer-in { from { opacity: 0; transform: translateX(24px); } }
-@keyframes motion-drawer-out { to { opacity: 0; transform: translateX(24px); } }
+/* Gavetas e painéis laterais vêm do lado deles. */
+@keyframes motion-drawer-in { from { opacity: 0; transform: translateX(32px); } }
+@keyframes motion-drawer-out { to { opacity: 0; transform: translateX(32px); } }
 @keyframes motion-slide-in { from { transform: translateX(-100%); } }
 @keyframes motion-slide-out { to { transform: translateX(-100%); } }
 
@@ -142,25 +143,59 @@
 :root[data-motion='reduced'] .viewer-shell[data-viewer-motion] .zoomable__controls { animation: none; }
 @media (prefers-reduced-motion: reduce) { .viewer-shell[data-viewer-motion] .zoomable__controls { animation: none; } }
 
+/* ===== Modais e painéis ===== */
+.notes { animation: motion-drawer-in var(--bt-motion-panel) var(--bt-spring-panel); }
+/* Conteúdo em cascata curta: cabeçalho, seções e rodapé, até o 6º bloco (os seguintes entram com ele).
+ * Lista dentro do painel entra como um bloco só; trocar de aba não refaz (os blocos continuam os mesmos).
+ * Janela aberta de dentro de um painel (`.modal`) não é bloco dele. */
+.modal__panel > *,
+.drawer__panel--settings > :not(.settings-layout),
+.settings-layout > *,
+.notes > .notes__header,
+.notes__body > :not(.modal),
+.contacts-panel > * { --bt-item-y: 8px; animation: motion-item-in var(--bt-motion-panel) var(--bt-spring-panel) backwards; }
+.modal__panel > :nth-child(2),
+.settings-layout > .settings-tabs,
+.notes__body > :nth-child(1),
+.contacts-panel > :nth-child(2) { animation-delay: var(--bt-motion-stagger); }
+.modal__panel > :nth-child(3),
+.settings-layout > .drawer__body,
+.notes__body > :nth-child(2),
+.contacts-panel > :nth-child(3) { animation-delay: calc(var(--bt-motion-stagger) * 2); }
+.modal__panel > :nth-child(4),
+.drawer__panel--settings > .drawer__footer,
+.notes__body > :nth-child(3) { animation-delay: calc(var(--bt-motion-stagger) * 3); }
+.modal__panel > :nth-child(5),
+.notes__body > :nth-child(4) { animation-delay: calc(var(--bt-motion-stagger) * 4); }
+.modal__panel > :nth-child(n + 6),
+.notes__body > :nth-child(n + 5) { animation-delay: calc(var(--bt-motion-stagger) * 5); }
+
 /* ===== Saídas ===== */
-/* Modais, gavetas, menus, seletor de emoji, painéis laterais e avisos fazem o inverso da entrada em
- * `--bt-motion-exit` (ui/exit.tsx e useExit mantêm o elemento na tela até acabar; `inert` tira clique, foco
- * e tecla). `forwards` segura o último quadro até o React desmontar. Estes seletores têm mais
+/* Modais, gavetas, menus, seletor de emoji e painéis laterais (ui/exit.tsx e useExit mantêm o elemento na
+ * tela até acabar; `inert` tira clique, foco e tecla). Fechar no meio da entrada volta de onde está: a
+ * entrada fica na lista, pausada no quadro em que estava, e a saída, sem `from`, parte do valor dela. Por
+ * isso cada seletor repete a entrada que o elemento tem; trocar a entrada lá em cima muda aqui junto.
+ * (Transição não serve: o Chromium não cria transição ao tirar a animação.) Estes seletores têm mais
  * especificidade que os do app.css, então valem nos três estilos sem regra por estilo. */
 .modal[data-closing] .modal__overlay,
-.drawer[data-closing] .drawer__overlay { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.drawer[data-closing] .drawer__overlay {
+  animation: motion-fade-in var(--bt-motion-fade) var(--bt-ease-out) paused, motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards;
+}
 .modal[data-closing] .modal__panel,
-.drawer[data-closing] .drawer__panel--settings { animation: motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
-.drawer[data-closing] .drawer__panel:not(.drawer__panel--settings) { animation: motion-drawer-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.drawer[data-closing] .drawer__panel--settings {
+  animation: motion-panel-in var(--bt-motion-panel) var(--bt-spring-panel) paused, motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards;
+}
+.drawer[data-closing] .drawer__panel:not(.drawer__panel--settings),
+.notes[data-closing] {
+  animation: motion-drawer-in var(--bt-motion-panel) var(--bt-spring-panel) paused, motion-drawer-out var(--bt-motion-exit) var(--bt-ease-out) forwards;
+}
 .bt-menu__panel.ctx-menu[data-closing],
-.emoji-picker[data-closing],
+.emoji-picker[data-closing]:not(.ctx-menu .emoji-picker), /* o painel dentro do menu da mensagem sai com o menu */
 .reaction-picker[data-closing],
 .reactors[data-closing],
-.quick-menu.quick-menu--replies[data-closing] { animation: motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
-/* O painel completo de emojis dentro do menu da mensagem não tem animação própria: sai com o menu. */
-.ctx-menu--emoji .emoji-picker[data-closing] { animation: none; }
-.notes { animation: motion-side-in var(--bt-motion-panel) var(--bt-spring-panel); }
-.notes[data-closing] { animation: motion-side-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.quick-menu.quick-menu--replies[data-closing] {
+  animation: motion-menu-in var(--bt-motion-fast) var(--bt-spring-fast) paused, motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards;
+}
 .toast[data-closing] { animation: motion-drop-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
 
 /* ===== Microinterações ===== */

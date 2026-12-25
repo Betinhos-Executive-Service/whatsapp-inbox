@@ -5,12 +5,12 @@
 - Fora do escopo: layout, cor, texto, sons, componentes do Design System (`ui/ds/`), popup de atualização e instalador
 - Nível: 2 (várias telas, questão de gosto)
 - Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 6 (modais, painéis e avisos) · sozinho
+- Próximo passo: tarefa 6, segunda parte (pilha de avisos) · sozinho
 - Branch e PR: claude/determined-allen-9iqzvx (da `main`) · ainda não
 - Protótipo: C · Expressiva, escolhida em 24/12/2026 (`prototipos/tres-direcoes.html`, que guarda as três para comparação)
 - Go: 24/12/2026 19:58 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 24/12/2026 22:47
+- Atualizado: 24/12/2026 23:29
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -36,7 +36,7 @@ Hoje: entrada 260 ms e saída 190 ms com curva fixa; mola (~9% de passagem) só 
 | 3 | Conversa: balão de enviar e receber, subida das anteriores, rajada, tique que se desenha, "digitando…", cascata ao abrir com trava de sequência rápida, botão "ir ao fim" (`ui/main.tsx`) · prova: cenas 1, 2, 3, 4, 6 do roteiro (tela: emil-design-eng) | 1, 2 | C1, C2, C3, C4, C6 | Opus | 24/12/2026 · roteiro verde nos 3 estilos; rajada 20 de 20 rodadas sem falha (antes 2 falhas em 15); 356 testes ok |
 | 4 | Lista e abas: deslize com mola, contador que rola, alfinete; indicador deslizante nas abas da lista e das Configurações (`ui/main.tsx`, `ui/settings.tsx`) · prova: cenas 5, 5b e a nova de abas (tela: emil-design-eng) | 1, 2 | C5, C11 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos com a cena 11 (abas); 358 testes ok; abas paradas iguais às de antes (diferença máxima 1/255 no Clássico) |
 | 5 | Menus e seletores: origem no clique ou no botão, cascata dos itens, seletor de reação e de emoji, respostas rápidas (`ui/message-menu.tsx`, `ui/organize.tsx`, `ui/emoji.tsx`, `ui/quick.tsx`) · prova: cena 8 (menus) e a nova de origem (tela: emil-design-eng) | 1, 2 | C8 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos com a cena 12 (origem e cascata); 359 testes ok |
-| 6 | Modais, painéis e avisos: entrada com mola e cascata, interrupção, saídas; pilha de avisos (`ui/dialogs.tsx`, `ui/settings.tsx`, `ui/contacts.tsx`, `ui/notes.tsx`, `ui/profile.tsx`, `ui/exit.tsx`, `Toasts`) · prova: cena 8 (painéis), a nova de avisos e `envio-falhas.mjs` (tela: emil-design-eng) | 1, 2 | C9, C10 | Sonnet | |
+| 6 | Modais, painéis e avisos: entrada com mola e cascata, interrupção, saídas; pilha de avisos (`ui/dialogs.tsx`, `ui/settings.tsx`, `ui/contacts.tsx`, `ui/notes.tsx`, `ui/profile.tsx`, `ui/exit.tsx`, `Toasts`) · prova: cena 8 (painéis), a nova de avisos e `envio-falhas.mjs` (tela: emil-design-eng) | 1, 2 | C9, C10 | Sonnet | parte 1 (modais e painéis) 24/12/2026 · roteiro verde nos 3 estilos com a cena 13, `envio-falhas.mjs` ok, 359 testes ok; falta a pilha de avisos |
 | 7 | Visualizador: voo com mola, volta sem quique, interrupção no meio (`ui/media.tsx`, `ui/gallery.tsx`) · prova: cena 7 em 10 rodadas (tela: emil-design-eng) | 1, 2 | C7 | Opus | |
 | 8 | Microinterações e o que sobrou: enviar ↔ microfone, reação, estrela, marcação, bandeja de anexos, gravação, barra de resposta e de seleção, faixa de chamada nas fichas (`DESIGN.md` junto) · prova: cena 9 e a nova de bandeja e gravação (tela: emil-design-eng) | 1, 2 | C12 | Sonnet | |
 | 9 | Revisar e entregar: `code-review`, `qualidade-antes-do-pr`, `verificacao-manter`, `ux-audit` Fluxo, vídeo de depois, PR | 3 a 8 | C14, C15, C18 | Sonnet (revisão) | |
@@ -71,10 +71,19 @@ Achados da tarefa 5:
 - Tarefa 6: reabrir o seletor de emoji durante a saída reaproveita a instância (`Exit` não remonta quando o valor volta a ser o mesmo): a busca não recebe foco e o Esc não fecha.
 - Vidro na VM sem placa de vídeo: quadros de 117 a 150 ms também com "Reduzir animações" ligado, então o custo é do desfoque de fundo do estilo, não da animação.
 
+Achados da tarefa 6 (modais e painéis):
+- Saída de onde está: transição CSS não serve (o Chromium não cria transição ao tirar a animação; o painel ia direto à pose final). Ficou só CSS: em `[data-closing]` a entrada continua na lista, `paused`, e a saída (keyframe sem `from`) parte do valor pausado. Cada seletor de saída repete a entrada do elemento (comentário em `ui/styles/motion.css`). Medido a 83 ms da entrada: último quadro da entrada = primeiro da saída (modal escala .9289; menu .9537).
+- "Nova conversa": manteve o quique; o painel fica numa moldura (`.contacts-slot`) que recorta na largura da lista e o fundo se estende 10% à esquerda. Sem fresta nos 3 estilos.
+- `Exit` remonta o conteúdo quando o mesmo valor volta no meio da saída (foco e Esc do seletor de emoji reaberto).
+- Roteiro: a conferência "abre na hora" com animações reduzidas falhava no Vidro em 2 de 3 rodadas (a animação de .01 ms ainda não tinha andado depois de dois quadros); agora espera ela acabar, no máximo 300 ms. Vidro 2 de 2 depois disso.
+- Os diálogos desenhados pelo `Dialog` do Design System ("Descartar alterações?" e confirmações) não recebem esta linguagem: `ui/ds/` está fora do escopo.
+
 ## Pendências e fora de escopo
 - Nível "Suave" (direção B) como preferência ao lado de "Reduzir animações": só se a Expressiva cansar no uso real. As fichas ficam numa tabela, então é trocar a tabela; exigiria preferência nova nos dois servidores (Node e Rust).
 - Prova no app instalado (Windows, WebView2) e no AppImage (WebKitGTK): com o Renan, pelo instalador do PR.
 - Sem o MCP de referências na VM: as direções do protótipo saíram das regras da skill `emil-design-eng`.
+- Vidro, painel "Nova conversa" ilegível (já existia): o fundo dele é `--bt-color-surface-neutral`, que no Vidro é branco a 50%, e não há regra do Vidro para `.contacts-panel`; a lista aparece através do painel, com textos sobrepostos. É cor (fora do escopo); vale um ajuste próprio.
+- Modal de favoritas abre sem alvo de foco além do X (o foco fica no botão da barra); Configurações reabertas no meio da saída recomeçam da pose inicial.
 - Já existiam e ficaram: seletor de reação passa da borda direita em mensagem recebida longa a 1280 px (o "+" fica fora); clicar fora do menu da mensagem em cima de outra conversa troca de conversa e o menu some sem saída (ele mora na conversa que desmonta); Esc no seletor de reação não devolve o foco ao botão "Reagir".
 - Abas de mídia (`chat-media.tsx`, `profile-sections.tsx`) não ganharam o destaque deslizante (a spec cobre as da lista e as das Configurações).
 - Conversa, sem animação por regra antiga do `freshTail` (não mexida): mensagem recebida enquanto uma minha ainda está "enviando", e a primeira mensagem de uma conversa vazia. Tique de álbum não se revela ao mudar (visto no código, não testado). Selo de 9 para 10 alarga ~5 px de uma vez.

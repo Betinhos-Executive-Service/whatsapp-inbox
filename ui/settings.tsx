@@ -1,8 +1,8 @@
-import { MOTION, SWAP_IN, useLinger, usePulse } from "./motion.ts";
+import { animate, MOTION, SWAP_IN, useLinger } from "./motion.ts";
 import { TabIndicator } from "./tab-indicator.tsx";
 import { exitAttrs } from "./exit.tsx";
 import { Bell, Briefcase, ChartColumn, Copy, Download, Monitor, Moon, Palette, Sun, Zap, KeyRound, Plus, RefreshCw, Settings2, Smartphone, Tags, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, type AiStatus, type AppState, type Classifier, type Label, type McpStatus, type Prefs, type QuickReply, type Theme, type UiStyle, type Accent, type TextSize, type Density, type Corners } from "./api.ts";
 import { desktop, useAccount, type ReleaseInfo, type UpdateState } from "./desktop.ts";
 import { publishAi, useAiStatus } from "./ai-state.ts";
@@ -583,8 +583,15 @@ export function SettingsDrawer({ open, initialTab, state, onClose, onSaved, noti
     setWasOpen(open);
     if (open) setTab(initialTab ?? "geral");
   }
-  // O conteúdo da aba entra subindo de leve ao trocar de aba (abrir as Configurações já anima a gaveta).
-  const tabBody = usePulse<HTMLDivElement>(tab, SWAP_IN, MOTION.fast);
+  // O conteúdo da aba entra subindo de leve ao trocar de aba. Ao abrir não (quem anima é a cascata do
+  // painel), mesmo reaberto noutra aba: por isso compara também o elemento, e não só a aba.
+  const tabBody = useRef<HTMLDivElement>(null);
+  const lastBody = useRef<{ el: HTMLDivElement | null; tab: Tab }>({ el: null, tab });
+  useLayoutEffect(() => {
+    const prev = lastBody.current;
+    lastBody.current = { el: tabBody.current, tab };
+    if (prev.el === tabBody.current && prev.tab !== tab) animate(tabBody.current, SWAP_IN, MOTION.fast);
+  });
   const [labels, setLabels] = useState<Label[]>(state.labels);
   const [aiText, setAiText] = useState("");
   const [savedAiText, setSavedAiText] = useState("");

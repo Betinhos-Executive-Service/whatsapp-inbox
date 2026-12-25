@@ -649,7 +649,8 @@ ul, ol { margin: 0; padding: 0; }
   width: min(1180px, calc(100% - 48px)); height: min(900px, calc(100% - 48px));
   border-radius: var(--bt-radius-xl); overflow: hidden;
   box-shadow: var(--bt-shadow-popover);
-  animation: motion-pop-in var(--bt-motion-panel) var(--bt-spring-panel);
+  --bt-panel-y: 12px; --bt-panel-scale: .94;
+  animation: motion-panel-in var(--bt-motion-panel) var(--bt-spring-panel);
 }
 /* Só acima de 640px: abaixo, o .settings-layout da lista no topo (mais adiante) precisa valer. */
 @media (min-width: 641px) {
@@ -727,7 +728,7 @@ ul, ol { margin: 0; padding: 0; }
 /* ---- modal (aviso de versão nova) */
 .modal { position: fixed; inset: 0; z-index: var(--bt-z-index-drawer); display: grid; place-items: center; padding: var(--bt-space-4); }
 .modal__overlay { position: absolute; inset: 0; background-color: rgba(0, 26, 61, var(--bt-opacity-backdrop)); animation: motion-fade-in var(--bt-motion-fade) var(--bt-ease-out); }
-.modal__panel { position: relative; width: min(100%, 420px); box-shadow: var(--bt-shadow-popover); animation: motion-pop-in var(--bt-motion-panel) var(--bt-spring-panel); }
+.modal__panel { position: relative; width: min(100%, 420px); box-shadow: var(--bt-shadow-popover); animation: motion-panel-in var(--bt-motion-panel) var(--bt-spring-panel); }
 .progress { height: 6px; border-radius: var(--bt-radius-full); background-color: var(--bt-color-surface-soft); overflow: hidden; }
 .progress__bar { height: 100%; background-color: var(--bt-color-action); transform-origin: left; transition: transform var(--bt-duration-normal) var(--bt-ease-out); }
 
@@ -1810,13 +1811,18 @@ kbd {
 :root[data-no-status][data-no-labels] .chat-item__meta:not(:has(> :not(.chat-item__labels))) { display: none; }
 
 /* ---- contatos: painel "Nova conversa" desliza sobre a lista; sai mais rápido do que entra */
+/* A moldura recorta o painel na largura da lista; o fundo dele continua 10% para fora, à esquerda, e cobre
+   a fresta que o quique da entrada abriria. */
+.contacts-slot { position: absolute; inset: 0; z-index: 3; overflow: hidden; overflow: clip; pointer-events: none; }
 .contacts-panel {
-  position: absolute; inset: 0; z-index: 3;
+  position: absolute; inset: 0; pointer-events: auto;
   display: flex; flex-direction: column; min-height: 0;
   background-color: var(--bt-color-surface-neutral);
   animation: motion-slide-in var(--bt-motion-panel) var(--bt-spring-panel);
 }
-.contacts-panel[data-closing] { animation: motion-slide-out var(--bt-motion-exit) var(--bt-ease-out) forwards; pointer-events: none; }
+.contacts-panel::before { content: ""; position: absolute; top: 0; bottom: 0; right: 100%; width: 10%; background: inherit; }
+/* Sai de onde está: a entrada pausa no quadro em que estava (ver "Saídas" em styles/motion.css). */
+.contacts-panel[data-closing] { animation: motion-slide-in var(--bt-motion-panel) var(--bt-spring-panel) paused, motion-slide-out var(--bt-motion-exit) var(--bt-ease-out) forwards; pointer-events: none; }
 .contacts-panel__header { display: flex; align-items: center; gap: var(--bt-space-2); padding: var(--bt-space-3) var(--bt-space-3) var(--bt-space-1); }
 .contacts-panel__search { padding: var(--bt-space-2) var(--bt-space-3); }
 .contacts-panel__list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 var(--bt-space-2) var(--bt-space-3); }
