@@ -18,11 +18,11 @@ Uma linha por cenário. O ID nunca muda nem é reaproveitado; cenário que sai v
 | P2 | Digita o código no celular → o app conecta e abre as conversas (WhatsApp real) | não provado | só com evento falso; falta parear com um celular de verdade no app instalado |
 | P3 | Número inválido ou código vencido → mensagem clara, Gerar outro código e Voltar ao QR | passou (local) | nível 4: `numero_invalido_nao_chama_o_whatsapp`, `falhas_do_whatsapp_viram_status`, roteiro e prints no #206 |
 | P4 | Conta nova (várias contas) também pode ser conectada por número | não provado | só por leitura do código: o app desktop não roda na nuvem |
-| B1 | Configurações → Bloqueio do app → define senha (6+ caracteres, digitada duas vezes) → `Ctrl+Shift+L` bloqueia e a janela mostra só a tela de bloqueio | passou (local) | nível 4: roteiro `bloqueio.mjs` no navegador e testes de `lock::tests`; prints `bloqueio-*.png` no #207; falta o atalho no app instalado |
+| B1 | Configurações → Bloqueio do app → define senha (6+ caracteres, digitada duas vezes) → `Ctrl+Shift+L` bloqueia e a janela mostra só a tela de bloqueio | passou (local) | nível 4: roteiro `bloqueio.mjs` no navegador e testes de `lock::tests`; prints `bloqueio-*.png` no #207. No app instalado (Windows, CI do #207): `Ctrl+Shift+L` com teclado de verdade bloqueou, a página ficou só com a tela de bloqueio e a senha digitada desbloqueou |
 | B2 | Senha certa → volta onde estava; senha errada → erro e espera crescente entre tentativas | passou (local) | nível 4: `espera_e_imposta_e_sobrevive_a_reabrir`, `tentativas_em_paralelo_contam_uma_a_uma` e roteiro |
 | B3 | Bloqueio automático: ao abrir o app e depois do tempo parado escolhido (nunca, 1, 5, 15 ou 60 min) | passou (local) | nível 4: `bloqueia_ao_abrir_e_pelo_tempo_parado`, `uso_depois_do_prazo_avisa_as_paginas`; no roteiro bloqueou em 59 s com 1 min |
 | B4 | App bloqueado e chega mensagem → o aviso do sistema mostra só "Nova mensagem", sem nome nem texto | passou (local) | nível 4: `bloqueado_so_mostra_nova_mensagem` (conteúdo do aviso); falta o aviso real no Windows |
-| B5 | Trocar ou remover a senha pede a senha atual. Não há recuperação: quem esquece fecha o app e apaga `app-lock.json` na pasta do app (nada é apagado e nenhuma conta sai) | pendente | mudou em 25/12: saiu o "Esqueci a senha" (decisão do Renan); prova depois do ajuste no #207 |
+| B5 | Trocar ou remover a senha pede a senha atual. Não há recuperação: quem esquece fecha o app e apaga `app-lock.json` na pasta do app (nada é apagado e nenhuma conta sai) | passou (local) | nível 4: testes de trocar e remover, arquivo ausente = sem senha, arquivo ilegível abre bloqueado, e roteiro `bloqueio.mjs`; aviso em Configurações e no README (#207) |
 | T1 | Menu da conversa → Trancar (na 1ª vez define o código) → ela some da lista, da busca e do contador de não lidas | pendente | — |
 | T2 | Lista → Trancadas → código certo → vê as trancadas e usa a conversa normalmente; sair da pasta tranca de novo | pendente | — |
 | T3 | Mensagem nova em conversa trancada → sem aviso do sistema e sem classificação, resumo ou tradução por IA | pendente | — |
@@ -61,4 +61,4 @@ Na nuvem a prova vai até o nível 4 (testes Rust e da interface, prints com a f
 
 ## Irreversível
 - Redefinir o link de convite invalida o anterior no WhatsApp (G2 pede confirmação).
-- Esquecer a senha do app ou o código das trancadas: só saindo de todas as contas (B5).
+- Esquecer a senha do app ou o código das trancadas: não há recuperação nem botão. A saída é fechar o app e apagar o arquivo da senha (ou do código) na pasta do app; nada é apagado e nenhuma conta sai (B5).
