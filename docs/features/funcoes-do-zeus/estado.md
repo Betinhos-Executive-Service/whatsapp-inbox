@@ -6,7 +6,7 @@
 - Nível: 2 (várias telas, protocolo, áudio e vídeo; não cabe numa sessão)
 - Etapa: 4 de 7 Go
 - Próximo passo: Renan responde o card (desenho do vídeo, MCP com o app bloqueado e Go) · com você
-- Branch e PR: `claude/focused-gates-9akqjx` (docs e tema 1) · ainda não
+- Branch e PR: `claude/focused-gates-9akqjx` (docs e tema 1) · https://github.com/Betinhos-Executive-Service/whatsapp-inbox/pull/205
 - Protótipo: pendente, 3 variações da chamada de vídeo em `prototipo/video-variantes.html` (`?variant=A|B|C`); demais telas seguem o `DESIGN.md`, sem protótipo
 - Go: pendente
 - PROD: ainda não
