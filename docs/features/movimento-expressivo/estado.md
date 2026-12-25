@@ -5,12 +5,12 @@
 - Fora do escopo: layout, cor, texto, sons, componentes do Design System (`ui/ds/`), popup de atualização e instalador
 - Nível: 2 (várias telas, questão de gosto)
 - Etapa: 5 de 7 Construir
-- Próximo passo: tarefa 6, segunda parte (pilha de avisos) · sozinho
+- Próximo passo: tarefa 7 (visualizador de imagem) · sozinho
 - Branch e PR: claude/determined-allen-9iqzvx (da `main`) · ainda não
 - Protótipo: C · Expressiva, escolhida em 24/12/2026 (`prototipos/tres-direcoes.html`, que guarda as três para comparação)
 - Go: 24/12/2026 19:58 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 24/12/2026 23:29
+- Atualizado: 25/12/2026 00:31
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -36,7 +36,7 @@ Hoje: entrada 260 ms e saída 190 ms com curva fixa; mola (~9% de passagem) só 
 | 3 | Conversa: balão de enviar e receber, subida das anteriores, rajada, tique que se desenha, "digitando…", cascata ao abrir com trava de sequência rápida, botão "ir ao fim" (`ui/main.tsx`) · prova: cenas 1, 2, 3, 4, 6 do roteiro (tela: emil-design-eng) | 1, 2 | C1, C2, C3, C4, C6 | Opus | 24/12/2026 · roteiro verde nos 3 estilos; rajada 20 de 20 rodadas sem falha (antes 2 falhas em 15); 356 testes ok |
 | 4 | Lista e abas: deslize com mola, contador que rola, alfinete; indicador deslizante nas abas da lista e das Configurações (`ui/main.tsx`, `ui/settings.tsx`) · prova: cenas 5, 5b e a nova de abas (tela: emil-design-eng) | 1, 2 | C5, C11 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos com a cena 11 (abas); 358 testes ok; abas paradas iguais às de antes (diferença máxima 1/255 no Clássico) |
 | 5 | Menus e seletores: origem no clique ou no botão, cascata dos itens, seletor de reação e de emoji, respostas rápidas (`ui/message-menu.tsx`, `ui/organize.tsx`, `ui/emoji.tsx`, `ui/quick.tsx`) · prova: cena 8 (menus) e a nova de origem (tela: emil-design-eng) | 1, 2 | C8 | Sonnet | 24/12/2026 · roteiro verde nos 3 estilos com a cena 12 (origem e cascata); 359 testes ok |
-| 6 | Modais, painéis e avisos: entrada com mola e cascata, interrupção, saídas; pilha de avisos (`ui/dialogs.tsx`, `ui/settings.tsx`, `ui/contacts.tsx`, `ui/notes.tsx`, `ui/profile.tsx`, `ui/exit.tsx`, `Toasts`) · prova: cena 8 (painéis), a nova de avisos e `envio-falhas.mjs` (tela: emil-design-eng) | 1, 2 | C9, C10 | Sonnet | parte 1 (modais e painéis) 24/12/2026 · roteiro verde nos 3 estilos com a cena 13, `envio-falhas.mjs` ok, 359 testes ok; falta a pilha de avisos |
+| 6 | Modais, painéis e avisos: entrada com mola e cascata, interrupção, saídas; pilha de avisos (`ui/dialogs.tsx`, `ui/settings.tsx`, `ui/contacts.tsx`, `ui/notes.tsx`, `ui/profile.tsx`, `ui/exit.tsx`, `Toasts`) · prova: cena 8 (painéis), a nova de avisos e `envio-falhas.mjs` (tela: emil-design-eng) | 1, 2 | C9, C10 | Sonnet | 25/12/2026 · roteiro verde nos 3 estilos com as cenas 13 (modais e painéis) e 14 (pilha de avisos), Vidro 3 de 3; `envio-falhas.mjs` ok; 360 testes ok |
 | 7 | Visualizador: voo com mola, volta sem quique, interrupção no meio (`ui/media.tsx`, `ui/gallery.tsx`) · prova: cena 7 em 10 rodadas (tela: emil-design-eng) | 1, 2 | C7 | Opus | |
 | 8 | Microinterações e o que sobrou: enviar ↔ microfone, reação, estrela, marcação, bandeja de anexos, gravação, barra de resposta e de seleção, faixa de chamada nas fichas (`DESIGN.md` junto) · prova: cena 9 e a nova de bandeja e gravação (tela: emil-design-eng) | 1, 2 | C12 | Sonnet | |
 | 9 | Revisar e entregar: `code-review`, `qualidade-antes-do-pr`, `verificacao-manter`, `ux-audit` Fluxo, vídeo de depois, PR | 3 a 8 | C14, C15, C18 | Sonnet (revisão) | |
@@ -77,6 +77,13 @@ Achados da tarefa 6 (modais e painéis):
 - `Exit` remonta o conteúdo quando o mesmo valor volta no meio da saída (foco e Esc do seletor de emoji reaberto).
 - Roteiro: a conferência "abre na hora" com animações reduzidas falhava no Vidro em 2 de 3 rodadas (a animação de .01 ms ainda não tinha andado depois de dois quadros); agora espera ela acabar, no máximo 300 ms. Vidro 2 de 2 depois disso.
 - Os diálogos desenhados pelo `Dialog` do Design System ("Descartar alterações?" e confirmações) não recebem esta linguagem: `ui/ds/` está fora do escopo.
+
+Achados da tarefa 6 (pilha de avisos):
+- Pose por nível em `toastPoses` (`ui/motion.ts`): atrás, 9 px por nível, escala `1 - nível × .06`, opacidade `1 - nível × .18`; aberta (mouse em cima ou foco de teclado dentro), vira lista e o tempo dos avisos de sucesso para. O script grava `--toast-y|scale|alpha|z`; o CSS anima por transição (entrada por `@starting-style`, só provada no Chromium; onde não existir, o aviso aparece sem a descida).
+- A altura do aviso que vai para trás ou volta à frente muda de uma vez (só aparece com avisos de alturas diferentes); animar altura fugiria da regra de só `transform` e `opacity`.
+- No Clássico escuro e no Minimalista a borda dos avisos de trás fica bem discreta (é cor; não mudei).
+- Roteiro: duas corridas no Vidro corrigidas (ler `[data-new]` antes de o terceiro aviso existir; esperar 60 ms fixos pela transição de .01 ms): agora espera o aviso existir e as animações curtas acabarem (`esperaCurtas`).
+- "Copiar" no Chromium sem janela precisa de permissão de área de transferência; a cena 14 concede.
 
 ## Pendências e fora de escopo
 - Nível "Suave" (direção B) como preferência ao lado de "Reduzir animações": só se a Expressiva cansar no uso real. As fichas ficam numa tabela, então é trocar a tabela; exigiria preferência nova nos dois servidores (Node e Rust).

@@ -116,7 +116,7 @@ function initScript(MOTION) {
     if (!el || timing.iterations === Infinity || !(Number(timing.duration) > 1) || a.playState !== "running") return [];
     if (selector && !el.closest(selector)) return [];
     const props = [...new Set((a.effect.getKeyframes?.() ?? []).flatMap((k) => Object.keys(k)))].filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k));
-    return [{ css: typeof CSSAnimation !== "undefined" && a instanceof CSSAnimation, el: `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}`, nome: a.animationName ?? a.transitionProperty ?? "script", props, ms: Math.round(Number(timing.duration)), fichas: window.__fichas(a) }];
+    return [{ css: typeof CSSAnimation !== "undefined" && a instanceof CSSAnimation, transicao: typeof CSSTransition !== "undefined" && a instanceof CSSTransition, proprio: !!selector && el.matches(selector), el: `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}`, nome: a.animationName ?? a.transitionProperty ?? "script", props, ms: Math.round(Number(timing.duration)), fichas: window.__fichas(a) }];
   });
 }
 
@@ -425,7 +425,8 @@ async function scene(p, name, fn, { info = false, principal = false } = {}) {
 // `data-closing`, quais propriedades animaram e quanto tempo levou para sair. Chame antes da tecla ou do clique.
 // `gone` conta desde a tecla ou o clique; `dur`, desde o `data-closing`. Os dois acabam na mutação que tira o
 // elemento do DOM: não entram a espera do Playwright pelo botão nem o arredondamento para o quadro seguinte.
-const watchExit = (p, sel) => p.evaluate((sel) => {
+// `transicao`: a saída é uma transição do próprio `sel` (os avisos), não um keyframe.
+const watchExit = (p, sel, transicao = false) => p.evaluate(({ sel, transicao }) => {
   window.__exit = new Promise((done) => {
     const t0 = performance.now();
     const seen = { closing: false, props: new Set(), anims: 0, foraDaFicha: [], hit: null, focus: null };
@@ -445,7 +446,7 @@ const watchExit = (p, sel) => p.evaluate((sel) => {
       if (seen.closing) { const a = document.activeElement; seen.focus = { solto: !a || a === document.body, dentro: !!a && el.contains(a), tag: a?.tagName?.toLowerCase() }; }
       if (el.matches("[data-closing]") || el.closest("[data-closing]") || el.querySelector("[data-closing]")) seen.closing = true;
       for (const a of window.__anims(sel)) {
-        if (!a.css) continue;
+        if (!a.css && !(transicao && a.transicao && a.proprio)) continue;
         seen.anims++;
         a.props.forEach((k) => seen.props.add(k));
         if (seen.closing && !a.fichas.includes("exit")) seen.foraDaFicha.push({ el: a.el, nome: a.nome, ms: a.ms });
@@ -461,18 +462,18 @@ const watchExit = (p, sel) => p.evaluate((sel) => {
     };
     requestAnimationFrame(step);
   });
-}, sel);
+}, { sel, transicao });
 const exitResult = (p) => p.evaluate(() => window.__exit);
 // Saiu no tempo da ficha `exit`: nem antes (sumiu de uma vez) nem muito depois.
 const saiuNaFicha = (ms) => ms !== null && ms >= MOTION.exit.duration - FRAME_MAX && ms <= MOTION.exit.duration + FOLGA;
 
 // Fecha `sel` com `how` (função que dispara o fechamento) e confere o que o cenário 8 pede.
 // `below` confere que um segundo Esc não fechou o que está por baixo; `focus` que o foco voltou ao botão.
-async function exitChecks(p, check, nome, sel, how, { below, focus } = {}) {
+async function exitChecks(p, check, nome, sel, how, { below, focus, transicao } = {}) {
   // A entrada tem de ter assentado: o Playwright só clica em botão parado e essa espera contaria como saída.
   await esperaAnims(p, sel);
   await p.evaluate((n) => window.__mark(`sair: ${n}`), nome);
-  await watchExit(p, sel);
+  await watchExit(p, sel, transicao);
   await how();
   // Durante a saída: mais um Esc.
   await p.waitForTimeout(MOTION.exit.duration * 0.3);
@@ -1119,7 +1120,7 @@ await exitScene("Menu da mensagem e aviso", async (check) => {
   await p.waitForSelector(".toast", { timeout: 1500 });
   check((await p.locator(".toast").count()) >= 1, "a ação do item rodou na hora (o aviso apareceu)");
   // Aviso: sai deslizando e esmaecendo.
-  await exitChecks(p, check, "Aviso (X)", ".toast", () => p.getByLabel("Fechar aviso").first().click(), { below: chatStill });
+  await exitChecks(p, check, "Aviso (X)", ".toast", () => p.getByLabel("Fechar aviso").first().click(), { below: chatStill, transicao: true });
   // Dois avisos: o que sai não leva o outro junto.
   await p.evaluate(() => window.__mark("dois avisos"));
   for (let i = 0; i < 2; i++) {
@@ -1696,6 +1697,302 @@ await scene(p, "13 modais e painéis: entrada, cascata e interrupção", async (
   await p.waitForTimeout(150);
 }, { principal: true });
 
+// ---------- avisos em pilha (C10) ----------
+// Pose de cada aviso, do da frente (o primeiro na tela) para o mais antigo.
+const pilha = (p) => p.evaluate(() => [...document.querySelectorAll(".toast")].map((el) => {
+  const cs = getComputedStyle(el);
+  const m = new DOMMatrixReadOnly(cs.transform);
+  const r = el.getBoundingClientRect();
+  return { texto: el.querySelector("span").textContent.slice(0, 40), papel: el.getAttribute("role"), saindo: el.hasAttribute("data-closing"), y: +m.f.toFixed(1), escala: +m.a.toFixed(3), opacidade: +(+cs.opacity).toFixed(2), z: +cs.zIndex, topo: +r.top.toFixed(1), base: +r.bottom.toFixed(1), meio: +(r.x + r.width / 2).toFixed(1), x: +r.x.toFixed(1), direita: +r.right.toFixed(1), altura: el.offsetHeight, conteudo: Math.max(...[...el.children].map((c) => +getComputedStyle(c).opacity)) };
+}));
+/** Com animações reduzidas, a animação ou transição de .01 ms só anda quando o quadro sai (no Vidro, sem placa
+ * de vídeo, leva mais de dois quadros): espera as de `sel` acabarem, no máximo 300 ms. Passou disso, o que
+ * continuar parado na pose inicial é defeito. */
+const esperaCurtas = (p, sel) => p.evaluate((s) => {
+  const curtas = (document.querySelector(s)?.getAnimations({ subtree: true }) ?? []).filter((a) => !(Number(a.effect?.getTiming?.().duration) > 1));
+  return Promise.race([Promise.all(curtas.map((a) => a.finished.catch(() => {}))), new Promise((ok) => setTimeout(ok, 300))]).then(() => new Promise((ok) => requestAnimationFrame(ok)));
+}, sel);
+const assentaAvisos = async (p) => { await p.waitForTimeout(60); await esperaAnims(p, ".toasts"); await p.waitForTimeout(40); };
+const emPilha = (a, sentido = 1) => a.every((t, i) => Math.abs(t.y - sentido * i * 9) <= 1 && Math.abs(t.escala - (1 - i * 0.06)) <= 0.01 && Math.abs(t.opacidade - (1 - i * 0.18)) <= 0.01 && (i === 0 ? t.conteudo === 1 : t.conteudo === 0 && t.z < a[i - 1].z) && Math.abs((sentido > 0 ? t.base : t.topo) - (sentido > 0 ? a[0].base : a[0].topo) - sentido * i * 9) <= 1);
+const emLista = (a, sentido = 1) => a.every((t, i) => t.escala === 1 && t.opacidade === 1 && t.conteudo === 1 && (i === 0 || (sentido > 0 ? t.topo - a[i - 1].base : a[i - 1].topo - t.base) >= 7));
+const soPose = (list) => list.every((x) => x.props.every((k) => k === "transform" || k === "opacity" || (x.el.startsWith("button") && /color/.test(k))));
+const forA = (p) => p.mouse.move(900, 600);
+const copiar = async (p) => {
+  await p.locator(".message-row").last().locator(".bubble").click({ button: "right" });
+  await p.getByRole("menuitem", { name: "Copiar", exact: true }).click();
+};
+const arquivar = async (p, linha) => {
+  await p.locator(".chat-item").nth(linha).click({ button: "right" });
+  await p.getByRole("menuitem", { name: "Arquivar", exact: true }).click();
+};
+const ERRO = "O WhatsApp não respondeu a tempo. Confira a conexão do celular com a internet e tente arquivar de novo daqui a pouco.";
+const limpaAvisos = async (p) => { await swallowToast(p); await p.waitForFunction(() => !document.querySelector(".toast")); };
+// Tira o aviso da frente (ou espera o prazo, com `como` vazio) e lê, no instante em que a saída começa, quem sai e quem avança.
+const vigiaSaida = (p) => p.evaluate(() => {
+  const frente = document.querySelector(".toast");
+  const poses = () => [...document.querySelectorAll(".toast")].map((el) => { const m = new DOMMatrixReadOnly(getComputedStyle(el).transform); return { el, y: m.f, escala: m.a }; });
+  const antes = poses();
+  window.__saida = new Promise((done) => {
+    const t0 = performance.now();
+    const o = new MutationObserver(() => {
+      if (!frente.hasAttribute("data-closing")) return;
+      o.disconnect();
+      const em = (el, t) => {
+        const a = el.getAnimations().find((x) => x.transitionProperty === "transform");
+        if (!a) return null;
+        const agora = a.currentTime;
+        a.currentTime = t ?? Number(a.effect.getTiming().duration) - 0.01;
+        const m = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+        a.currentTime = agora;
+        return { y: +m.f.toFixed(1), escala: +m.a.toFixed(3), fichas: window.__fichas(a) };
+      };
+      const resto = antes.slice(1).map((x) => ({ antes: { y: +x.y.toFixed(1), escala: +x.escala.toFixed(3) }, de: em(x.el, 0), ate: em(x.el) }));
+      done({ mesmo: frente.isConnected, sai: { ate: em(frente) }, resto, anims: window.__anims(".toasts"), ms: performance.now() - t0 });
+    });
+    o.observe(document.querySelector(".toasts"), { subtree: true, attributes: true, childList: true });
+    setTimeout(() => done(null), 12000);
+  });
+});
+const confereSaida = (check, nome, s, sentido = 1) => {
+  check(s?.mesmo, `${nome}: quem sai é o mesmo elemento (não entra de novo)`, s && { mesmo: s.mesmo });
+  check(s && Math.abs(s.sai.ate.y + sentido * 12) < 0.5 && usa(s.sai.ate, "exit"), `${nome}: sobe 12 px com a ficha exit`, s?.sai);
+  check(s && s.resto.length && s.resto.every((r, i) => r.de && Math.abs(r.de.y - r.antes.y) <= 1 && Math.abs(r.de.escala - r.antes.escala) <= 0.01 && Math.abs(r.ate.y - sentido * i * 9) <= 1 && usa(r.ate, "move")), `${nome}: os de trás avançam um nível ao mesmo tempo, com a ficha move, sem salto`, s?.resto);
+  check(s && soPose(s.anims), `${nome}: só transform e opacity`, s?.anims);
+};
+
+// Sem a permissão, o Chromium sem janela recusa a cópia e o aviso vira erro, que não some sozinho.
+const permiteCopiar = (p) => p.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+
+await scene(p, "14 avisos: pilha", async (check) => {
+  await permiteCopiar(p);
+  await limpaAvisos(p);
+  await forA(p);
+  // A cena arquiva conversas: no fim desarquiva as que arquivou, para não encolher a lista das próximas passadas.
+  const arquivadas = async () => (await p.evaluate(() => fetch("/api/chats").then((x) => x.json()))).filter((c) => c.archived).map((c) => c.jid);
+  const jaEram = await arquivadas();
+  let falha = true;
+  const patch = /\/api\/chats\/[^/]+$/;
+  await p.route(patch, (r) => (r.request().method() === "PATCH" && falha ? (falha = false, r.fulfill({ status: 500, json: { error: ERRO } })) : r.fallback()));
+  await arquivar(p, 2);
+  await p.waitForSelector(".toast--error");
+  await assentaAvisos(p);
+  const um = await pilha(p);
+  check(um.length === 1 && um[0].y === 0 && um[0].escala === 1 && um[0].opacidade === 1 && um[0].papel === "alert", "um aviso só: no lugar de sempre, o erro é alert", um);
+  const lugar = um[0].topo;
+  await arquivar(p, 3);
+  await p.getByRole("button", { name: "Desfazer" }).waitFor();
+  await assentaAvisos(p);
+
+  // Terceiro: entra por cima.
+  await p.evaluate(() => window.__mark("terceiro aviso"));
+  await p.locator(".message-row").last().locator(".bubble").click({ button: "right" });
+  await p.getByRole("menuitem", { name: "Copiar", exact: true }).waitFor();
+  const quique = await vigiaQuique(p, ".toast[data-new]");
+  await p.evaluate(() => {
+    window.__chegada = new Promise((done) => {
+      const t0 = performance.now();
+      const step = () => {
+        const el = document.querySelector(".toast[data-new]");
+        if (document.querySelectorAll(".toast").length === 3 && el) {
+          const a = el.getAnimations().find((x) => x.transitionProperty === "transform");
+          let de = null;
+          if (a) {
+            const agora = a.currentTime;
+            a.currentTime = 0;
+            de = { y: new DOMMatrixReadOnly(getComputedStyle(el).transform).f, opacidade: +getComputedStyle(el).opacity };
+            a.currentTime = agora;
+          }
+          return done({ de, altura: el.offsetHeight, anims: window.__anims(".toasts") });
+        }
+        if (performance.now() - t0 > 3000) return done(null);
+        requestAnimationFrame(step);
+      };
+      step();
+    });
+  });
+  await p.getByRole("menuitem", { name: "Copiar", exact: true }).click();
+  const c = await p.evaluate(() => window.__chegada);
+  check(c?.de && Math.abs(c.de.y + 1.4 * c.altura) < 1 && c.de.opacidade < 0.05, "o novo parte de cima (-140%) e transparente", c?.de);
+  const doNovo = c?.anims.filter((x) => x.el === "div.toast" && x.props.includes("transform")) ?? [];
+  check(doNovo.filter((x) => usa(x, "panel")).length === 1 && doNovo.filter((x) => usa(x, "move")).length === 2, "o novo entra com panel e os outros dois recuam com move", doNovo);
+  check(c && soPose(c.anims), "só transform e opacity animando", c?.anims);
+  const q = await quique();
+  check(q.passou.y > 0.5, "a entrada passa do lugar e volta (quique)", q);
+  await assentaAvisos(p);
+  const tres = await pilha(p);
+  check(tres.length === 3 && emPilha(tres) && Math.abs(tres[0].topo - lugar) <= 1 && Math.abs(tres[0].meio - 640) <= 1, "o novo na frente no lugar de sempre; os de trás descem 9 px, encolhem e apagam por nível", tres);
+  check(tres[2].altura === tres[0].altura && tres[0].texto.includes("copiad"), "o erro de duas linhas, atrás, fica na altura do da frente", tres);
+
+  // Fechada: o que se vê do de trás não aciona botão nenhum; o clique abre a pilha.
+  await p.evaluate(() => window.__mark("clique atrás"));
+  const atras = await p.evaluate(() => {
+    const [frente, segundo] = document.querySelectorAll(".toast");
+    const r = segundo.getBoundingClientRect();
+    const botoes = [...segundo.querySelectorAll("button")].map((b) => ({ tab: b.tabIndex, clique: getComputedStyle(b).pointerEvents }));
+    // Varre a faixa visível (fora das pontas arredondadas): o alvo nunca é um botão.
+    const alvos = new Set();
+    for (let x = r.x + 30; x < r.right - 30; x += 8) alvos.add(document.elementFromPoint(x, frente.getBoundingClientRect().bottom + 4));
+    const tags = [...alvos].map((el) => (el === segundo ? "aviso" : el?.tagName.toLowerCase()));
+    [...alvos].find((el) => el === segundo)?.click();
+    return { botoes, tags };
+  });
+  check(atras.botoes.every((b) => b.tab === -1 && b.clique === "none") && atras.tags.join() === "aviso", "atrás, os botões ficam fora do Tab e do clique; a faixa visível é o próprio aviso", atras);
+  await assentaAvisos(p);
+  const fixa = await pilha(p);
+  check(fixa.length === 3 && emLista(fixa) && (await p.getByRole("button", { name: "Desfazer" }).count()) === 1, "clicar no de trás abre a pilha sem acionar o botão dele", fixa);
+  await p.mouse.click(900, 600);
+  await forA(p);
+  await assentaAvisos(p);
+  check(emPilha(await pilha(p)), "tocar fora fecha a pilha", await pilha(p));
+
+  // O da frente sai: os outros avançam na hora.
+  await p.evaluate(() => window.__mark("fechar o da frente"));
+  await vigiaSaida(p);
+  await p.evaluate(() => document.querySelector(".toast button[aria-label='Fechar aviso']").click());
+  confereSaida(check, "fechar o da frente", await p.evaluate(() => window.__saida));
+  await assentaAvisos(p);
+  const dois = await pilha(p);
+  check(dois.length === 2 && emPilha(dois) && Math.abs(dois[0].topo - lugar) <= 1, "o seguinte vira o da frente, no lugar de sempre", dois);
+
+  // Mouse em cima: lista aberta e tempo parado.
+  await copiar(p);
+  await forA(p);
+  await assentaAvisos(p);
+  await p.evaluate(() => window.__mark("abrir com o mouse"));
+  const frente = await p.locator(".toast").first().boundingBox();
+  await p.mouse.move(frente.x + 60, frente.y + frente.height / 2);
+  await p.waitForTimeout(30);
+  const abrindo = (await anims(p, ".toasts")).filter((x) => x.el === "div.toast" && x.props.includes("transform"));
+  check(abrindo.length > 0 && abrindo.every((x) => usa(x, "fast")), "a pilha abre com a ficha fast", abrindo);
+  await assentaAvisos(p);
+  const lista = await pilha(p);
+  check(lista.length === 3 && emLista(lista) && Math.abs(lista[0].topo - lugar) <= 1, "mouse em cima: todos em escala 1, um abaixo do outro, sem sobreposição", lista);
+  await p.waitForTimeout(8500); // mais que o prazo mais longo (8 s do "Desfazer")
+  check((await p.locator(".toast").count()) === 3, "com o mouse em cima o tempo não corre");
+  const desfazer = await p.getByRole("button", { name: "Desfazer" }).boundingBox();
+  await p.mouse.move(desfazer.x + desfazer.width / 2, desfazer.y + desfazer.height / 2, { steps: 8 });
+  check((await p.locator(".toasts[data-open]").count()) === 1, "atravessar o vão entre os avisos não fecha a pilha");
+  await p.mouse.down();
+  await p.mouse.up();
+  await p.waitForTimeout(80);
+  check((await p.locator(".toasts[data-open]").count()) === 1, "o lugar do aviso que saiu não fecha a pilha enquanto os outros sobem");
+  await p.waitForFunction(() => document.querySelector(".toast span").textContent.includes("desarquivada"));
+  await assentaAvisos(p);
+  const desfeito = await pilha(p);
+  check(desfeito.length === 3 && emLista(desfeito), "Desfazer de um aviso de trás funciona com a pilha aberta; o aviso novo entra e ela continua aberta", desfeito);
+  await forA(p);
+  await p.waitForTimeout(30);
+  const fechando = (await anims(p, ".toasts")).filter((x) => x.el === "div.toast" && x.props.includes("transform"));
+  check(fechando.length > 0 && fechando.every((x) => usa(x, "fast")), "tirar o mouse: a pilha volta com a ficha fast", fechando);
+  await assentaAvisos(p);
+  check(emPilha(await pilha(p)), "tirar o mouse: pilha de novo", await pilha(p));
+  // O tempo retoma de onde parou: o "copiada" (do meio) sai antes, e depois o da frente, sozinho.
+  const solto = Date.now();
+  await p.waitForFunction(() => document.querySelectorAll(".toast").length === 2, null, { timeout: 5000 });
+  check(Date.now() - solto > 100 && (await pilha(p))[0].texto.includes("desarquivada"), "ao sair, o tempo retoma: o primeiro some pelo que faltava do prazo dele", Date.now() - solto);
+  await assentaAvisos(p);
+  await vigiaSaida(p);
+  confereSaida(check, "o da frente some pelo prazo", await p.evaluate(() => window.__saida));
+  await p.waitForTimeout(4500);
+  const erro = await pilha(p);
+  check(erro.length === 1 && erro[0].papel === "alert" && erro[0].y === 0, "o erro continua até ser fechado", erro);
+
+  // Teclado: Tab chega ao botão do da frente, a pilha abre e os de trás entram na ordem.
+  await p.evaluate(() => window.__mark("teclado"));
+  await arquivar(p, 3);
+  await p.getByRole("button", { name: "Desfazer" }).waitFor();
+  await forA(p);
+  await assentaAvisos(p);
+  await p.evaluate(() => {
+    const box = document.querySelector(".toasts");
+    [...document.querySelectorAll('button, a[href], input, textarea, select, [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !box.contains(el) && !el.disabled && !el.closest("[inert]") && el.getClientRects().length && box.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING)
+      .at(-1).focus();
+  });
+  const foco = () => p.evaluate(() => { const a = document.activeElement; return { aviso: [...document.querySelectorAll(".toast")].indexOf(a.closest(".toast")), botao: a.getAttribute("aria-label") ?? a.textContent, aberta: !!document.querySelector(".toasts[data-open]") }; });
+  await p.keyboard.press("Tab");
+  const t1 = await foco();
+  check(t1.aviso === 0 && t1.botao === "Desfazer" && t1.aberta, "Tab chega ao Desfazer do da frente e a pilha abre", t1);
+  await p.keyboard.press("Tab");
+  await p.keyboard.press("Tab");
+  const t2 = await foco();
+  check(t2.aviso === 1 && t2.aberta, "com a pilha aberta, o Tab segue para o aviso de trás", t2);
+  await assentaAvisos(p);
+  check(emLista(await pilha(p)), "foco de teclado: lista aberta", await pilha(p));
+  await p.keyboard.press("Enter"); // fecha o erro
+  await p.waitForFunction(() => document.querySelectorAll(".toast").length === 1);
+  await assentaAvisos(p);
+  check((await p.locator(".toasts[data-open]").count()) === 0, "o aviso com o foco saiu: a pilha não fica presa aberta");
+  await limpaAvisos(p);
+
+  // Quarto aviso com três na tela: o mais antigo sai por trás.
+  await p.evaluate(() => window.__mark("quarto aviso"));
+  for (let i = 0; i < 3; i++) await copiar(p);
+  await forA(p);
+  await assentaAvisos(p);
+  await copiar(p);
+  await p.waitForTimeout(40);
+  const quatro = await pilha(p);
+  check(quatro.length === 4 && quatro.filter((t) => t.saindo).length === 1 && quatro[3].saindo && quatro[3].z < quatro[1].z, "o quarto tira o mais antigo, que sai atrás dos outros", quatro);
+  await assentaAvisos(p);
+  await p.waitForTimeout(MOTION.exit.duration);
+  const depois = await pilha(p);
+  check(depois.length === 3 && emPilha(depois), "e ficam três em pilha", depois);
+  await limpaAvisos(p);
+
+  // Chamada em andamento: pilha no rodapé, espelhada.
+  await p.evaluate(() => window.__mark("rodapé"));
+  await p.evaluate(() => document.querySelector(".app").classList.add("app--call"));
+  for (let i = 0; i < 2; i++) await copiar(p);
+  await forA(p);
+  await assentaAvisos(p);
+  await p.locator(".message-row").last().locator(".bubble").click({ button: "right" });
+  await p.getByRole("menuitem", { name: "Copiar", exact: true }).click();
+  // Espera o terceiro existir: antes disso `[data-new]` ainda é o segundo, que só recua (no Vidro, lento, dava corrida).
+  await p.waitForFunction(() => document.querySelectorAll(".toast:not([data-closing])").length === 3);
+  const baixo = await p.locator(".toast[data-new]").evaluate((el) => {
+    const a = el.getAnimations().find((x) => x.transitionProperty === "transform");
+    if (!a) return null;
+    const agora = a.currentTime;
+    a.currentTime = 0;
+    const y = new DOMMatrixReadOnly(getComputedStyle(el).transform).f;
+    a.currentTime = agora;
+    return { y, altura: el.offsetHeight };
+  });
+  check(baixo && Math.abs(baixo.y - 1.4 * baixo.altura) < 1, "no rodapé o novo entra por baixo", baixo);
+  await assentaAvisos(p);
+  const rodape = await pilha(p);
+  check(rodape.length === 3 && emPilha(rodape, -1) && rodape[0].base > 700, "no rodapé os de trás ficam acima do da frente", rodape);
+  await vigiaSaida(p);
+  await p.evaluate(() => document.querySelector(".toast button[aria-label='Fechar aviso']").click());
+  confereSaida(check, "rodapé, fechar o da frente", await p.evaluate(() => window.__saida), -1);
+  await assentaAvisos(p);
+  const base = await p.locator(".toast").first().boundingBox();
+  await p.mouse.move(base.x + 60, base.y + base.height / 2);
+  await assentaAvisos(p);
+  check(emLista(await pilha(p), -1), "no rodapé a lista abre para cima", await pilha(p));
+  await forA(p);
+  await limpaAvisos(p);
+  await p.evaluate(() => document.querySelector(".app").classList.remove("app--call"));
+
+  // Tela estreita.
+  await p.evaluate(() => window.__mark("tela estreita"));
+  for (let i = 0; i < 3; i++) await copiar(p);
+  await p.setViewportSize({ width: 600, height: 800 });
+  await p.mouse.move(300, 700);
+  await assentaAvisos(p);
+  const estreita = await pilha(p);
+  check(estreita.length === 3 && emPilha(estreita) && estreita.every((t) => t.x >= 0 && t.direita <= 600), "tela estreita: a mesma pilha, dentro da tela", estreita);
+  await limpaAvisos(p);
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.unroute(patch);
+  for (const jid of (await arquivadas()).filter((j) => !jaEram.includes(j))) {
+    await p.evaluate((jid) => fetch(`/api/chats/${encodeURIComponent(jid)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ archived: false }) }), jid);
+  }
+  // O 500 do arquivar foi fingido de propósito.
+  p.errors = p.errors.filter((e) => !/status of 500|^500 .*\/api\/chats\/[^/]+$/.test(e));
+}, { principal: true });
+
 // ---------- microinterações (cenário 9) ----------
 // Só animam na troca feita com a tela aberta; nada aqui pode rodar ao abrir a conversa ou a tela.
 const update = (p, m) => p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:update", { detail: m })), m);
@@ -1968,12 +2265,7 @@ for (const how of ["sistema", "app"]) {
     const confere = async (nome, sel, abrir, fechar = () => p.keyboard.press("Escape")) => {
       await abrir();
       await p.waitForSelector(sel);
-      // A animação de .01 ms só anda quando o quadro sai (no Vidro, sem placa de vídeo, leva mais de dois
-      // quadros): espera ela acabar, no máximo 300 ms; passou disso, o item parado em opacidade 0 é defeito.
-      await p.evaluate((s) => {
-        const curtas = document.querySelector(s).getAnimations({ subtree: true }).filter((a) => !(Number(a.effect?.getTiming?.().duration) > 1));
-        return Promise.race([Promise.all(curtas.map((a) => a.finished.catch(() => {}))), new Promise((ok) => setTimeout(ok, 300))]).then(() => new Promise((ok) => requestAnimationFrame(ok)));
-      }, sel);
+      await esperaCurtas(p, sel);
       const r = await p.evaluate((s) => { const el = document.querySelector(s); return { anims: window.__anims(s).length, invisiveis: [el, ...el.children].filter((x) => getComputedStyle(x).opacity === "0").length }; }, sel);
       check(r.anims === 0 && r.invisiveis === 0, `${nome}: abre na hora, sem animação nem item esperando`, r);
       await watchExit(p, sel);
@@ -2008,6 +2300,31 @@ for (const how of ["sistema", "app"]) {
       const out = await exitResult(p);
       check(out.gone !== null && out.gone <= 100 && out.anims === 0 && !out.closing, `${sel}: fecha na hora`, out);
     }
+  }, { principal: true });
+  await scene(p, `14 avisos com animações reduzidas (${how})`, async (check) => {
+    await permiteCopiar(p);
+    await p.locator(".chat-item", { hasText: "Mariana" }).first().click();
+    await p.waitForSelector(".message-row");
+    await limpaAvisos(p);
+    const seen = [];
+    for (let i = 0; i < 3; i++) { await copiar(p); seen.push(...(await anims(p, ".toasts"))); }
+    await forA(p);
+    await p.waitForFunction(() => document.querySelectorAll(".toast:not([data-closing])").length === 3);
+    await esperaCurtas(p, ".toasts");
+    const a = await pilha(p);
+    check(a.length === 3 && emPilha(a), "a pilha continua pilha, no lugar na hora", a);
+    const frente = await p.locator(".toast").first().boundingBox();
+    await p.mouse.move(frente.x + 60, frente.y + frente.height / 2);
+    await p.waitForTimeout(300); // no Vidro, sem placa de vídeo, o quadro da transição de .01 ms demora
+    seen.push(...(await anims(p, ".toasts")));
+    check(emLista(await pilha(p)), "abre na hora", await pilha(p));
+    await p.getByLabel("Fechar aviso").first().click();
+    await p.waitForTimeout(40);
+    seen.push(...(await anims(p, ".toasts")));
+    check((await p.locator(".toast").count()) === 2 && (await p.locator(".toast[data-closing]").count()) === 0, "fechar tira na hora");
+    check(seen.length === 0, "nenhuma animação nos avisos", seen.slice(0, 5));
+    await forA(p);
+    await limpaAvisos(p);
   }, { principal: true });
   errors.push(...p.errors);
   await close(p);

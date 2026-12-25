@@ -91,6 +91,23 @@ export function animate(el: Target, keyframes: Keyframe[] | PropertyIndexedKeyfr
   }
 }
 
+/** Pilha de avisos: quanto cada nível atrás desce, encolhe e apaga; a partir de `visible` some. */
+export const TOAST_STACK = { peek: 9, shrink: 0.06, fade: 0.18, visible: 3 } as const;
+
+/** Pose de um aviso: `y` é a distância do lugar do da frente, em px, no sentido em que a pilha cresce
+ * (o CSS espelha quando ela fica no rodapé). `heights` vai do aviso da frente (o mais novo) para o mais
+ * antigo e só conta com a pilha aberta em lista, onde `gap` separa um do outro. */
+export function toastPoses(heights: readonly number[], open: boolean, gap: number): { y: number; scale: number; opacity: number }[] {
+  const round = (n: number) => Math.round(n * 100) / 100;
+  let top = 0;
+  return heights.map((height, level) => {
+    if (!open) return { y: level * TOAST_STACK.peek, scale: round(1 - level * TOAST_STACK.shrink), opacity: level < TOAST_STACK.visible ? round(1 - level * TOAST_STACK.fade) : 0 };
+    const y = top;
+    top += height + gap;
+    return { y, scale: 1, opacity: 1 };
+  });
+}
+
 /**
  * Mensagens que acabaram de chegar no fim da conversa aberta: só essas ganham entrada.
  * Abrir conversa, carregar anteriores, ressincronizar ou trocar o id provisório pelo real

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import { MOTION, RAPID_SWITCH, STAGGER, animate, clipTo, flipMoves, freshTail, motionOff, openingCascade, openingGate, originIn, slideFrom, spring, substitute, transformedBox } from "../ui/motion.ts";
+import { MOTION, RAPID_SWITCH, STAGGER, TOAST_STACK, animate, clipTo, flipMoves, freshTail, motionOff, openingCascade, openingGate, originIn, slideFrom, spring, substitute, toastPoses, transformedBox } from "../ui/motion.ts";
 
 const g = globalThis as Record<string, unknown>;
 const fakeDom = (motion: string, osReduced = false) => {
@@ -275,4 +275,15 @@ test("scripts da interface: nenhuma duração escrita à mão fora de motion.ts"
   const files = (readdirSync(ui, { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && f !== "motion.ts" && !f.startsWith("ds"));
   assert.ok(files.includes("main.tsx"));
   assert.deepEqual(files.filter((f) => /\bduration:\s*\d/.test(readFileSync(new URL(f, ui), "utf8"))), []);
+});
+
+test("toastPoses: fechada, cada nível desce, encolhe e apaga; aberta, um abaixo do outro", () => {
+  assert.deepEqual(toastPoses([40, 62, 40], false, 8), [
+    { y: 0, scale: 1, opacity: 1 },
+    { y: TOAST_STACK.peek, scale: 0.94, opacity: 0.82 },
+    { y: TOAST_STACK.peek * 2, scale: 0.88, opacity: 0.64 },
+  ]);
+  assert.equal(toastPoses([40, 40, 40, 40], false, 8)[3]!.opacity, 0, "do 4º em diante some");
+  assert.deepEqual(toastPoses([40, 62, 40], true, 8).map((p) => [p.y, p.scale, p.opacity]), [[0, 1, 1], [48, 1, 1], [118, 1, 1]]);
+  assert.deepEqual(toastPoses([], true, 8), []);
 });

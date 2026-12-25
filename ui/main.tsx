@@ -100,7 +100,7 @@ import { UpdateDialog } from "./update.tsx";
 import { ForwardDialog } from "./forward.tsx";
 import { exitAttrs, Exit } from "./exit.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
-import { animate, BUBBLE_IN, flipMoves, freshTail, MOTION, motionOff, OPEN_IN, openingCascade, openingGate, POP_IN, STATUS_IN, SWAP_IN, TICK_IN, useLinger, usePulse, centerOf, type Point } from "./motion.ts";
+import { animate, BUBBLE_IN, flipMoves, freshTail, MOTION, motionOff, toastPoses, OPEN_IN, openingCascade, openingGate, POP_IN, STATUS_IN, SWAP_IN, TICK_IN, useLinger, usePulse, centerOf, type Point } from "./motion.ts";
 import { RollingCount } from "./rolling-count.tsx";
 import { TabIndicator } from "./tab-indicator.tsx";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
@@ -164,59 +164,181 @@ const PAGE = 200;
 /** Quanto a conversa espera o celular mandar as mensagens anteriores pedidas. */
 const PHONE_HISTORY_WAIT = 30_000;
 
-type Toast = { id: number; kind: "error" | "success"; text: string; action?: { label: string; run: () => void } };
+type Toast = { id: number; kind: "error" | "success"; text: string; action?: { label: string; run: () => void }; ttl?: number };
 
 function useToasts() {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const last = useRef(0);
   const push = useCallback((kind: Toast["kind"], text: string, action?: Toast["action"]) => {
-    const id = Date.now() + Math.random();
-    setToasts((t) => [...t.slice(-2), { id, kind, text, action }]);
-    // Com "Desfazer", fica um pouco mais para dar tempo de clicar.
-    if (kind === "success") setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 8000 : 4000);
+    const id = ++last.current;
+    // Sucesso some sozinho; com "Desfazer", fica um pouco mais para dar tempo de clicar. Erro fica até fechar.
+    const ttl = kind === "success" ? (action ? 8000 : 4000) : undefined;
+    setToasts((t) => [...t.slice(-2), { id, kind, text, action, ttl }]);
   }, []);
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
   return { toasts, push, dismiss };
 }
 
+/** Grava a pose de cada aviso (variáveis que o CSS lê); quem está saindo fica com a última. */
+function layoutToasts(box: HTMLElement, open: boolean) {
+  const toasts = [...box.querySelectorAll<HTMLElement>(":scope > .toast:not([data-closing])")];
+  // Altura pelo conteúdo: o aviso de trás está com a altura presa à do da frente.
+  const heights = toasts.map((el) => {
+    const cs = getComputedStyle(el);
+    const content = Math.max(...[...el.children].map((c) => (c as HTMLElement).offsetHeight || c.getBoundingClientRect().height));
+    const edges = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+    return Math.max(parseFloat(cs.minHeight) || 0, content + edges);
+  });
+  const front = heights[0];
+  if (front === undefined) return;
+  const poses = toastPoses(heights, open, parseFloat(getComputedStyle(box).rowGap) || 0);
+  // Fechada, a pilha ocupa a altura do da frente; aberta, a da lista inteira.
+  box.style.setProperty("--toast-height", `${open ? poses.at(-1)!.y + heights.at(-1)! : front}px`);
+  poses.forEach((pose, level) => {
+    const el = toasts[level]!;
+    el.style.setProperty("--toast-y", `${pose.y}px`);
+    el.style.setProperty("--toast-scale", String(pose.scale));
+    el.style.setProperty("--toast-alpha", String(pose.opacity));
+    el.style.setProperty("--toast-z", String(2 * (toasts.length - level)));
+    el.style.height = !open && level ? `${front}px` : "";
+  });
+}
+
+/** Pilha de avisos: o mais novo na frente, os outros atrás. Mouse em cima ou foco de teclado dentro abre
+ * em lista e para o tempo dos que somem sozinhos. */
 function Toasts({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) => void }) {
-  // Aviso que sai fica na pilha, na mesma posição, até a saída terminar (os outros não saltam antes).
-  const [leaving, setLeaving] = useState<{ toast: Toast; index: number }[]>([]);
-  const previous = useRef<Toast[]>(toasts);
-  useLayoutEffect(() => {
-    const before = previous.current;
-    previous.current = toasts;
-    const live = new Set(toasts.map((t) => t.id));
-    const gone = before.map((toast, index) => ({ toast, index })).filter((x) => !live.has(x.toast.id));
-    if (!gone.length || motionOff()) return;
-    setLeaving((list) => [...list, ...gone]);
-    const ids = gone.map((x) => x.toast.id);
-    window.setTimeout(() => setLeaving((list) => list.filter((x) => !ids.includes(x.toast.id))), MOTION.exit.duration);
-  }, [toasts]);
-  const rows: { toast: Toast; closing: boolean }[] = toasts.map((toast) => ({ toast, closing: false }));
-  for (const x of [...leaving].sort((a, b) => a.index - b.index)) {
-    if (!rows.some((r) => r.toast.id === x.toast.id)) rows.splice(Math.min(x.index, rows.length), 0, { toast: x.toast, closing: true });
+  const box = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  // Toque (sem hover) num aviso de trás: fica aberta até tocar fora.
+  const [pinned, setPinned] = useState(false);
+  const open = hover || focus || pinned;
+
+  // Quem sai continua no mesmo elemento até a saída terminar. Ajuste feito durante o desenho: num efeito,
+  // o React tiraria o elemento e criaria outro, que entraria de novo antes de sair.
+  const [seen, setSeen] = useState(toasts);
+  const [leaving, setLeaving] = useState<Toast[]>([]);
+  if (seen !== toasts) {
+    setSeen(toasts);
+    const gone = seen.filter((t) => !toasts.some((x) => x.id === t.id));
+    if (gone.length && !motionOff()) setLeaving((list) => [...list, ...gone]);
   }
+  const timers = useRef(new Set<number>());
+  useEffect(() => {
+    for (const { id } of leaving) {
+      if (timers.current.has(id)) continue;
+      timers.current.add(id);
+      window.setTimeout(() => setLeaving((list) => list.filter((x) => x.id !== id)), MOTION.exit.duration);
+    }
+  }, [leaving]);
+  const rows = [...toasts, ...leaving].sort((a, b) => b.id - a.id);
+
+  // O tempo de quem some sozinho só corre com a pilha fechada.
+  const left = useRef(new Map<number, number>());
+  useEffect(() => {
+    if (open) return;
+    const start = Date.now();
+    const timed = toasts.filter((t) => t.ttl);
+    const running = timed.map((t) => window.setTimeout(() => dismiss(t.id), left.current.get(t.id) ?? t.ttl));
+    return () => {
+      running.forEach((x) => window.clearTimeout(x));
+      const spent = Date.now() - start;
+      for (const t of timed) left.current.set(t.id, (left.current.get(t.id) ?? t.ttl!) - spent);
+    };
+  }, [toasts, open, dismiss]);
+
+  // O aviso com o foco saiu (ou a pilha esvaziou): o navegador não avisa, então solta aqui.
+  useEffect(() => {
+    if (!document.activeElement?.closest(".toast:not([data-closing])")) setFocus(false);
+    if (!toasts.length) {
+      setHover(false);
+      setPinned(false);
+    }
+  }, [toasts]);
+  // Aviso que some debaixo do ponteiro não dispara a saída do mouse: confere no próximo movimento.
+  useEffect(() => {
+    if (!hover && !pinned) return;
+    const outside = (e: Event) => !box.current?.contains(e.target as Node);
+    const move = (e: PointerEvent) => outside(e) && setHover(false);
+    const down = (e: PointerEvent) => outside(e) && setPinned(false);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerdown", down, true);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerdown", down, true);
+    };
+  }, [hover, pinned]);
+
+  // Abrir e fechar a pilha é rápido (`fast`); aviso que chega ou sai reacomoda os outros com `move`.
+  const flow = useRef({ open, toasts, fast: false });
+  if (flow.current.open !== open) flow.current = { open, toasts, fast: true };
+  else if (flow.current.toasts !== toasts) flow.current = { open, toasts, fast: false };
+  const newest = useRef(0);
+  newest.current = Math.max(newest.current, ...toasts.map((t) => t.id));
+
+  useLayoutEffect(() => {
+    if (box.current) layoutToasts(box.current, open);
+  });
+  // A largura muda com a janela e o texto quebra em outra altura.
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    const el = box.current!;
+    let width = el.offsetWidth; // só a largura: a altura quem grava é o próprio layout
+    const observer = new ResizeObserver(() => {
+      if (el.offsetWidth === width) return;
+      width = el.offsetWidth;
+      layoutToasts(el, openRef.current);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  let level = 0;
   return (
-    <div className="toasts">
-      {rows.map(({ toast: t, closing }) => (
-        <div key={t.id} className={`toast toast--${t.kind}`} role={t.kind === "error" ? "alert" : "status"} {...exitAttrs(closing)}>
-          {t.kind === "error" ? <TriangleAlert size={18} aria-hidden /> : <CheckCircle2 size={18} aria-hidden />}
-          <span>{t.text}</span>
-          {t.action && (
-            <Button
-              variant="ghost"
-              size="compact"
-              onClick={() => {
-                dismiss(t.id);
-                t.action!.run();
-              }}
-            >
-              {t.action.label}
-            </Button>
-          )}
-          <Button variant="ghost" size="compact" aria-label="Fechar aviso" icon={<X size={16} aria-hidden />} onClick={() => dismiss(t.id)} />
-        </div>
-      ))}
+    <div
+      ref={box}
+      className="toasts"
+      data-open={open || undefined}
+      data-fast={flow.current.fast || undefined}
+      onPointerEnter={(e) => e.pointerType === "mouse" && matchMedia("(hover: hover) and (pointer: fine)").matches && setHover(true)}
+      onPointerLeave={() => setHover(false)}
+      onFocus={(e) => e.target.matches(":focus-visible") && setFocus(true)}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFocus(false)}
+    >
+      {rows.map((t) => {
+        const closing = !toasts.some((x) => x.id === t.id);
+        const behind = !closing && level++ > 0;
+        const back = behind && !open;
+        return (
+          <div
+            key={t.id}
+            className={`toast toast--${t.kind}`}
+            role={t.kind === "error" ? "alert" : "status"}
+            data-new={t.id === newest.current || undefined}
+            data-back={back || undefined}
+            onClick={back ? () => setPinned(true) : undefined}
+            {...exitAttrs(closing)}
+          >
+            {t.kind === "error" ? <TriangleAlert size={18} aria-hidden /> : <CheckCircle2 size={18} aria-hidden />}
+            <span>{t.text}</span>
+            {t.action && (
+              <Button
+                variant="ghost"
+                size="compact"
+                tabIndex={back ? -1 : undefined}
+                onClick={() => {
+                  dismiss(t.id);
+                  t.action!.run();
+                }}
+              >
+                {t.action.label}
+              </Button>
+            )}
+            <Button variant="ghost" size="compact" tabIndex={back ? -1 : undefined} aria-label="Fechar aviso" icon={<X size={16} aria-hidden />} onClick={() => dismiss(t.id)} />
+          </div>
+        );
+      })}
     </div>
   );
 }
