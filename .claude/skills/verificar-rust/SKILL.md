@@ -60,3 +60,4 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 ## Limites
 - Não verificável aqui nem na nuvem: áudio e vídeo reais e chamadas com WhatsApp real (cenários da `docs/features/chamadas-voz-video/spec.md`), WhatsApp real (`inbox-wa`, QR, envio, mídia, `ServerAck`), app Tauri no Windows (bandeja, instalador, atualização), IA real, MCP registrado no Claude Code real.
 - Trocar do Baileys para o whatsapp-rust exige parear de novo (sessão em `DATA_DIR/wa-rust/`).
+- Janela flutuante do vídeo (`rust/inbox-desktop/src/float_rule.rs`): `cargo test -p inbox-desktop float_rule` cobre quando abre e fecha; a janela em si só no app (ver `verificar-interface`).

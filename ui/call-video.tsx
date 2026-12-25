@@ -71,8 +71,8 @@ export function useVideoPanel(call: Call | null, enabled: boolean) {
   };
 }
 
-/** Uma das imagens da chamada. Conexão que cai é reaberta com espera crescente, até desistir. */
-function useVideoFeed(path: string, canvas: RefObject<HTMLCanvasElement | null>, stage: RefObject<HTMLElement | null>, enabled: boolean) {
+/** Uma das imagens da chamada. Conexão que cai é reaberta com espera crescente, até desistir. `onDrop`: caiu. */
+export function useVideoFeed(path: string, canvas: RefObject<HTMLCanvasElement | null>, stage: RefObject<HTMLElement | null>, enabled: boolean, onDrop?: () => void) {
   const [hasFrame, setHasFrame] = useState(false);
   const [gaveUp, setGaveUp] = useState(false);
   useEffect(() => {
@@ -90,6 +90,7 @@ function useVideoFeed(path: string, canvas: RefObject<HTMLCanvasElement | null>,
           setHasFrame(true);
         },
         close: () => {
+          onDrop?.();
           if (drew && performance.now() - since >= STABLE_MS) attempts = 0;
           const wait = RETRY_MS[attempts++];
           if (wait === undefined) setGaveUp(true);
@@ -103,7 +104,7 @@ function useVideoFeed(path: string, canvas: RefObject<HTMLCanvasElement | null>,
       close();
       painter.dispose();
     };
-  }, [path, canvas, stage, enabled]);
+  }, [path, canvas, stage, enabled, onDrop]);
   return { hasFrame, gaveUp };
 }
 

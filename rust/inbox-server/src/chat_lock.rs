@@ -200,7 +200,7 @@ impl AppState {
     }
 
     /// A imagem da chamada em curso mostra quem é: de conversa trancada, só sai com a pasta aberta.
-    pub(crate) fn call_video_hidden(&self) -> bool {
+    pub fn call_video_hidden(&self) -> bool {
         !self.folder_open() && self.wa.current_call().is_some_and(|call| self.about_locked(&json!(call)))
     }
 }

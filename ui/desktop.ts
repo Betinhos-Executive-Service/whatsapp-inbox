@@ -48,6 +48,10 @@ export type DesktopBridge = {
   onAccount: (cb: (info: AccountInfo) => void) => () => void;
   /** Traz a janela para a frente (ex.: depois de soltar um arquivo vindo do Explorer). */
   focusWindow?: () => void;
+  /** Janela flutuante do vídeo: traz o Inbox para a frente e a fecha. */
+  videoBack?: () => void;
+  /** Janela flutuante do vídeo: não há mais o que mostrar. */
+  videoClose?: () => void;
 };
 
 declare global {

@@ -61,6 +61,7 @@ import { Avatar, refreshAvatars } from "./avatar.tsx";
 import { mergeChats } from "./chat-list.ts";
 import { CALL_EVENT, CallAccessProvider, CallBar, CallButton, useCalls, VideoCallButton } from "./call.tsx";
 import { useVideoPanel, VideoPanel } from "./call-video.tsx";
+import { FloatingVideo } from "./call-float.tsx";
 import { PhonePairing, usePairing, type PairingController } from "./pair.tsx";
 import { CallHistoryPanel, useHasCallHistory } from "./call-history.tsx";
 import { createSyncDone, createSyncEnd, syncBadge } from "./sync-badge.ts";
@@ -4550,8 +4551,15 @@ function App() {
   );
 }
 
+// `?janela=video` é a janela flutuante do app desktop: só o vídeo, sem montar o app nem tocar nas conversas.
+const floating = new URLSearchParams(location.search).get("janela") === "video";
+
 createRoot(document.getElementById("root")!).render(
-  <LockGate>
-    <App />
-  </LockGate>,
+  floating ? (
+    <FloatingVideo />
+  ) : (
+    <LockGate>
+      <App />
+    </LockGate>
+  ),
 );

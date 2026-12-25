@@ -41,6 +41,12 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Sem imagem: avatar e uma linha ("Conectando vídeo…", "Câmera desligada", "Vídeo indisponível").
 - Entrada `panel` de 32 px do lado dele, saída `exit`; ampliar e reduzir são instantâneos. Esc no painel só reduz, nunca encerra.
 
+## Janela flutuante do vídeo (só no app desktop, `ui/call-float.tsx`, `rust/inbox-desktop/src/float.rs`)
+- Aparece quando o Inbox perde o foco (ou é minimizado) numa chamada de vídeo atendida com a imagem do contato; fecha quando ele volta. Uma só, 320×220, sem moldura, fora da barra de tarefas, no canto inferior direito da tela do Inbox (ou onde foi deixada nesta execução), arrastável por onde não há botão. Nunca ganha o foco sozinha; sem animação própria.
+- Só o vídeo do contato e uma barra de 44 px: nome, **Voltar** (também Esc) e **Encerrar**. Sem a própria imagem, sem mensagens.
+- Câmera do contato desligada: avatar e "Câmera desligada"; depois de 30 s a janela fecha. Fim da chamada, app bloqueado, conversa trancada com a pasta fechada ou vídeo indisponível: fecha.
+- Wayland não garante "sempre por cima": a janela abre e pode ficar atrás.
+
 ## Própria câmera e pedido de vídeo (só com a opção ligada)
 - Cabeçalho da conversa: "Ligar com vídeo" ao lado do telefone; em cabeçalho com menos de 400 px, "Notas" fica só com o ícone. O painel abre já chamando, com "Vídeo · chamando".
 - Miniatura da própria imagem no canto de baixo, à direita, espelhada (só no desenho); "Abrindo câmera…" até o primeiro quadro. Some com a câmera desligada, sem lugar reservado.

@@ -121,3 +121,9 @@ description: "Verifica a interface do WhatsApp Inbox no navegador, sem WhatsApp:
 ## Conversas trancadas (só no servidor Rust)
 - Mesmo servidor do bloqueio, com a pasta do `seed.ts` recém-criada (sem código definido): `PORT=<porta> PLAYWRIGHT_CORE=<pasta do playwright> node .claude/skills/verificar-interface/trancadas.mjs <saída>`. Esperado: linhas `ok` de T1, T2, T5, T6 e das saídas da pasta, e "Tudo certo." (~40 s). O roteiro finge a conexão com o WhatsApp só na página; no fim destranca e tira a senha, mesmo com falha.
 - Armadilhas: no servidor Node o item do menu e a entrada não aparecem (404 em `/api/locked`); o código fica em `<pasta>/chat-lock.json`; abrir outra janela na mesma conta fecha a pasta da primeira; tela nova que mostre conversa tem de ignorar `chat.locked` com a pasta fechada.
+
+## Janela flutuante do vídeo (`ui/call-float.tsx`, `rust/inbox-desktop/src/float*.rs`, só servidor Rust)
+- Mesmo servidor do vídeo recebido: `PORT=<porta> PLAYWRIGHT_CORE=<pasta do playwright-core> node .claude/skills/verificar-interface/video-flutuante.mjs <saída>`. Esperado: linhas `ok` de 1 a 6 e "Tudo certo." (~40 s). Grava `video-flutuante-*.png`; três ficam em `docs/features/funcoes-do-zeus/prints/`.
+- Cobre: a página `/?janela=video` em 320×220 (vídeo do contato, Voltar, Esc, Encerrar, câmera desligada, trancada, bloqueio, recusa do WebSocket, claro e escuro) com a ponte de verdade (`bridge.js`) e o `invoke` falso; no navegador sem Tauri nada muda.
+- Quando abre e fecha: `cargo test -p inbox-desktop float_rule` (dentro de `rust/`, com `dist` montado).
+- Não prova: a janela real (sempre por cima, arrastar, foco, barra de tarefas, posição) no Windows e no Linux, nem Wayland.
