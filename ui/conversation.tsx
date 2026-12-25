@@ -1,4 +1,5 @@
 import { Reply, Sparkles, Users, X } from "lucide-react";
+import { exitAttrs, useClosing } from "./exit.tsx";
 import { useEffect, useRef } from "react";
 import type { Chat, Message, Participant } from "./api.ts";
 import { Avatar } from "./avatar.tsx";
@@ -78,8 +79,9 @@ export function messageBody(m: Message, isGroup: boolean): { author: string | nu
 
 export function ReplyBar({ message, isGroup, chatName, onCancel }: { message: Message; isGroup: boolean; chatName: string; onCancel: () => void }) {
   const { author, body } = messageBody(message, isGroup);
+  const closing = useClosing();
   return (
-    <div className="reply-bar" role="status">
+    <div className="reply-bar" role="status" {...exitAttrs(closing)}>
       <Reply size={16} aria-hidden />
       <div className="quote quote--static">
         <span className="quote__author">Respondendo a {message.fromMe ? "você" : (author ?? chatName)}</span>

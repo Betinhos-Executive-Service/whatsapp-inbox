@@ -1,6 +1,7 @@
 import { exitAttrs, Exit, useClosing } from "./exit.tsx";
 import { Car, Clock, Coffee, Flag, Heart, Lightbulb, PawPrint, Smile, Trophy, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { growFromButton } from "./motion.ts";
 import type { Emoji, EmojiCategory } from "./emoji-data.ts";
 import { pushRecent, searchEmoji } from "./emoji-text.ts";
 import { Button, SearchBox } from "./ds/index.ts";
@@ -174,7 +175,7 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
   );
 
   return (
-    <div className="emoji-picker" role="dialog" aria-label="Emojis" {...exitAttrs(closing)}>
+    <div ref={growFromButton} className="emoji-picker" role="dialog" aria-label="Emojis" {...exitAttrs(closing)}>
       <nav className="emoji-picker__tabs" aria-label="Categorias de emoji">
         {groups.map((g) => {
           const Icon = ICONS[g.id];

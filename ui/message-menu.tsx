@@ -1,4 +1,5 @@
-import { exitAttrs, useClosing } from "./exit.tsx";
+import { exitAttrs, useClosing, useMenuMotion } from "./exit.tsx";
+import { type Point } from "./motion.ts";
 import { Brush, Languages, CheckSquare, ChevronLeft, Copy, Download, Eye, Forward, ImageIcon, Info, MessageCircleReply, Pencil, Pin, PinOff, Plus, Reply, Star, StarOff, Sticker, Trash2, UserRound } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { mediaUrl, type Message } from "./api.ts";
@@ -6,8 +7,9 @@ import { EmojiPicker, rememberEmoji } from "./emoji.tsx";
 import { canEdit, REACTIONS } from "./message-extras.tsx";
 import { canCopyFiles, canCopyMedia } from "./media.tsx";
 
-/** Mensagem e ponto da tela onde o menu abre (clique direito ou botão "Mais opções"). */
-export type MenuAt = { message: Message; x: number; y: number };
+/** Mensagem e ponto da tela onde o menu abre (clique direito ou botão "Mais opções"). `from`, quando o
+ * gatilho não é esse ponto (botão, teclado), é de onde o menu cresce. */
+export type MenuAt = { message: Message; x: number; y: number; from?: Point };
 
 export type MessageMenuActions = {
   onReply: (m: Message) => void;
@@ -120,7 +122,8 @@ export function MessageMenu({ at, canAct, hasText, canTranslate, album, author, 
   useLayoutEffect(() => {
     const el = panel.current;
     if (!el) return;
-    const { width, height } = el.getBoundingClientRect();
+    // `offset*`: a entrada encolhe o painel, e `getBoundingClientRect` mediria encolhido.
+    const { offsetWidth: width, offsetHeight: height } = el;
     const gap = 8;
     setPos({
       left: Math.max(gap, Math.min(at.x, window.innerWidth - width - gap)),
@@ -128,6 +131,8 @@ export function MessageMenu({ at, canAct, hasText, canTranslate, album, author, 
     });
     if (!more) el.querySelector<HTMLElement>("[role=menuitem]:not(:disabled)")?.focus();
   }, [at, view, more]);
+
+  const swapped = useMenuMotion(panel, closing, at.from ?? at, view !== "main" || more);
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => !panel.current?.contains(e.target as Node) && onClose();
@@ -180,7 +185,7 @@ export function MessageMenu({ at, canAct, hasText, canTranslate, album, author, 
   };
 
   return (
-    <div ref={panel} className={`bt-menu__panel ctx-menu${more ? " ctx-menu--emoji" : ""}`} role="menu" aria-label="Opções da mensagem" style={pos} onKeyDown={onKeyDown} {...exitAttrs(closing)} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={panel} className={`bt-menu__panel ctx-menu${more ? " ctx-menu--emoji" : ""}`} role="menu" aria-label="Opções da mensagem" style={pos} data-swapped={swapped} onKeyDown={onKeyDown} {...exitAttrs(closing)} onContextMenu={(e) => e.preventDefault()}>
       {more && (
         <EmojiPicker
           onPick={(emoji) => {
