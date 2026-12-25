@@ -186,8 +186,9 @@ test("HTTP: anexo que o navegador abriria como página (HTML, SVG, XML) só sai 
   const store = new Store(":memory:");
   store.addMessage(msg(), true);
   let mimetype = "";
+  let fileName = "anexo";
   const body = Buffer.from("<script>alert(1)</script>");
-  const api = fakeApi(store, { media: async () => ({ body, mimetype, fileName: "anexo" }) });
+  const api = fakeApi(store, { media: async () => ({ body, mimetype, fileName }) });
   const server = createServer(createHandler(api));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   api.port = (server.address() as AddressInfo).port;
@@ -218,11 +219,13 @@ test("HTTP: anexo que o navegador abriria como página (HTML, SVG, XML) só sai 
     for (const [type, served, inline] of cases) {
       mimetype = type;
       store.setPendingDraft(PN, { text: "", media: { body, mimetype, fileName: "anexo" }, source: "claude" });
-      for (const path of [`/media/${jid}/X1`, `/media/${jid}/X1/anexo.pdf`, `/chats/${jid}/pending-draft/media`]) {
-        const res = await fetch(base + path);
+      const media = `/media/${jid}/X1`;
+      // O pedido parcial é o do vídeo e do áudio: leva os mesmos cabeçalhos.
+      for (const [path, range] of [[media, ""], [media, "bytes=0-3"], [`${media}/anexo.pdf`, ""], [`/chats/${jid}/pending-draft/media`, ""]]) {
+        const res = await fetch(base + path, range ? { headers: { range } } : undefined);
         await res.arrayBuffer();
-        assert.equal(res.status, 200, `${type} em ${path}`);
-        assert.equal(res.headers.get("content-disposition")?.startsWith("attachment") ?? false, !inline, `${type} em ${path}`);
+        assert.equal(res.status, range ? 206 : 200, `${type} em ${path}`);
+        assert.ok(res.headers.get("content-disposition")?.startsWith(`${inline ? "inline" : "attachment"}; filename*=UTF-8''anexo`), `${type} em ${path}`);
         assert.equal(res.headers.get("content-type"), served, `${type} em ${path}`);
         assert.equal(res.headers.get("content-security-policy"), served === "application/pdf" ? null : "sandbox", `${type} em ${path}`);
         assert.equal(res.headers.get("x-content-type-options"), "nosniff", `${type} em ${path}`);
@@ -231,6 +234,12 @@ test("HTTP: anexo que o navegador abriria como página (HTML, SVG, XML) só sai 
       await download.arrayBuffer();
       assert.ok(download.headers.get("content-disposition")?.startsWith("attachment"), `${type} com download`);
     }
+    mimetype = "image/png";
+    fileName = "foto\ud800.png";
+    const broken = await fetch(`${base}/media/${jid}/X1`);
+    await broken.arrayBuffer();
+    assert.equal(broken.status, 200, "nome com meio caractere solto");
+    assert.equal(broken.headers.get("content-disposition"), "inline; filename*=UTF-8''foto%EF%BF%BD.png");
   } finally {
     server.close();
   }

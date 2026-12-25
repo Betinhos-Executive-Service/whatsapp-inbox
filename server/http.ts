@@ -35,9 +35,9 @@ export function opensInline(served: string): boolean {
 }
 
 /**
- * Cabeçalhos de um arquivo que veio de fora: o que o navegador abriria como página sai como download. `sandbox` é a
- * segunda barreira: aberto mesmo assim, não roda script. O PDF fica sem ela porque o visualizador do Chromium não
- * abre em página isolada.
+ * Cabeçalhos de um arquivo que veio de fora: o que o navegador abriria como página sai como download. `nosniff`: o
+ * arquivo abre só pelo tipo devolvido (um "PDF" com HTML dentro não vira página). `sandbox` é a segunda barreira:
+ * aberto mesmo assim, não roda script. O PDF fica sem ela porque o visualizador do Chromium não abre em página isolada.
  */
 function fileHeaders(mimetype: string, fileName: string | null, download: boolean): Record<string, string> {
   const served = servedType(mimetype, fileName);
@@ -46,7 +46,8 @@ function fileHeaders(mimetype: string, fileName: string | null, download: boolea
     "content-type": served,
     "x-content-type-options": "nosniff",
     ...(served === "application/pdf" ? {} : { "content-security-policy": "sandbox" }),
-    "content-disposition": `${download || !inline ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(downloadName(mimetype, fileName))}`,
+    // Meio caractere solto no nome faria o encodeURIComponent lançar erro.
+    "content-disposition": `${download || !inline ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(downloadName(mimetype, fileName).replace(/\p{Cs}/gu, "\uFFFD"))}`,
   };
 }
 
@@ -961,7 +962,6 @@ export function createHandler(api: Api) {
         throw new HttpError(502, `Não foi possível baixar a mídia. Ela pode ter expirado no WhatsApp. (${error.message})`);
       });
       // A mídia de uma mensagem nunca muda: o navegador pode guardar sem revalidar.
-      // nosniff: o arquivo abre na visualização só pelo tipo declarado (um "PDF" com HTML dentro não vira página).
       const headers: Record<string, string> = { ...fileHeaders(file.mimetype, file.fileName, url.searchParams.has("download")), "cache-control": "private, max-age=31536000, immutable", "accept-ranges": "bytes" };
       const size = file.body.length;
       const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");

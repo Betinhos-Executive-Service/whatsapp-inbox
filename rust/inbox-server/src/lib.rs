@@ -267,15 +267,18 @@ mod tests {
             std::fs::write(media::media_file(&cache, jid, id, mimetype), "<script>alert(1)</script>").unwrap();
             let draft = PendingDraftIn { text: String::new(), quoted_id: None, media: Some(PendingDraftMedia { body: b"<script>alert(1)</script>".to_vec(), mimetype: mimetype.into(), file_name: "anexo".into() }), source: "teste".into() };
             running.state.store.set_pending_draft(jid, &draft, Some(1)).unwrap();
-            for path in [format!("/api/media/{url_jid}/{id}"), format!("/api/media/{url_jid}/{id}/anexo.pdf"), format!("/api/chats/{url_jid}/pending-draft/media")] {
-                let head = raw(running.port, "GET", &path).await.split("\r\n\r\n").next().unwrap_or_default().to_lowercase() + "\r\n";
-                assert!(head.starts_with("http/1.1 200"), "{mimetype} em {path}: {head}");
+            let media = format!("/api/media/{url_jid}/{id}");
+            let how = if inline { "inline" } else { "attachment" };
+            // O pedido parcial é o do vídeo e do áudio: leva os mesmos cabeçalhos.
+            for (path, range) in [(media.clone(), ""), (media.clone(), "Range: bytes=0-3\r\n"), (format!("{media}/anexo.pdf"), ""), (format!("/api/chats/{url_jid}/pending-draft/media"), "")] {
+                let head = raw(running.port, "GET", &path, range).await.split("\r\n\r\n").next().unwrap_or_default().to_lowercase() + "\r\n";
+                assert!(head.starts_with(if range.is_empty() { "http/1.1 200" } else { "http/1.1 206" }), "{mimetype} em {path}: {head}");
                 assert!(head.contains(&format!("\r\ncontent-type: {served}\r\n")), "{mimetype} em {path}: {head}");
-                assert_eq!(head.contains("content-disposition: attachment"), !inline, "{mimetype} em {path}: {head}");
+                assert!(head.contains(&format!("\r\ncontent-disposition: {how}; filename*=utf-8''anexo")), "{mimetype} em {path}: {head}");
                 assert_eq!(head.contains("content-security-policy: sandbox"), served != "application/pdf", "{mimetype} em {path}: {head}");
                 assert!(head.contains("x-content-type-options: nosniff"), "{mimetype} em {path}: {head}");
             }
-            let download = raw(running.port, "GET", &format!("/api/media/{url_jid}/{id}?download=2")).await.to_lowercase();
+            let download = raw(running.port, "GET", &format!("{media}?download=2"), "").await.to_lowercase();
             assert!(download.contains("content-disposition: attachment"), "{mimetype} com download: {download}");
         }
         running.shutdown().await;
@@ -284,16 +287,16 @@ mod tests {
 
     /// Pedido HTTP/1.1 cru (o servidor não tem cliente HTTP nas dependências): devolve status e corpo.
     async fn call(port: u16, method: &str, path: &str) -> (u16, String) {
-        let text = raw(port, method, path).await;
+        let text = raw(port, method, path, "").await;
         let status = text.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
         (status, text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default())
     }
 
     /// A resposta inteira, com a linha de status e os cabeçalhos.
-    async fn raw(port: u16, method: &str, path: &str) -> String {
+    async fn raw(port: u16, method: &str, path: &str, extra: &str) -> String {
         let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let body = if method == "GET" { "" } else { "{}" };
-        let req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        let req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{body}", body.len());
         s.write_all(req.as_bytes()).await.unwrap();
         let mut raw = Vec::new();
         if path == "/api/events" {
