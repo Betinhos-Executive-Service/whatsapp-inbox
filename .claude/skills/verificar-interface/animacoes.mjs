@@ -539,10 +539,10 @@ async function scene(p, name, fn, { info = false, principal = false } = {}) {
 // `transicao`: a saída é uma transição do próprio `sel` (os avisos), não um keyframe. `esc` e `clique`: repete o
 // Esc (ou clica) durante a saída. `voo`: onde a imagem pousa (visualizador). `texto`: o que um filho mostrava.
 // `caixa`: onde o elemento estava quando começou a sair.
-const watchExit = (p, sel, { transicao = false, esc = false, clique = null, voo = null, texto = null, caixa = false } = {}) => p.evaluate(({ sel, transicao, esc, clique, voo, texto, caixa }) => {
+const watchExit = (p, sel, { transicao = false, esc = false, clique = null, voo = null, texto = null, caixa = false, campo = null } = {}) => p.evaluate(({ sel, transicao, esc, clique, voo, texto, caixa, campo }) => {
   window.__exit = new Promise((done) => {
     const t0 = performance.now();
-    const seen = { closing: false, anims: 0, foraDaFicha: [], hit: null, focus: null, curva: [], fim: null, texto: null, caixa: null, lista: [] };
+    const seen = { closing: false, anims: 0, foraDaFicha: [], hit: null, focus: null, curva: [], fim: null, texto: null, caixa: null, campo: null, lista: [] };
     const props = new Set();
     let inputAt, closingAt, acabou = false;
     for (const type of ["keydown", "pointerdown", "click"]) addEventListener(type, () => { inputAt ??= performance.now(); }, { capture: true, once: true });
@@ -595,6 +595,12 @@ const watchExit = (p, sel, { transicao = false, esc = false, clique = null, voo 
             const top = document.elementFromPoint(Math.min(innerWidth - 2, r.x + r.width / 2), Math.min(innerHeight - 2, r.y + r.height / 2));
             seen.hit = { dentro: !!top && agora.contains(top), tag: top?.tagName?.toLowerCase() };
           }
+          // O campo que volta no lugar de quem sai: já na tela e alcançável pelo clique.
+          if (campo) {
+            const t = document.querySelector(campo);
+            const r = t?.getBoundingClientRect();
+            seen.campo = !!r && r.width > 0 && !t.disabled && !t.closest("[inert]") && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === t;
+          }
           if (esc) (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
           if (clique) document.querySelector(clique)?.click();
         }, 0);
@@ -614,19 +620,19 @@ const watchExit = (p, sel, { transicao = false, esc = false, clique = null, voo 
     };
     requestAnimationFrame(step);
   });
-}, { sel, transicao, esc, clique, voo, texto, caixa });
+}, { sel, transicao, esc, clique, voo, texto, caixa, campo });
 const exitResult = (p) => p.evaluate(() => window.__exit);
 // Saiu no tempo da ficha `exit`: nem antes (sumiu de uma vez) nem muito depois.
 const saiuNaFicha = (ms) => ms !== null && ms >= MOTION.exit.duration - FRAME_MAX && ms <= MOTION.exit.duration + FOLGA;
 
 // Fecha `sel` com `how` (função que dispara o fechamento) e confere o que o cenário 8 pede.
 // `below` confere que um segundo Esc não fechou o que está por baixo; `focus` que o foco voltou ao botão.
-async function exitChecks(p, check, nome, sel, how, { below, focus, transicao, texto, caixa } = {}) {
+async function exitChecks(p, check, nome, sel, how, { below, focus, transicao, texto, caixa, campo } = {}) {
   // A entrada tem de ter assentado: o Playwright só clica em botão parado e essa espera contaria como saída.
   await esperaAnims(p, sel);
   await p.evaluate((n) => window.__mark(`sair: ${n}`), nome);
   // Durante a saída: mais um Esc (disparado dentro da página, para não chegar depois de o painel já ter saído).
-  await watchExit(p, sel, { transicao, texto, caixa, esc: true });
+  await watchExit(p, sel, { transicao, texto, caixa, campo, esc: true });
   await how();
   const r = await exitResult(p);
   check(r.closing, `${nome}: continua no DOM com data-closing durante a saída`, r);
@@ -2493,11 +2499,6 @@ const nasce = async (p, sel, n = 1) => {
 const soMovimento = (a) => a?.props.every((k) => k === "transform" || k === "opacity");
 const caixaDe = (p, sel) => p.locator(sel).evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
 const noMesmoLugar = (a, b, folga = 1.5) => !!a && !!b && near(a, b, folga);
-const campoLivre = (p) => p.evaluate(() => {
-  const t = document.querySelector("#composer-text");
-  const r = t?.getBoundingClientRect();
-  return !!r && r.width > 0 && !t.disabled && !t.closest("[inert]") && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === t;
-});
 // Pelo evento, não pelo ponteiro: a barra de ações que aparece no hover fica por cima de balão estreito.
 const menuDaUltima = (p) => p.locator(".message-row .bubble").last().evaluate((el) => {
   const r = el.getBoundingClientRect();
@@ -2521,11 +2522,12 @@ const semSobras = (p) => p.evaluate(() => document.querySelectorAll(".chat-pane 
 async function confereBarra(p, check, nome, sel, como, folga, texto) {
   await esperaAnims(p, sel);
   const antes = await caixaDe(p, sel);
-  let livre = null;
-  const r = await exitChecks(p, check, nome, sel, async () => { await como(); livre = await campoLivre(p); }, { texto, caixa: true });
+  // O campo é medido pelo observador, quando a barra começa a sair: enviar a gravação espera o gravador parar,
+  // e medir logo depois do clique chegava antes disso em passada lenta.
+  const r = await exitChecks(p, check, nome, sel, como, { texto, caixa: true, campo: "#composer-text" });
   const durante = r.caixa;
   check(noMesmoLugar(antes, durante, folga), `${nome}: sai do mesmo lugar onde estava`, { antes, durante });
-  check(livre === true, `${nome}: o campo já está de volta e recebe clique durante a saída`, livre);
+  check(r.campo === true, `${nome}: o campo já está de volta e recebe clique durante a saída`, r.campo);
   return r;
 }
 
