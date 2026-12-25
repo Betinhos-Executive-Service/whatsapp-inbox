@@ -1973,7 +1973,7 @@ body:has(.app--call) .toast { top: auto; bottom: 0; transform-origin: 50% 0; }
 .call-bar--ended .call-bar__dot { background-color: var(--bt-color-slate-400); }
 .call-bar__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .call-bar__muted { opacity: .72; }
-.call-bar__timer { font-variant-numeric: tabular-nums; font-size: var(--bt-font-size-12); opacity: .75; }
+.call-bar__timer { font-variant-numeric: tabular-nums; font-size: var(--bt-font-size-12); opacity: .75; animation: motion-rise-in var(--bt-motion-fast) var(--bt-spring-fast); }
 /* Botão é inline-block: sem isto, nome longo é cortado seco em vez de reticências. */
 .call-bar__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: var(--bt-font-weight-extrabold); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .call-bar__name:focus-visible, .call-pill:focus-visible, .call-icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bt-focus-border); }
@@ -2041,7 +2041,7 @@ body:has(.app--call) .toast { top: auto; bottom: 0; transform-origin: 50% 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .call-bar, .call-bar--leaving { animation: none; transform: none; }
-  .call-bar__who--ring::before, .call-bar__who--ring::after, .call-bar__menu, .call-bar__dot--pulse::after, .call-pill__ring, .call-bar__error { animation: none; }
+  .call-bar__who--ring::before, .call-bar__who--ring::after, .call-bar__menu, .call-bar__dot--pulse::after, .call-pill__ring, .call-bar__error, .call-bar__timer { animation: none; }
   .call-pill, .call-icon-btn { transition: background-color var(--bt-duration-fast) ease, color var(--bt-duration-fast) ease, border-color var(--bt-duration-fast) ease, opacity var(--bt-duration-fast) ease; }
   .call-pill:active:not(:disabled), .call-icon-btn:active:not(:disabled) { transform: none; }
 }

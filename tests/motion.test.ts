@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import { MOTION, RAPID_SWITCH, STAGGER, TOAST_STACK, animate, clipTo, flipMoves, freshTail, motionOff, openingCascade, openingGate, originIn, slideFrom, spring, substitute, toastPoses, transformedBox } from "../ui/motion.ts";
+import { MOTION, RAPID_SWITCH, STAGGER, TOAST_STACK, animate, clipTo, flipMoves, freshTail, mergeLeaving, motionOff, openingCascade, openingGate, originIn, slideFrom, spring, substitute, toastPoses, transformedBox } from "../ui/motion.ts";
 
 const g = globalThis as Record<string, unknown>;
 const fakeDom = (motion: string, osReduced = false) => {
@@ -78,6 +78,19 @@ test("animate: motor sem linear() usa a curva substituta da mola, no tempo perce
   const broken = { animate: () => { throw new TypeError("x"); } };
   assert.equal(animate(broken, [], MOTION.fast), null, "nem a substituta: não quebra");
   assert.equal(animate(broken, [], { duration: 100, easing: "ease" }), null);
+});
+
+test("mergeLeaving: quem sai fica no lugar, marcado; quem chega junto ganha a vez na cascata", () => {
+  const items = (...ids: number[]) => ids.map((id) => ({ id }));
+  const view = (list: ReturnType<typeof mergeLeaving<{ id: number }>>) => list.map((e) => `${e.item.id}${e.closing ? "x" : ""}:${e.batch}`);
+  const three = mergeLeaving<{ id: number }>([], items(1, 2, 3));
+  assert.deepEqual(view(three), ["1:0", "2:1", "3:2"]);
+  const without2 = mergeLeaving(three, items(1, 3));
+  assert.deepEqual(view(without2), ["1:0", "2x:1", "3:2"]);
+  assert.deepEqual(view(mergeLeaving(without2, items(1, 3, 4))), ["1:0", "2x:1", "3:2", "4:0"], "um sozinho não espera");
+  assert.deepEqual(view(mergeLeaving(three, items())), ["1x:0", "2x:1", "3x:2"], "esvaziar de uma vez mantém a ordem");
+  assert.deepEqual(view(mergeLeaving(three, items(2, 3))), ["1x:0", "2:1", "3:2"]);
+  assert.deepEqual(mergeLeaving<{ id: number }>([], items(1, 2, 3, 4, 5, 6)).map((e) => e.batch), [0, 1, 2, 3, 3, 3]);
 });
 
 test("freshTail: só o que chegou no fim da conversa aberta", () => {

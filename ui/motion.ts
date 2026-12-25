@@ -262,6 +262,54 @@ export function useLinger<T>(value: T | null | undefined | false, ms: number = M
   return off ? [null, false] : [held, held !== null];
 }
 
+export interface Lingering<T> {
+  item: T;
+  closing: boolean;
+  /** Lugar na leva em que chegou (cascata da entrada): 0 para quem chegou sozinho, no máximo 3. */
+  batch: number;
+}
+
+/** Junta o que estava na tela com a lista nova: quem saiu fica, marcado, no lugar onde estava. */
+export function mergeLeaving<T extends { id: number }>(shown: readonly Lingering<T>[], live: readonly T[]): Lingering<T>[] {
+  const before = new Map(shown.map((e) => [e.item.id, e]));
+  const alive = new Set(live.map((item) => item.id));
+  let fresh = 0;
+  const out = live.map((item): Lingering<T> => ({ item, closing: false, batch: before.get(item.id)?.batch ?? Math.min(fresh++, 3) }));
+  shown.forEach((e, i) => {
+    if (alive.has(e.item.id)) return;
+    const prev = shown[i - 1];
+    const at = prev ? out.findIndex((x) => x.item.id === prev.item.id) + 1 : 0;
+    out.splice(at, 0, { ...e, closing: true });
+  });
+  return out;
+}
+
+/** `useLinger` para listas: cada item removido fica `ms` na tela, marcado com `closing`. */
+export function useLingerList<T extends { id: number }>(items: readonly T[], ms: number = MOTION.exit.duration): Lingering<T>[] {
+  const [state, setState] = useState(() => ({ from: items, list: mergeLeaving<T>([], items) }));
+  let list = state.list;
+  if (state.from !== items) {
+    list = mergeLeaving(state.list, items);
+    setState({ from: items, list });
+  }
+  // Um relógio por item: tirar outro em seguida não estica a saída do primeiro.
+  const timers = useRef(new Map<number, number>());
+  useEffect(() => {
+    for (const { item, closing } of list) {
+      if (!closing || timers.current.has(item.id)) continue;
+      timers.current.set(item.id, window.setTimeout(() => {
+        timers.current.delete(item.id);
+        setState((s) => ({ ...s, list: s.list.filter((e) => !(e.closing && e.item.id === item.id)) }));
+      }, ms));
+    }
+  });
+  useEffect(() => () => {
+    timers.current.forEach((t) => window.clearTimeout(t));
+    timers.current.clear();
+  }, []);
+  return motionOff() ? list.filter((e) => !e.closing) : list;
+}
+
 export interface Point {
   x: number;
   y: number;
@@ -304,6 +352,9 @@ export function growFromButton(panel: HTMLElement | null): void {
 export const SWAP_IN: Keyframe[] = [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }];
 /** Texto de status que troca no mesmo lugar ("online" → "digitando…"). */
 export const STATUS_IN: Keyframe[] = [{ opacity: 0, transform: "translateY(6px)", filter: "blur(4px)" }, { opacity: 1, transform: "none", filter: "blur(0)" }];
+/** Ícone do botão do campo que troca: o enviar chega girando; o microfone volta girando ao contrário. */
+export const SPIN_IN: Keyframe[] = [{ opacity: 0, transform: "rotate(-90deg) scale(.5)" }, { opacity: 1, transform: "none" }];
+export const SPIN_BACK: Keyframe[] = [{ opacity: 0, transform: "rotate(90deg) scale(.5)" }, { opacity: 1, transform: "none" }];
 /** Balão novo no fim da conversa: nasce do canto dele. O desfoque dura até ele chegar ao lugar:
  * nos primeiros ~100 ms o balão ainda está saindo de trás do campo e ninguém o veria. */
 export const BUBBLE_IN: Keyframe[] = [
@@ -332,7 +383,7 @@ export function usePulse<E extends Element>(key: unknown, keyframes: Keyframe[],
   useLayoutEffect(() => {
     if (last.current === key) return;
     last.current = key;
-    animate(el.current, keyframes, options);
+    if (keyframes.length) animate(el.current, keyframes, options);
   });
   return el;
 }

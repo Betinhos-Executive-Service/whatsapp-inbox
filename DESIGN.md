@@ -18,6 +18,8 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Mouse em cima ou foco de teclado abre a pilha em lista (`fast`) e para o tempo dos avisos que somem sozinhos; no toque, tocar num aviso de trás abre.
 - `exit` e `fade`: 170 ms, curva `--bt-ease-out`. Toda saída usa `exit`: mais curta que a entrada e sem quique. Cascata: 38 ms entre itens, 45 ms entre balões.
 - Só `transform`, `opacity`, `clip-path` e `filter`; desfoque só em coisa pequena (balão, ícone, texto de status, item de menu), nunca em painel, modal ou imagem.
+- Campo: o ícone do enviar chega girando 90° (`detail`); o do microfone volta ao contrário (`fast`). Gravação e seleção saem por cima de quem volta, sem ocupar lugar.
+- A altura do campo não anima. Enviar fecha a barra de resposta e a bandeja na hora, sem saída (ela faria a conversa descer depois de a mensagem aparecer).
 - Hover, pressionar e troca de cor seguem os tokens `--bt-duration-*` do Design System.
 - "Reduzir animações" e `prefers-reduced-motion` zeram tudo; animação por script passa sempre por `animate()`.
 
@@ -27,7 +29,7 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Em curso, chamando e encerrada: fundo `--bt-color-navy-900` (fixo, também no tema escuro, com borda inferior no escuro), ponto verde (pulsa só em chamando/conectando; em curso fica parado), nome sublinhado que abre a conversa, timer com `tabular-nums`.
 - Botões: pílulas de 32 px. Mudo e seletor de saída translúcidos (Mudo ligado vira branco cheio); Encerrar e Cancelar em `--bt-color-danger`. No tema escuro os botões verde e vermelho usam texto `#0b1220` (cores claras remapeadas).
 - Aviso de erro HTTP: texto curto na própria faixa, sem modal. Esc nunca recusa a chamada; só fecha o menu de mensagens.
-- Entrada: ficha `fast` (mola), opacidade + 10 px descendo. Saída: ficha `exit` (170 ms, sem quique, mais curta que a entrada) nos últimos 200 ms dos 2 s do motivo de término. Pressionar botão: `scale(.97)`; Atender e Encerrar escurecem 12% no hover (só mouse). Botão ocupado só esmaece se a resposta passar de 150 ms (sem piscar). Erro entra com a ficha `fade` (170 ms). A faixa não anima a altura: o app desce de uma vez para não refazer o layout da conversa a cada quadro.
+- Entrada: ficha `fast` (mola), opacidade + 10 px descendo. Saída: ficha `exit` (170 ms, sem quique, mais curta que a entrada) nos últimos 170 ms dos 2 s do motivo de término (acaba junto com a remoção). Mudança de estado dentro da faixa troca só o conteúdo (sobe 6 px, `fast`). Pressionar botão: `scale(.97)`; Atender e Encerrar escurecem 12% no hover (só mouse). Botão ocupado só esmaece se a resposta passar de 150 ms (sem piscar). Erro entra com a ficha `fade` (170 ms). A faixa não anima a altura: o app desce de uma vez para não refazer o layout da conversa a cada quadro.
 - `prefers-reduced-motion`: sem animação de entrada, saída, anel, ponto, balanço do telefone, erro e menu; sobram só trocas de cor.
 - Ligar: telefone no cabeçalho (32 px, `--bt-color-action-soft`, desabilitado se já há chamada). Só no cabeçalho da conversa aberta: a lista não tem atalho de ligar (decisão do Renan em 14/12/2026, para evitar ligação acidental). Grupo, WhatsApp desconectado e servidor sem o recurso: sem botão.
 - Celular (≤ 820 px): a faixa quebra em duas linhas, botões embaixo.

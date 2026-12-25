@@ -98,9 +98,9 @@ import { dayLabel, formatBrl, formatBuild, formatTime, formatTokens, initials, l
 const SettingsDrawer = lazy(() => import("./settings.tsx").then((m) => ({ default: m.SettingsDrawer })));
 import { UpdateDialog } from "./update.tsx";
 import { ForwardDialog } from "./forward.tsx";
-import { exitAttrs, Exit } from "./exit.tsx";
+import { exitAttrs, Exit, useClosing } from "./exit.tsx";
 import { MessageMenu, type MenuAt } from "./message-menu.tsx";
-import { animate, BUBBLE_IN, flipMoves, freshTail, MOTION, motionOff, toastPoses, OPEN_IN, openingCascade, openingGate, POP_IN, STATUS_IN, SWAP_IN, TICK_IN, useLinger, usePulse, centerOf, type Point } from "./motion.ts";
+import { animate, BUBBLE_IN, flipMoves, freshTail, MOTION, motionOff, toastPoses, OPEN_IN, openingCascade, openingGate, POP_IN, SPIN_BACK, SPIN_IN, STATUS_IN, SWAP_IN, TICK_IN, useLinger, usePulse, centerOf, type Point } from "./motion.ts";
 import { RollingCount } from "./rolling-count.tsx";
 import { TabIndicator } from "./tab-indicator.tsx";
 import { AckIcon, canEdit, CopyButton, EditBar, ReactButton, ReactionList } from "./message-extras.tsx";
@@ -1680,13 +1680,25 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
   }, [fileDrag]);
   const recorder = useRecorder((text) => notify("error", text));
   // O botão do fim troca entre microfone e enviar quando o campo ganha ou perde conteúdo (não a
-  // cada tecla): enviar entra com um quique curto, o microfone só reaparece.
+  // cada tecla): o enviar quica com o ícone girando; o microfone volta girando ao contrário, sem quique
+  // (esvaziar o campo acontece o dia todo). O giro é só do ícone: o botão nem sempre é redondo.
   const showSend = !!(recorder.recording || draft.trim() || attachments.length || sending);
   const actionEl = usePulse<HTMLButtonElement>(
     showSend,
-    showSend ? [{ transform: "scale(.8)" }, { transform: "none" }] : [{ opacity: 0, transform: "scale(.85)" }, { opacity: 1, transform: "none" }],
-    showSend ? MOTION.detail : MOTION.fade,
+    showSend ? [{ transform: "scale(.8)" }, { transform: "none" }] : [],
+    MOTION.detail,
   );
+  const iconEl = usePulse<SVGSVGElement>(showSend, showSend ? SPIN_IN : SPIN_BACK, showSend ? MOTION.detail : MOTION.fast);
+  // Enviar fecha a barra de resposta e a bandeja na hora (a chave nova descarta a saída): animar ali
+  // faria a conversa descer uma segunda vez, depois de a mensagem já ter aparecido.
+  const [replySent, setReplySent] = useState(0);
+  const [traySent, setTraySent] = useState(0);
+  const replyWentOut = () => {
+    setReplyTo(null);
+    setReplyFrom(null);
+    setReplySent((n) => n + 1);
+  };
+  const replyBar = useMemo(() => (replyTo ? { message: replyTo, from: replyFrom } : null), [replyTo, replyFrom]);
   // Anexos ainda sendo lidos: enviar antes mandaria a legenda sozinha, sem o arquivo.
   const reading = useRef(0);
   const mounted = useRef(true);
@@ -2416,8 +2428,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         { chatJid: chat.jid, id: localId, fromMe: true, at: Date.now(), text: withMentions.text, kind: "text", media: null, contacts: null, quoted, deleted: false, sender: null, ack: null, editedAt: null, reactions: [], extra: null, poll: null, starred: false, forwarded: 0, pending: "sending" },
       ]);
       setDraft("");
-      setReplyTo(null);
-      setReplyFrom(null);
+      replyWentOut();
       picks.current = [];
       void deliver(localId);
       return;
@@ -2437,10 +2448,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         for (const a of album) removeAttachment(a.id);
         // Já foram: se um anexo seguinte falhar, "enviar" de novo não repete a legenda nem a citação.
         if (text && album.includes(attachments[captionAt]!)) setDraft("");
-        if (album[0] === attachments[0]) {
-          setReplyTo(null);
-          setReplyFrom(null);
-        }
+        if (album[0] === attachments[0]) replyWentOut();
       }
       for (const [i, a] of attachments.entries()) {
         if (album.includes(a)) continue;
@@ -2450,16 +2458,13 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         removeAttachment(a.id);
         // Já foram: se um anexo seguinte falhar, "enviar" de novo não repete a legenda nem a citação.
         if (i === captionAt && text) setDraft("");
-        if (i === 0) {
-          setReplyTo(null);
-          setReplyFrom(null);
-        }
+        if (i === 0) replyWentOut();
       }
+      setTraySent((n) => n + 1);
       setViewOnce(false);
       // Só figurinhas/voz e havia texto: o texto fica no campo para ir como mensagem separada.
       if (captionAt >= 0 || !text) setDraft("");
-      setReplyTo(null);
-      setReplyFrom(null);
+      replyWentOut();
       picks.current = [];
     } catch (e) {
       notify("error", `Mensagem não enviada. ${(e as Error).message}`);
@@ -2521,8 +2526,7 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       voice = await recorder.finish();
       if (!voice) return notify("error", "Gravação curta demais; segure por pelo menos meio segundo.");
       onChat(await api.sendMedia(chat.jid, replyTo && !replyFrom ? { ...voice, quotedId: replyTo.id } : voice));
-      setReplyTo(null);
-      setReplyFrom(null);
+      replyWentOut();
     } catch (e) {
       // Não perde a gravação: volta para a bandeja de anexos, pronta para reenviar.
       if (voice) {
@@ -3412,15 +3416,17 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       </Exit>
       {deleting && <DeleteDialog message={deleting} busy={false} onCancel={() => setDeleting(null)} onConfirm={(mode) => void confirmDelete(mode)} />}
       <Exit value={infoFor}>{(m) => <MessageInfoDialog m={m} isGroup={chat.isGroup} onClose={() => setInfoFor(null)} />}</Exit>
-      {selected && (
-        <SelectionBar
-          count={selectedMessages.length}
-          canForward={connected}
-          onCopy={copySelected}
-          onForward={() => setForwarding(selectedMessages)}
-          onCancel={() => setSelected(null)}
-        />
-      )}
+      <Exit value={selected ? true : null}>
+        {() => (
+          <SelectionBar
+            count={selectedMessages.length}
+            canForward={connected}
+            onCopy={copySelected}
+            onForward={() => setForwarding(selectedMessages)}
+            onCancel={() => setSelected(null)}
+          />
+        )}
+      </Exit>
       <form
         className="composer"
         style={selected ? { display: "none" } : undefined}
@@ -3439,22 +3445,28 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
         {chat.pendingDraft && !editing && (
           <PendingDraftBar key={chat.pendingDraft.createdAt} draft={chat.pendingDraft} busy={pendingBusy} onSend={() => void sendPending()} onEdit={() => void editPending()} onDiscard={() => void discardPending()} />
         )}
-        {replyTo && (
-          <ReplyBar
-            key={replyTo.id}
-            message={replyTo}
-            isGroup={replyFrom ? replyFrom.isGroup : chat.isGroup}
-            chatName={replyFrom ? replyFrom.name : chat.name}
-            onCancel={() => {
-              setReplyTo(null);
-              setReplyFrom(null);
-            }}
-          />
-        )}
-        {replyTo && replyFrom && <p className="hint reply-origin">Resposta em particular a uma mensagem de {replyFrom.name}</p>}
-        {attachments.length > 0 && (
-          <AttachmentTray items={attachments} onRemove={removeAttachment} onEdit={(a) => setImageEditing({ file: a.file, attachmentId: a.id, seq: Date.now() })} onSticker={(a, on) => void stickerAttachment(a, on)} disabled={sending} viewOnce={viewOnce} onViewOnce={setViewOnce} />
-        )}
+        <Exit key={`reply-${replySent}-${editing?.id ?? ""}`} value={replyBar}>
+          {({ message, from }) => (
+            <>
+              <ReplyBar
+                key={message.id}
+                message={message}
+                isGroup={from ? from.isGroup : chat.isGroup}
+                chatName={from ? from.name : chat.name}
+                onCancel={() => {
+                  setReplyTo(null);
+                  setReplyFrom(null);
+                }}
+              />
+              {from && <ReplyOrigin name={from.name} />}
+            </>
+          )}
+        </Exit>
+        <Exit key={`tray-${traySent}`} value={attachments.length > 0 ? true : null}>
+          {() => (
+            <AttachmentTray items={attachments} onRemove={removeAttachment} onEdit={(a) => setImageEditing({ file: a.file, attachmentId: a.id, seq: Date.now() })} onSticker={(a, on) => void stickerAttachment(a, on)} disabled={sending} viewOnce={viewOnce} onViewOnce={setViewOnce} />
+          )}
+        </Exit>
         <input
           ref={fileInput}
           type="file"
@@ -3465,17 +3477,20 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
             e.target.value = "";
           }}
         />
-        {recorder.recording ? (
-          <RecordingBar
-            recorder={recorder}
-            onError={(text) => notify("error", text)}
-            onTranscript={(text) => {
-              // A gravação vira texto: descarta o áudio e põe o texto no campo, para revisar e enviar.
-              recorder.cancel();
-              setDraft((d) => (d.trim() ? `${d.trimEnd()} ${text}` : text));
-            }}
-          />
-        ) : (
+        <Exit value={recorder.recording ? true : null}>
+          {() => (
+            <RecordingBar
+              recorder={recorder}
+              onError={(text) => notify("error", text)}
+              onTranscript={(text) => {
+                // A gravação vira texto: descarta o áudio e põe o texto no campo, para revisar e enviar.
+                recorder.cancel();
+                setDraft((d) => (d.trim() ? `${d.trimEnd()} ${text}` : text));
+              }}
+            />
+          )}
+        </Exit>
+        {!recorder.recording && (
           <>
         <EmojiButton disabled={!connected} onPick={insertEmoji} onClose={() => composer.current?.focus()} />
         <Menu
@@ -3667,12 +3682,12 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
             onClick={recorder.recording ? () => void sendVoice() : undefined}
             disabled={!connected || sending}
             loading={sending}
-            icon={<SendHorizontal size={18} aria-hidden />}
+            icon={<SendHorizontal ref={iconEl} size={18} aria-hidden />}
           >
             <span className="composer__label">Enviar</span>
           </Button>
         ) : (
-          <Button ref={actionEl} variant="primary" className="composer__mic" disabled={!connected} aria-label="Gravar mensagem de voz" title="Gravar mensagem de voz" icon={<Mic size={18} aria-hidden />} onClick={() => void recorder.start()} />
+          <Button ref={actionEl} variant="primary" className="composer__mic" disabled={!connected} aria-label="Gravar mensagem de voz" title="Gravar mensagem de voz" icon={<Mic ref={iconEl} size={18} aria-hidden />} onClick={() => void recorder.start()} />
         )}
       </form>
       {chat.aiUsage.calls > 0 && (
@@ -3682,6 +3697,11 @@ function ChatView({ chat, labels, connected, jevReady, classifierName, onBack, n
       )}
     </section>
   );
+}
+
+/** Aviso sob a barra de resposta em particular; entra e sai junto com ela. */
+function ReplyOrigin({ name }: { name: string }) {
+  return <p className="hint reply-origin" {...exitAttrs(useClosing())}>Resposta em particular a uma mensagem de {name}</p>;
 }
 
 /** Atalhos do WhatsApp Desktop: Ctrl+B negrito, Ctrl+I itálico, Ctrl+Shift+X tachado, Ctrl+Shift+M monoespaçado. */

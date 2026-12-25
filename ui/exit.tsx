@@ -1,7 +1,7 @@
 // Saída animada para o que o pai mostra com `valor && <Coisa />`: o pai continua trocando o estado
 // na hora (a ação roda na hora e reabrir funciona), e a Exit segura o último valor pelo tempo da saída
 // para a saída ter o que desenhar. Quem está dentro lê `useClosing()` e põe `data-closing`.
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLinger } from "./motion.ts";
 
 const ClosingContext = createContext(false);
@@ -11,6 +11,28 @@ export const useClosing = () => useContext(ClosingContext);
 
 /** Atributos do elemento que sai: o CSS toca a saída e `inert` tira clique, foco e tecla. */
 export const exitAttrs = (closing: boolean) => ({ "data-closing": closing || undefined, inert: closing || undefined });
+
+/**
+ * Para quem sai e dá o lugar na hora a outro (barra de gravação, barra de seleção): guarda onde o
+ * elemento estava e, na saída, tira-o do fluxo nesse mesmo lugar, por cima de quem voltou. Assim não há
+ * dois ocupando espaço nem salto de altura quando ele some. O `offsetParent` precisa ser posicionado.
+ */
+export function useLeaveInPlace(el: RefObject<HTMLElement | null>, closing: boolean): void {
+  const spot = useRef<Record<"left" | "bottom" | "width" | "height", number> | null>(null);
+  useLayoutEffect(() => {
+    const node = el.current;
+    if (!node) return;
+    if (!closing) {
+      const parent = node.offsetParent;
+      // Distância do fundo, que não muda quando o campo cresce ou encolhe por cima.
+      if (parent) spot.current = { left: node.offsetLeft, bottom: parent.clientHeight - node.offsetTop - node.offsetHeight, width: node.offsetWidth, height: node.offsetHeight };
+      return;
+    }
+    if (!spot.current) return;
+    const { left, bottom, width, height } = spot.current;
+    Object.assign(node.style, { position: "absolute", left: `${left}px`, bottom: `${bottom}px`, width: `${width}px`, height: `${height}px`, margin: "0", zIndex: "1" });
+  });
+}
 
 /** Devolve o foco a quem abriu, sem roubá-lo de quem já clicou em outro lugar: só age com o foco
  * solto (no `body`, num elemento que saiu da tela) ou ainda dentro do que está fechando. */

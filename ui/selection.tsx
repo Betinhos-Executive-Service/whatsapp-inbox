@@ -1,16 +1,25 @@
 import { Copy, Forward, X } from "lucide-react";
+import { useRef } from "react";
 import { Button } from "./ds/index.ts";
+import { exitAttrs, useClosing, useLeaveInPlace } from "./exit.tsx";
 
 /** Barra do modo de seleção, no lugar do composer. Esc ou X saem. */
-export function SelectionBar({ count, canForward, onCopy, onForward, onCancel }: {
+export function SelectionBar(props: {
   count: number;
   canForward: boolean;
   onCopy: () => void;
   onForward: () => void;
   onCancel: () => void;
 }) {
+  const closing = useClosing();
+  // Ao sair a seleção já foi zerada: a barra desce mostrando o que mostrava.
+  const held = useRef(props);
+  if (!closing) held.current = props;
+  const { count, canForward, onCopy, onForward, onCancel } = held.current;
+  const bar = useRef<HTMLDivElement>(null);
+  useLeaveInPlace(bar, closing);
   return (
-    <div className="selection-bar" role="toolbar" aria-label="Mensagens selecionadas">
+    <div ref={bar} className="selection-bar" role="toolbar" aria-label="Mensagens selecionadas" {...exitAttrs(closing)}>
       <Button variant="ghost" size="compact" icon={<X size={18} aria-hidden />} aria-label="Cancelar seleção" title="Cancelar (Esc)" onClick={onCancel} />
       <span className="selection-bar__count" aria-live="polite">
         {count === 0 ? (

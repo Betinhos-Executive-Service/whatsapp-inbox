@@ -60,6 +60,9 @@
 @keyframes motion-bounce-in { from { opacity: 0; transform: scale(.6); } }
 /* Deslocamentos: barras sobem, o popup de versão desce, painéis e gavetas vêm do lado. */
 @keyframes motion-rise-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes motion-rise-out { to { opacity: 0; transform: translateY(6px); } }
+/* Anexo que sai encolhe um pouco mais que um painel. */
+@keyframes motion-shrink-out { to { opacity: 0; transform: scale(.9); } }
 @keyframes motion-drop-in { from { opacity: 0; transform: translateY(-10px); } }
 @keyframes motion-peek-in { from { opacity: 0; transform: translateX(-4px); } }
 /* Gavetas e painéis laterais vêm do lado deles. */
@@ -223,8 +226,17 @@
 /* Troca enviar/microfone, reação, estrela, alfinete, aba das Configurações e selo de conexão são
  * feitos por script (usePulse em ui/motion.ts): só animam na troca, nunca ao abrir a tela. Aqui
  * fica o que anima ao aparecer. */
-.attachment { animation: motion-pop-in var(--bt-motion-fast) var(--bt-spring-fast); }
-.recording { animation: motion-fade-in var(--bt-motion-fade) var(--bt-ease-out); }
+/* Vários anexos de uma vez (colar, soltar) chegam em cascata até o 4º; `--batch` é o lugar na leva. */
+.attachment { animation: motion-pop-in var(--bt-motion-fast) var(--bt-spring-fast) backwards; animation-delay: calc(var(--bt-motion-stagger) * var(--batch, 0)); }
+.recording { animation: motion-rise-in var(--bt-motion-fast) var(--bt-spring-fast); }
+/* Saídas do campo de mensagem, no sentido inverso da entrada; a gravação e a seleção saem por cima de quem
+ * volta (`useLeaveInPlace`). Enviar não passa por aqui: a barra e a bandeja fecham na hora. */
+.attachment[data-closing] { animation: motion-pop-in var(--bt-motion-fast) var(--bt-spring-fast) paused, motion-shrink-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.attachments[data-closing] .attachments__tools { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.reply-bar[data-closing] { animation: motion-rise-in var(--bt-motion-fast) var(--bt-spring-fast) paused, motion-rise-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.reply-origin[data-closing],
+.selection-bar[data-closing] { animation: motion-rise-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.recording[data-closing] { animation: motion-rise-in var(--bt-motion-fast) var(--bt-spring-fast) paused, motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
 .empty { animation: motion-fade-in var(--bt-motion-fade) var(--bt-ease-out); }
 .reaction { transition: transform var(--bt-duration-fast) var(--bt-ease-out); }
 .reaction:active { transform: scale(.94); }

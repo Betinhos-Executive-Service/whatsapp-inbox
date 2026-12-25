@@ -62,7 +62,7 @@ await api("api/settings", { prefs: { uiStyle } });
 console.log(`Passada: ${passName}.`);
 
 // Sem os tratadores do Playwright: quem encerra é `abort`, depois de devolver o estilo.
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, handleSIGINT: false, handleSIGTERM: false });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"], handleSIGINT: false, handleSIGTERM: false });
 const results = [];
 let failed = 0;
 
@@ -115,6 +115,8 @@ function initScript(MOTION) {
     const el = a.effect?.target;
     if (!el || timing.iterations === Infinity || !(Number(timing.duration) > 1) || a.playState !== "running") return [];
     if (selector && !el.closest(selector)) return [];
+    // O medidor de volume da gravação acompanha o microfone o tempo todo: não é movimento de tela.
+    if (el.parentElement?.classList.contains("recording__meter")) return [];
     const props = [...new Set((a.effect.getKeyframes?.() ?? []).flatMap((k) => Object.keys(k)))].filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k));
     return [{ css: typeof CSSAnimation !== "undefined" && a instanceof CSSAnimation, transicao: typeof CSSTransition !== "undefined" && a instanceof CSSTransition, proprio: !!selector && el.matches(selector), el: `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}`, nome: a.animationName ?? a.transitionProperty ?? "script", props, ms: Math.round(Number(timing.duration)), fichas: window.__fichas(a) }];
   });
@@ -1260,7 +1262,7 @@ function confereCascata(check, nome, itens, ficha = "fast", de = { y: 4, escala:
   check(itens.every((x) => x && usa(x, ficha) && x.props.every((k) => k === "transform" || k === "opacity") && x.de.opacidade === 0 && Math.abs(x.de.y - de.y) < 0.5 && Math.abs(x.de.escala - de.escala) < 0.01), `${nome}: cada item com a ficha ${ficha}`, itens.find((x) => !(x && usa(x, ficha) && x.de.opacidade === 0 && Math.abs(x.de.y - de.y) < 0.5 && Math.abs(x.de.escala - de.escala) < 0.01)) ?? itens);
 }
 /** Saída quadro a quadro: escala só diminui, de 1 até no máximo .95 (encolhe de leve, sem quique). */
-async function saidaSemQuique(p, check, nome, sel, como) {
+async function saidaSemQuique(p, check, nome, sel, como, fim = 0.95) {
   await esperaAnims(p, sel);
   await p.evaluate((sel) => {
     window.__escalas = new Promise((done) => {
@@ -1277,7 +1279,7 @@ async function saidaSemQuique(p, check, nome, sel, como) {
   }, sel);
   await como();
   const escalas = await p.evaluate(() => window.__escalas);
-  check(escalas.length > 1 && escalas.every((v, i) => v >= 0.949 && v <= 1 && (i === 0 || v <= escalas[i - 1])), `${nome}: sai encolhendo até .95, sem passar do alvo`, escalas);
+  check(escalas.length > 1 && escalas.every((v, i) => v >= fim - 0.001 && v <= 1 && (i === 0 || v <= escalas[i - 1])), `${nome}: sai encolhendo até ${fim}, sem passar do alvo`, escalas);
 }
 /** Animações de entrada em curso dentro de `sel` (CSS, fora as transições). */
 const entrando = (p, sel) => p.evaluate((s) => [...document.querySelectorAll(s)].flatMap((el) => el.getAnimations()).filter((a) => a instanceof CSSAnimation && a.playState === "running").map((a) => ({ nome: a.animationName, atraso: a.effect.getTiming().delay, fichas: window.__fichas(a) })), sel);
@@ -1736,6 +1738,12 @@ const pilha = (p) => p.evaluate(() => [...document.querySelectorAll(".toast")].m
   const r = el.getBoundingClientRect();
   return { texto: el.querySelector("span").textContent.slice(0, 40), papel: el.getAttribute("role"), saindo: el.hasAttribute("data-closing"), y: +m.f.toFixed(1), escala: +m.a.toFixed(3), opacidade: +(+cs.opacity).toFixed(2), z: +cs.zIndex, topo: +r.top.toFixed(1), base: +r.bottom.toFixed(1), meio: +(r.x + r.width / 2).toFixed(1), x: +r.x.toFixed(1), direita: +r.right.toFixed(1), altura: el.offsetHeight, conteudo: Math.max(...[...el.children].map((c) => +getComputedStyle(c).opacity)) };
 }));
+/** Espera uma animação aparecer em `sel` (no máximo 500 ms) e mais um quadro: o React desenha a troca um
+ * instante depois do evento, e ler com espera fixa perdia a animação de vez em quando. */
+const surge = async (p, sel) => {
+  await p.waitForFunction((s) => window.__anims(s).length > 0, sel, { timeout: 500 }).catch(() => undefined);
+  await p.evaluate(() => new Promise((ok) => requestAnimationFrame(ok)));
+};
 /** Com animações reduzidas, a animação ou transição de .01 ms só anda quando o quadro sai (no Vidro, sem placa
  * de vídeo, leva mais de dois quadros): espera as de `sel` acabarem, no máximo 300 ms. Passou disso, o que
  * continuar parado na pose inicial é defeito. */
@@ -1818,7 +1826,6 @@ await scene(p, "14 avisos: pilha", async (check) => {
   await p.evaluate(() => window.__mark("terceiro aviso"));
   await p.locator(".message-row").last().locator(".bubble").click({ button: "right" });
   await p.getByRole("menuitem", { name: "Copiar", exact: true }).waitFor();
-  const quique = await vigiaQuique(p, ".toast[data-new]");
   await p.evaluate(() => {
     window.__chegada = new Promise((done) => {
       const t0 = performance.now();
@@ -1826,14 +1833,17 @@ await scene(p, "14 avisos: pilha", async (check) => {
         const el = document.querySelector(".toast[data-new]");
         if (document.querySelectorAll(".toast").length === 3 && el) {
           const a = el.getAnimations().find((x) => x.transitionProperty === "transform");
-          let de = null;
+          let de = null, pico = null;
           if (a) {
             const agora = a.currentTime;
             a.currentTime = 0;
             de = { y: new DOMMatrixReadOnly(getComputedStyle(el).transform).f, opacidade: +getComputedStyle(el).opacity };
+            // Quique lido na própria curva (adiantando o relógio da transição): não depende de quantos quadros a máquina dá.
+            pico = 0;
+            for (let t = 0; t < Number(a.effect.getComputedTiming().endTime); t += 8) { a.currentTime = t; pico = Math.max(pico, new DOMMatrixReadOnly(getComputedStyle(el).transform).f); }
             a.currentTime = agora;
           }
-          return done({ de, altura: el.offsetHeight, anims: window.__anims(".toasts") });
+          return done({ de, pico, altura: el.offsetHeight, anims: window.__anims(".toasts") });
         }
         if (performance.now() - t0 > 3000) return done(null);
         requestAnimationFrame(step);
@@ -1847,8 +1857,7 @@ await scene(p, "14 avisos: pilha", async (check) => {
   const doNovo = c?.anims.filter((x) => x.el === "div.toast" && x.props.includes("transform")) ?? [];
   check(doNovo.filter((x) => usa(x, "panel")).length === 1 && doNovo.filter((x) => usa(x, "move")).length === 2, "o novo entra com panel e os outros dois recuam com move", doNovo);
   check(c && soPose(c.anims), "só transform e opacity animando", c?.anims);
-  const q = await quique();
-  check(q.passou.y > 0.5, "a entrada passa do lugar e volta (quique)", q);
+  check(c?.pico > 0.5, "a entrada passa do lugar e volta (quique)", c?.pico);
   await assentaAvisos(p);
   const tres = await pilha(p);
   check(tres.length === 3 && emPilha(tres) && Math.abs(tres[0].topo - lugar) <= 1 && Math.abs(tres[0].meio - 640) <= 1, "o novo na frente no lugar de sempre; os de trás descem 9 px, encolhem e apagam por nível", tres);
@@ -2034,18 +2043,35 @@ await p.waitForSelector(".message-row");
 await esperaFicha(p, "bubble", 8);
 jid = (await p.evaluate(() => fetch("/api/chats").then((x) => x.json()))).find((c) => c.name.startsWith("Mariana")).jid;
 
+// Ângulo do ícone no primeiro quadro do giro (graus) e a escala ali: para a animação no instante 0 e solta.
+const primeiroQuadro = (p, sel) => p.evaluate((sel) => {
+  const a = document.querySelector(sel)?.getAnimations()[0];
+  if (!a) return null;
+  const era = a.currentTime;
+  a.pause();
+  a.currentTime = 0;
+  const estilo = getComputedStyle(a.effect.target);
+  const m = new DOMMatrixReadOnly(estilo.transform);
+  const quadro = { graus: Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI), escala: +Math.hypot(m.a, m.b).toFixed(2), opacidade: +estilo.opacity };
+  a.currentTime = era;
+  a.play();
+  return quadro;
+}, sel);
+const ENVIAR = ".composer button[type=submit]";
+
 await scene(p, "9 microinterações · enviar e microfone", async (check) => {
   const field = p.locator("textarea").first();
   check((await anims(p, ".composer")).length === 0, "conversa aberta: nada animando no campo de resposta");
   await p.evaluate(() => window.__mark("digitar a primeira letra"));
-  const quique = await vigiaQuique(p, ".composer button[type=submit]");
+  const quique = await vigiaQuique(p, ENVIAR);
   await field.pressSequentially("O");
-  await p.waitForTimeout(50);
+  const giro = await primeiroQuadro(p, `${ENVIAR} > svg`);
   const a = script(await anims(p, ".composer"));
-  check(a.some((x) => /^button/.test(x.el) && x.props.includes("transform")), "primeira letra: o botão Enviar entra com quique", a);
-  check(a.some((x) => /^button/.test(x.el) && usa(x, "detail")), "o botão Enviar usa a ficha detail", a);
+  check(a.some((x) => /^button/.test(x.el) && x.props.includes("transform") && usa(x, "detail")), "primeira letra: o botão Enviar entra com quique (ficha detail)", a);
+  check(a.some((x) => /^svg/.test(x.el) && x.props.includes("transform") && usa(x, "detail")), "o ícone do Enviar gira com a ficha detail", a);
+  check(giro && giro.graus === -90 && giro.escala === 0.5 && giro.opacidade === 0, "o ícone parte de -90°, escala .5 e invisível", giro);
   check(a.every((x) => x.props.every((k) => ALLOWED.includes(k))), "só transform, opacity, clip-path e filter", a);
-  check((await p.locator(".composer button[type=submit]").count()) === 1 && (await p.locator(".composer__mic").count()) === 0, "um botão só no fim (enviar no lugar do microfone)");
+  check((await p.locator(ENVIAR).count()) === 1 && (await p.locator(".composer__mic").count()) === 0, "um botão só no fim (enviar no lugar do microfone)");
   const q = await quique();
   check(q.passou.escala > 0.005, "o botão Enviar passa do tamanho final e volta", q);
   await esperaFicha(p, "detail");
@@ -2054,10 +2080,11 @@ await scene(p, "9 microinterações · enviar e microfone", async (check) => {
   check(script(await anims(p, ".composer")).length === 0, "continuar digitando não anima o botão de novo (sem piscar por tecla)");
   await p.evaluate(() => window.__mark("apagar tudo"));
   await field.fill("");
-  await p.waitForTimeout(40);
+  const volta = await primeiroQuadro(p, ".composer__mic > svg");
   const b = script(await anims(p, ".composer"));
-  check(b.some((x) => /^button/.test(x.el) && usa(x, "fade")), "campo vazio: o microfone volta com a ficha fade", b);
-  await esperaFicha(p, "fade");
+  check(b.length === 1 && /^svg/.test(b[0].el) && usa(b[0], "fast"), "campo vazio: só o ícone do microfone gira, com a ficha fast (sem quique no botão)", b);
+  check(volta && volta.graus === 90 && volta.escala === 0.5 && volta.opacidade === 0, "o microfone volta girando ao contrário (parte de +90°)", volta);
+  await esperaFicha(p, "fast");
   check((await anims(p, ".composer")).length === 0, "nenhuma animação sobrando");
 });
 
@@ -2068,13 +2095,13 @@ await scene(p, "9 microinterações · reação, favorita e fixada", async (chec
   await p.evaluate(() => window.__mark("reação nova"));
   const one = { ...m, reactions: [{ emoji: "👍", fromMe: false, name: "Mariana" }] };
   await update(p, one);
-  await p.waitForTimeout(60);
+  await surge(p, ".reactions");
   const a = script(await anims(p, ".reactions"));
   check(a.length === 1 && a[0].props.includes("transform") && usa(a[0], "detail"), "a reação nova quica", a);
   await esperaFicha(p, "detail");
   check((await anims(p, ".reactions")).length === 0, "reação: nenhuma animação sobrando");
   await update(p, { ...one, reactions: [...one.reactions, { emoji: "❤️", fromMe: true, name: "Você" }] });
-  await p.waitForTimeout(60);
+  await surge(p, ".reactions");
   const b = script(await anims(p, ".reactions"));
   check(b.length === 1, "segunda reação: só a nova quica, a que já estava fica parada", b);
   await esperaFicha(p, "detail");
@@ -2138,10 +2165,305 @@ await scene(p, "9 microinterações · aba, selo de conexão e anexo", async (ch
   await p.locator(".attachment button").last().click();
   await esperaFicha(p, "exit");
   check((await p.locator(".attachment").count()) === 0, "anexo tirado da bandeja (nada foi enviado)");
-  // Barra de gravação e telas vazias: só a regra (gravar exige microfone, que o roteiro não usa).
+  // Barra de gravação e telas vazias: aqui só a regra; a gravação de verdade é a cena 15.
   const rules = await p.evaluate(() => ["recording", "empty"].map((cls) => { const el = document.body.appendChild(Object.assign(document.createElement("div"), { className: cls })); const n = getComputedStyle(el).animationName; el.remove(); return n; }));
-  check(rules.every((n) => n === "motion-fade-in"), "barra de gravação e telas vazias entram com esmaecer", rules);
+  check(rules.join() === "motion-rise-in,motion-fade-in", "barra de gravação sobe e telas vazias esmaecem", rules);
 });
+
+// ---------- cena 15: campo de mensagem ----------
+// `openChat` espera a busca das mensagens, que não acontece para a conversa que já está aberta.
+const irPara = async (p, nome) => {
+  await p.locator(".chat-item", { hasText: nome }).first().click();
+  await p.locator(".chat-pane__name", { hasText: nome }).waitFor();
+  await p.waitForSelector(".message-row");
+};
+const arquivos = (n) => Array.from({ length: n }, (_, i) => ({ name: `foto-${i + 1}.png`, mimeType: "image/png", buffer: PNGS["IMG-PAISAGEM"] }));
+const anexar = (p, n) => p.locator(".composer input[type=file]").setInputFiles(arquivos(n));
+/** Animações de `sel` no quadro em que aparecem `n` deles (antes de o roteiro conseguir perguntar). Chame antes da ação. */
+const nasce = async (p, sel, n = 1) => {
+  await p.evaluate(({ sel, n }) => {
+    window.__nasce = new Promise((done) => {
+      const ler = () => {
+        const els = [...document.querySelectorAll(sel)];
+        if (els.length < n) return false;
+        done(els.map((el) => el.getAnimations().map((a) => ({ nome: a.animationName ?? "script", atraso: a.effect.getTiming().delay, props: window.__props(a), fichas: window.__fichas(a) }))[0] ?? null));
+        return true;
+      };
+      const observer = new MutationObserver(() => ler() && observer.disconnect());
+      observer.observe(document.body, { subtree: true, childList: true });
+      setTimeout(() => done(null), 8000);
+    });
+  }, { sel, n });
+  return () => p.evaluate(() => window.__nasce);
+};
+const soMovimento = (a) => a?.props.every((k) => k === "transform" || k === "opacity");
+const caixaDe = (p, sel) => p.locator(sel).evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+// Caixa de quem sai, no quadro em que ganha `data-closing` (sem o `transform` da saída).
+const caixaNaSaida = (p, sel) => p.evaluate((sel) => {
+  window.__caixa = new Promise((done) => {
+    const observer = new MutationObserver(() => {
+      const el = document.querySelector(`${sel}[data-closing]`);
+      if (!el) return;
+      observer.disconnect();
+      requestAnimationFrame(() => done({ x: el.offsetLeft + el.offsetParent.getBoundingClientRect().x + el.offsetParent.clientLeft, y: el.offsetTop + el.offsetParent.getBoundingClientRect().y + el.offsetParent.clientTop, w: el.offsetWidth, h: el.offsetHeight }));
+    });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-closing"] });
+    setTimeout(() => done(null), 3000);
+  });
+}, sel);
+const noMesmoLugar = (a, b, folga = 1.5) => !!a && !!b && near(a, b, folga);
+const campoLivre = (p) => p.evaluate(() => {
+  const t = document.querySelector("#composer-text");
+  const r = t?.getBoundingClientRect();
+  return !!r && r.width > 0 && !t.disabled && !t.closest("[inert]") && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === t;
+});
+// Pelo evento, não pelo ponteiro: a barra de ações que aparece no hover fica por cima de balão estreito.
+const menuDaUltima = (p) => p.locator(".message-row .bubble").last().evaluate((el) => {
+  const r = el.getBoundingClientRect();
+  el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.x + 8, clientY: r.y + 8 }));
+});
+const responder = async (p) => {
+  await menuDaUltima(p);
+  await p.getByRole("menuitem", { name: "Responder", exact: true }).click();
+};
+const selecionar = async (p) => {
+  await menuDaUltima(p);
+  await p.getByRole("menuitem", { name: "Selecionar mensagens" }).click();
+};
+const gravar = async (p) => {
+  await p.locator(".composer__mic").click();
+  await p.waitForSelector(".recording");
+};
+const semSobras = (p) => p.evaluate(() => document.querySelectorAll(".chat-pane [data-closing], .chat-pane [inert]").length);
+
+/** Sai "de onde está" uma barra que dá o lugar a outra: mesmo lugar, ficha exit, sem clique e sem salto. */
+async function confereBarra(p, check, nome, sel, como, folga) {
+  await esperaAnims(p, sel);
+  const antes = await caixaDe(p, sel);
+  await caixaNaSaida(p, sel);
+  let livre = null;
+  await exitChecks(p, check, nome, sel, async () => { await como(); livre = await campoLivre(p); });
+  const durante = await p.evaluate(() => window.__caixa);
+  check(noMesmoLugar(antes, durante, folga), `${nome}: sai do mesmo lugar onde estava`, { antes, durante });
+  check(livre === true, `${nome}: o campo já está de volta e recebe clique durante a saída`, livre);
+}
+
+await scene(p, "15 campo de mensagem: bandeja, gravação, resposta e seleção", async (check) => {
+  jid = await irPara(p, "Mariana");
+  await esperaFicha(p, "bubble", 8);
+  await esperaAnims(p, ".chat-pane");
+
+  // Bandeja: três de uma vez entram em cascata.
+  await p.evaluate(() => window.__mark("anexar três"));
+  const lidos = await nasce(p, ".attachment", 3);
+  await anexar(p, 3);
+  const entrada = await lidos();
+  check(entrada?.length === 3 && entrada.every((a) => a?.nome === "motion-pop-in" && usa(a, "fast") && soMovimento(a)), "três anexos: cada um com motion-pop-in e a ficha fast", entrada);
+  check(entrada?.map((a) => a?.atraso).join() === [0, 1, 2].map((i) => i * STAGGER.item).join(), `três anexos: cascata de ${STAGGER.item} ms`, entrada?.map((a) => a?.atraso));
+  await settle(p, ".attachments");
+  // Um que chega sozinho não espera a vez dos outros.
+  const um = await nasce(p, ".attachment", 4);
+  await anexar(p, 1);
+  const sozinho = await um();
+  check(sozinho?.[3]?.atraso === 0, "um anexo sozinho entra sem atraso", sozinho?.[3]);
+  await settle(p, ".attachments");
+
+  const tirar = (i) => p.locator(".attachment").nth(i).getByRole("button", { name: /^Remover/ }).click();
+  const marcar = (i) => p.locator(".attachment").nth(i).evaluate((el) => { el.dataset.t = "sai"; });
+  await marcar(1);
+  await saidaSemQuique(p, check, "anexo tirado", '.attachment[data-t="sai"]', () => tirar(1), 0.9);
+  check((await p.locator(".attachment").count()) === 3, "o anexo tirado some da bandeja");
+  await marcar(1);
+  await exitChecks(p, check, "anexo", '.attachment[data-t="sai"]', () => tirar(1));
+  // Tirar um enquanto outro entra: cada um no seu movimento.
+  const junto = await nasce(p, ".attachment:not([data-closing])", 2);
+  await tirar(0);
+  await anexar(p, 1);
+  await junto();
+  await esperaFicha(p, "fast");
+  check((await p.locator(".attachment").count()) === 2 && (await semSobras(p)) === 0, "tirar e anexar em seguida: ficam dois, sem sobra", await p.locator(".attachment").count());
+  await tirar(0);
+  await esperaFicha(p, "exit");
+  await exitChecks(p, check, "último anexo (a bandeja toda)", ".attachments", () => tirar(0));
+  check((await p.locator(".attachments").count()) === 0, "a bandeja vazia some");
+
+  // Resposta: entra, sai no X em 170 ms.
+  await p.evaluate(() => window.__mark("responder"));
+  const barra = await nasce(p, ".reply-bar");
+  await responder(p);
+  const r = await barra();
+  check(r?.[0]?.nome === "motion-rise-in" && usa(r[0], "fast") && soMovimento(r[0]), "barra de resposta: sobe com a ficha fast", r);
+  await settle(p, ".reply-bar");
+  await exitChecks(p, check, "barra de resposta (X)", ".reply-bar", () => p.getByRole("button", { name: "Cancelar resposta" }).click());
+  // Digitar durante a saída.
+  await responder(p);
+  await settle(p, ".reply-bar");
+  const durante = await p.evaluate(() => new Promise((done) => {
+    document.querySelector('[aria-label="Cancelar resposta"]').click();
+    requestAnimationFrame(() => {
+      const t = document.querySelector("#composer-text");
+      t.focus();
+      document.execCommand("insertText", false, "Já digitando");
+      requestAnimationFrame(() => done({ saindo: !!document.querySelector(".reply-bar[data-closing]"), texto: t.value }));
+    });
+  }));
+  check(durante.saindo && durante.texto === "Já digitando", "o campo aceita texto enquanto a barra sai", durante);
+  await p.locator("#composer-text").fill("");
+  await esperaFicha(p, "exit");
+
+  // Responder e enviar: a mensagem aparece na hora e a conversa não desce uma segunda vez.
+  await p.evaluate(() => window.__mark("responder e enviar"));
+  await responder(p);
+  await p.locator("#composer-text").fill("Resposta um");
+  await settle(p, ".composer");
+  const alturaBarra = (await caixaDe(p, ".reply-bar")).h;
+  const linhasAntes = await p.locator(".message-row").count();
+  await p.evaluate((n) => {
+    window.__envio = new Promise((done) => {
+      const t0 = performance.now();
+      const alturas = [];
+      let apareceu = null;
+      const step = () => {
+        const t = performance.now() - t0;
+        if (document.querySelectorAll(".message-row").length > n) {
+          apareceu ??= Math.round(t);
+          alturas.push(document.querySelector(".messages").clientHeight);
+        }
+        if (t < 800) return requestAnimationFrame(step);
+        done({ apareceu, alturas: [...new Set(alturas)], barra: document.querySelectorAll(".reply-bar").length });
+      };
+      requestAnimationFrame(step);
+    });
+  }, linhasAntes);
+  await p.locator("#composer-text").press("Enter");
+  const envio = await p.evaluate(() => window.__envio);
+  check(envio.apareceu !== null && envio.apareceu <= 100 + 2 * FRAME_MAX, "responder e enviar: a mensagem aparece na hora", envio);
+  check(envio.barra === 0 && Math.max(...envio.alturas) - Math.min(...envio.alturas) <= 2, "a barra fecha junto com o envio: a conversa não muda de altura uma segunda vez", { ...envio, alturaBarra });
+  await p.waitForTimeout(1800);
+  await responder(p);
+  await p.locator("#composer-text").fill("Duas");
+  const linhas2 = await p.locator(".message-row").count();
+  await p.locator("#composer-text").press("Enter");
+  await p.locator("#composer-text").fill("Segunda em seguida");
+  await p.locator("#composer-text").press("Enter");
+  await p.waitForTimeout(FRAME_MAX);
+  check((await p.locator(".message-row").count()) === linhas2 + 2, "duas mensagens seguidas com Enter: a segunda não espera a barra", await p.locator(".message-row").count());
+  await p.waitForTimeout(1800);
+
+  // Resposta e anexo abertos não passam para a outra conversa.
+  await responder(p);
+  await anexar(p, 2);
+  await p.waitForSelector(".attachment");
+  await irPara(p, "Carlos");
+  check((await p.locator(".reply-bar, .attachment").count()) === 0 && (await semSobras(p)) === 0, "trocar de conversa: nada fica preso na nova", await semSobras(p));
+  await irPara(p, "Mariana");
+  await p.waitForSelector(".attachment");
+  while (await p.locator(".attachment").count()) { await tirar(0); await esperaFicha(p, "exit"); }
+
+  // Seleção.
+  await p.evaluate(() => window.__mark("seleção"));
+  await esperaAnims(p, ".chat-pane");
+  const itens = await nasce(p, ".selection-bar > *");
+  await selecionar(p);
+  const sel = await itens();
+  check(sel?.length >= 3 && sel.every((a) => a?.nome === "motion-rise-in" && usa(a, "fast") && soMovimento(a)), "barra de seleção: o conteúdo sobe com a ficha fast", sel);
+  await settle(p, ".selection-bar");
+  const contagem = await p.locator(".selection-bar__count").textContent();
+  let naSaida = null;
+  await confereBarra(p, check, "barra de seleção", ".selection-bar", async () => {
+    await p.getByRole("button", { name: "Cancelar seleção" }).click();
+    naSaida = await p.evaluate(() => document.querySelector(".selection-bar__count")?.textContent);
+  });
+  check(naSaida === contagem, "a barra sai mostrando a contagem que mostrava", { contagem, naSaida });
+
+  // Gravação (microfone fingido pelo Chromium).
+  await p.evaluate(() => window.__mark("gravação"));
+  await esperaAnims(p, ".chat-pane");
+  const rec = await nasce(p, ".recording");
+  await gravar(p);
+  const g = await rec();
+  check(g?.[0]?.nome === "motion-rise-in" && usa(g[0], "fast") && soMovimento(g[0]), "barra de gravação: sobe com a ficha fast", g);
+  await p.waitForTimeout(1200);
+  await p.evaluate(() => window.__framesStart());
+  const tempo = await p.locator(".recording__time").textContent();
+  let tempoSaindo = null;
+  await confereBarra(p, check, "gravação descartada", ".recording", async () => {
+    await p.getByRole("button", { name: "Descartar gravação (Esc)" }).click();
+    tempoSaindo = await p.evaluate(() => document.querySelector(".recording__time")?.textContent);
+  });
+  check(tempo !== "0:00" && tempoSaindo === tempo, "a gravação esmaece mostrando o tempo que tinha", { tempo, tempoSaindo });
+  // Enviar o áudio.
+  await p.route("**/send-media", async (route) => {
+    const chats = await p.evaluate(() => fetch("/api/chats").then((x) => x.json()));
+    await route.fulfill({ json: chats.find((c) => c.jid === jid) });
+  });
+  await gravar(p);
+  await p.waitForTimeout(1200);
+  await p.evaluate(() => window.__framesStart());
+  // Enviando, o ícone do botão vira o indicador (2 px mais estreito) antes de a barra sair: folga de 3 px.
+  await confereBarra(p, check, "gravação enviada", ".recording", () => p.locator(".composer > .bt-button:last-child").click(), 3);
+  await p.unroute("**/send-media");
+
+  // Tela estreita.
+  const tela = p.viewportSize();
+  await p.setViewportSize({ width: 390, height: 800 });
+  await p.evaluate(() => window.__mark("tela estreita"));
+  await p.waitForTimeout(300);
+  await gravar(p);
+  await p.waitForTimeout(700);
+  await p.evaluate(() => window.__framesStart());
+  await confereBarra(p, check, "gravação em tela estreita", ".recording", () => p.getByRole("button", { name: "Descartar gravação (Esc)" }).click());
+  // Estreitar a janela deixa a conversa acima do fim: volta para lá antes de abrir o menu da última mensagem.
+  await p.locator(".messages").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await p.waitForTimeout(300);
+  await selecionar(p);
+  await settle(p, ".selection-bar");
+  await confereBarra(p, check, "seleção em tela estreita", ".selection-bar", () => p.getByRole("button", { name: "Cancelar seleção" }).click());
+  await p.setViewportSize(tela);
+  await p.waitForTimeout(300);
+  await swallowToast(p);
+}, { principal: true, info: true });
+
+// ---------- faixa de chamada: o servidor de teste não faz chamadas; a tela recebe os eventos fingidos ----------
+await scene(p, "15b faixa de chamada", async (check) => {
+  await p.route("**/api/calls", (r) => r.fulfill({ json: { supported: true, current: null, devices: [], device: null } }));
+  const descobriu = p.waitForResponse((r) => /\/api\/calls$/.test(r.url()));
+  await p.evaluate(() => window.dispatchEvent(new CustomEvent("inbox:agent-sync")));
+  await descobriu;
+  await p.waitForTimeout(100);
+  const base = { id: "C1", peer: "551199@s.whatsapp.net", chatJid: jid, name: "Mariana Souza", direction: "in", muted: false, startedAt: null, endReason: null };
+  const chamada = (patch) => p.evaluate((c) => window.dispatchEvent(new CustomEvent("inbox:call", { detail: c })), { ...base, ...patch });
+  const faixa = await nasce(p, ".call-bar");
+  await chamada({ state: "ringing" });
+  const f = await faixa();
+  check(f?.[0]?.nome === "motion-drop-in" && usa(f[0], "fast") && soMovimento(f[0]), "a faixa desce com a ficha fast", f);
+  await esperaFicha(p, "fast");
+  await chamada({ state: "active", startedAt: Date.now() });
+  await p.waitForTimeout(40);
+  const troca = await anims(p, ".call-bar");
+  check(troca.some((x) => /call-bar__text/.test(x.el) && usa(x, "fast")) && troca.some((x) => /call-bar__actions/.test(x.el) && usa(x, "fast")), "atender: o conteúdo troca com a ficha fast", troca);
+  check(!troca.some((x) => x.nome === "motion-drop-in"), "a faixa não entra de novo", troca);
+  await esperaFicha(p, "fast");
+  await p.evaluate(() => {
+    window.__faixa = new Promise((done) => {
+      let saiu = null;
+      const observer = new MutationObserver(() => {
+        const el = document.querySelector(".call-bar");
+        if (el?.matches(".call-bar--leaving")) saiu ??= performance.now();
+        if (!el) { observer.disconnect(); done(saiu === null ? null : Math.round(performance.now() - saiu)); }
+      });
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    });
+  });
+  await chamada({ state: "ended", endReason: "hangup" });
+  await p.waitForSelector(".call-bar--leaving", { timeout: 4000 });
+  const saindo = await anims(p, ".call-bar");
+  check(saindo.some((x) => x.transicao && x.proprio !== false && usa(x, "exit")), "a saída da faixa usa a ficha exit", saindo);
+  check(await p.locator(".call-bar").evaluate((el) => el.inert), "a faixa que sai não recebe clique");
+  const dur = await p.evaluate(() => window.__faixa);
+  check(dur !== null && saiuNaFicha(dur), "o fim da saída coincide com a remoção da faixa", dur);
+  await p.unroute("**/api/calls");
+}, { principal: true, info: true });
 
 // ---------- prints do meio do movimento (PRINTS=1) ----------
 if (process.env.PRINTS) {
@@ -2334,6 +2656,39 @@ for (const how of ["sistema", "app"]) {
       const out = await exitResult(p);
       check(out.gone !== null && out.gone <= 100 && out.anims === 0 && !out.closing, `${sel}: fecha na hora`, out);
     }
+  }, { principal: true });
+  await scene(p, `15 campo com animações reduzidas (${how})`, async (check) => {
+    await irPara(p, "Mariana");
+    await p.waitForTimeout(150);
+    const parado = async (nome, sel) => {
+      await p.waitForSelector(sel);
+      await esperaCurtas(p, sel);
+      const r = await p.evaluate((s) => ({ anims: window.__anims(s).length, invisiveis: [...document.querySelectorAll(`${s}, ${s} > *`)].filter((x) => getComputedStyle(x).opacity === "0").length }), sel);
+      check(r.anims === 0 && r.invisiveis === 0, `${nome}: aparece na hora`, r);
+    };
+    const some = async (nome, sel, como) => {
+      await watchExit(p, sel);
+      await como();
+      const out = await exitResult(p);
+      check(out.gone !== null && out.gone <= 100 && out.anims === 0 && !out.closing, `${nome}: sai na hora`, out);
+      check((await semSobras(p)) === 0, `${nome}: nada preso com data-closing ou inert`, await semSobras(p));
+    };
+    await anexar(p, 2);
+    await parado("bandeja", ".attachments");
+    const tirar = () => p.locator(".attachment button[aria-label^=Remover]").first().click();
+    await tirar();
+    await p.waitForTimeout(40);
+    check((await p.locator(".attachment").count()) === 1 && (await semSobras(p)) === 0, "anexo tirado some na hora", await p.locator(".attachment").count());
+    await some("último anexo", ".attachments", tirar);
+    await responder(p);
+    await parado("barra de resposta", ".reply-bar");
+    await some("barra de resposta", ".reply-bar", () => p.getByRole("button", { name: "Cancelar resposta" }).click());
+    await selecionar(p);
+    await parado("barra de seleção", ".selection-bar");
+    await some("barra de seleção", ".selection-bar", () => p.getByRole("button", { name: "Cancelar seleção" }).click());
+    await gravar(p);
+    await parado("barra de gravação", ".recording");
+    await some("barra de gravação", ".recording", () => p.getByRole("button", { name: "Descartar gravação (Esc)" }).click());
   }, { principal: true });
   await scene(p, `14 avisos com animações reduzidas (${how})`, async (check) => {
     await permiteCopiar(p);

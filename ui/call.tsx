@@ -4,6 +4,8 @@ import { ChevronDown, Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api.ts";
 import { Avatar } from "./avatar.tsx";
+import { exitAttrs } from "./exit.tsx";
+import { MOTION, motionOff, SWAP_IN, usePulse } from "./motion.ts";
 import {
   applyCallEvent, callName, canStartCall, ENDED_SHOW_MS, endReasonText, formatElapsed, QUICK_REJECT_MESSAGES,
   type Call, type CallDevice, type CallsInfo,
@@ -62,7 +64,8 @@ export function useCalls(): CallController {
     setError(null);
     setCall(next);
     if (next?.state === "ended") {
-      timers.current.push(setTimeout(() => setLeaving(true), ENDED_SHOW_MS - 200));
+      // A saída acaba junto com a remoção; sem animações a faixa fica inteira até sair.
+      if (!motionOff()) timers.current.push(setTimeout(() => setLeaving(true), ENDED_SHOW_MS - MOTION.exit.duration));
       timers.current.push(setTimeout(clearCall, ENDED_SHOW_MS));
     }
   }, []);
@@ -211,6 +214,24 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
   const callId = call?.id;
   useEffect(() => setMenu(false), [callId, call?.state]);
   if (!ctl.supported || !call) return null;
+  return <CallStrip ctl={ctl} call={call} busy={busy} error={error} menu={menu} setMenu={setMenu} closeMenu={closeMenu} onOpenChat={onOpenChat} />;
+}
+
+/** A faixa em si, montada só enquanto há chamada: aparecer não troca nada, só a mudança de estado. */
+function CallStrip({ ctl, call, busy, error, menu, setMenu, closeMenu, onOpenChat }: {
+  ctl: CallController;
+  call: Call;
+  busy: boolean;
+  error: string | null;
+  menu: boolean;
+  setMenu: (update: (v: boolean) => boolean) => void;
+  closeMenu: () => void;
+  onOpenChat: (jid: string) => void;
+}) {
+  // Tocando → em chamada → encerrada: o conteúdo troca no lugar, a faixa não entra de novo.
+  const who = usePulse<HTMLSpanElement>(call.state, SWAP_IN, MOTION.fast);
+  const text = usePulse<HTMLSpanElement>(call.state, SWAP_IN, MOTION.fast);
+  const actions = usePulse<HTMLSpanElement>(call.state, SWAP_IN, MOTION.fast);
 
   const label = callName(call);
   const incoming = call.state === "ringing";
@@ -222,11 +243,11 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
   );
 
   return (
-    <section className={`call-bar call-bar--${tone}${ctl.leaving ? " call-bar--leaving" : ""}`} role="region" aria-label="Chamada de voz" aria-live="polite">
-      <span className={`call-bar__who${incoming ? " call-bar__who--ring" : ""}`}>
+    <section className={`call-bar call-bar--${tone}${ctl.leaving ? " call-bar--leaving" : ""}`} role="region" aria-label="Chamada de voz" aria-live="polite" {...exitAttrs(ctl.leaving)}>
+      <span ref={who} className={`call-bar__who${incoming ? " call-bar__who--ring" : ""}`}>
         {incoming ? <Avatar jid={call.chatJid} name={label} className="call-bar__avatar" /> : <span className={`call-bar__dot${dialing ? " call-bar__dot--pulse" : ""}`} aria-hidden />}
       </span>
-      <span className="call-bar__text">
+      <span ref={text} className="call-bar__text">
         {incoming && <>{name} <span className="call-bar__muted">está ligando · chamada de voz</span></>}
         {call.state === "calling" && <>Chamando {name}…</>}
         {call.state === "connecting" && <>Conectando com {name}…</>}
@@ -235,7 +256,7 @@ export function CallBar({ ctl, onOpenChat }: { ctl: CallController; onOpenChat: 
       </span>
       {call.state === "active" && <Elapsed startedAt={call.startedAt} />}
       {error && <span className="call-bar__error" role="alert">{error}</span>}
-      <span className="call-bar__actions">
+      <span ref={actions} className="call-bar__actions">
         {incoming && (
           <>
             <button type="button" className="call-pill" disabled={busy} onClick={() => ctl.reject()}>Recusar</button>

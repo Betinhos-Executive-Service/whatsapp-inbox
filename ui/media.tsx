@@ -1,5 +1,5 @@
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Eye, FileText, LoaderCircle, Mic, Pause, Pencil, Play, RefreshCw, Reply, Sparkles, Sticker, Trash2, TriangleAlert, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { api, mediaUrl, type AudioSummary, type Message, type OutgoingMedia } from "./api.ts";
 import { mediaPreview } from "./media-preview.ts";
 import { desktop } from "./desktop.ts";
@@ -9,8 +9,8 @@ import { computeWaveform } from "./waveform.ts";
 import { ChatGallery } from "./gallery.tsx";
 import { ImageReady, ZoomableImage, type ZoomableImageHandle } from "./zoomable-image.tsx";
 import { useCrispSrcSet } from "./crisp-image.ts";
-import { animate, MOTION, motionOff, useExit } from "./motion.ts";
-import { useReturnFocus } from "./exit.tsx";
+import { animate, MOTION, motionOff, useExit, useLingerList } from "./motion.ts";
+import { exitAttrs, useClosing, useLeaveInPlace, useReturnFocus } from "./exit.tsx";
 import { messageBody } from "./conversation.tsx";
 import { Button, Select } from "./ds/index.ts";
 
@@ -1159,9 +1159,12 @@ export function AttachmentTray({
   viewOnce: boolean;
   onViewOnce: (on: boolean) => void;
 }) {
-  const eligible = items.some(canViewOnce);
+  // Anexo tirado fica na bandeja o tempo da saída.
+  const shown = useLingerList(items);
+  const closing = useClosing();
+  const eligible = shown.some((e) => canViewOnce(e.item));
   return (
-    <ul className="attachments" aria-label="Anexos a enviar">
+    <ul className="attachments" aria-label="Anexos a enviar" {...exitAttrs(closing)}>
       {eligible && (
         <li className="attachments__tools">
           <Button
@@ -1178,8 +1181,8 @@ export function AttachmentTray({
           </Button>
         </li>
       )}
-      {items.map((a) => (
-        <li key={a.id} className="attachment">
+      {shown.map(({ item: a, closing: leaving, batch }) => (
+        <li key={a.id} className="attachment" style={{ "--batch": batch } as CSSProperties} {...exitAttrs(leaving || closing)}>
           {a.preview ? (
             <img className={`attachment__thumb${a.sticker ? " attachment__thumb--sticker" : ""}`} src={a.preview} alt="" />
           ) : (
@@ -1460,7 +1463,13 @@ export function useRecorder(onError: (text: string) => void) {
 export type Recorder = ReturnType<typeof useRecorder>;
 
 export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Recorder; onTranscript: (text: string) => void; onError: (text: string) => void }) {
-  const { paused, devices, deviceId, preview, sample } = recorder;
+  const closing = useClosing();
+  // Ao sair o gravador já zerou: a barra esmaece mostrando o que mostrava.
+  const held = useRef(recorder);
+  if (!closing) held.current = recorder;
+  const { paused, devices, deviceId, preview, sample } = held.current;
+  const bar = useRef<HTMLDivElement>(null);
+  useLeaveInPlace(bar, closing);
   const toggle = useRef<HTMLButtonElement>(null);
   const meter = useRef<HTMLDivElement>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -1469,6 +1478,7 @@ export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Re
   useEffect(() => toggle.current?.focus(), [paused]);
   // Medidor desenhado direto no DOM (~15x/s); o React só re-renderiza quando muda o segundo ou o aviso.
   useEffect(() => {
+    if (closing) return;
     const levels: number[] = Array(LEVEL_BARS).fill(0);
     const tick = () => {
       const s = sample();
@@ -1484,7 +1494,7 @@ export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Re
     tick();
     const timer = window.setInterval(tick, 66);
     return () => window.clearInterval(timer);
-  }, [sample]);
+  }, [sample, closing]);
   const transcribe = async () => {
     setTranscribing(true);
     try {
@@ -1502,6 +1512,8 @@ export function RecordingBar({ recorder, onTranscript, onError }: { recorder: Re
   const current = devices.find((d) => d.deviceId === deviceId);
   return (
     <div
+      ref={bar}
+      {...exitAttrs(closing)}
       className={`recording${paused ? " recording--paused" : ""}`}
       role="group"
       aria-label="Gravação de mensagem de voz"
