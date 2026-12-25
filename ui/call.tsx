@@ -234,7 +234,7 @@ function CallStrip({ ctl, call, onOpenChat }: { ctl: CallController; call: Call;
   );
 
   return (
-    <section className={`call-bar call-bar--${tone}${ctl.leaving ? " call-bar--leaving" : ""}`} role="region" aria-label="Chamada de voz" aria-live="polite" {...exitAttrs(ctl.leaving)}>
+    <section className={`call-bar call-bar--${tone}`} role="region" aria-label="Chamada de voz" aria-live="polite" {...exitAttrs(ctl.leaving)}>
       <span ref={who} className={`call-bar__who${incoming ? " call-bar__who--ring" : ""}`}>
         {incoming ? <Avatar jid={call.chatJid} name={label} className="call-bar__avatar" /> : <span className={`call-bar__dot${dialing ? " call-bar__dot--pulse" : ""}`} aria-hidden />}
       </span>

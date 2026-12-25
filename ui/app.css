@@ -1953,7 +1953,7 @@ body:has(.app--call) .toast { top: auto; bottom: 0; transform-origin: 50% 0; }
 .call-bar--incoming { background-color: var(--bt-color-success-soft); color: var(--bt-color-text-primary); border-bottom-color: color-mix(in srgb, var(--bt-color-success) 28%, transparent); }
 .call-bar--live, .call-bar--ended { background-color: var(--bt-color-navy-900); color: var(--bt-color-white); }
 /* Saída mais curta que a entrada. */
-.call-bar--leaving { opacity: 0; transform: translateY(-4px); }
+.call-bar[data-closing] { opacity: 0; transform: translateY(-4px); }
 .call-bar__who { flex: 0 0 auto; display: grid; place-items: center; position: relative; }
 .call-bar__avatar.avatar { width: 30px; height: 30px; font-size: var(--bt-font-size-11); }
 .call-bar__who--ring::before, .call-bar__who--ring::after {
@@ -2040,7 +2040,7 @@ body:has(.app--call) .toast { top: auto; bottom: 0; transform-origin: 50% 0; }
   .call-bar__actions { margin-left: 0; width: 100%; flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .call-bar, .call-bar--leaving { animation: none; transform: none; }
+  .call-bar, .call-bar[data-closing] { animation: none; transform: none; }
   .call-bar__who--ring::before, .call-bar__who--ring::after, .call-bar__menu, .call-bar__dot--pulse::after, .call-pill__ring, .call-bar__error, .call-bar__timer { animation: none; }
   .call-pill, .call-icon-btn { transition: background-color var(--bt-duration-fast) ease, color var(--bt-duration-fast) ease, border-color var(--bt-duration-fast) ease, opacity var(--bt-duration-fast) ease; }
   .call-pill:active:not(:disabled), .call-icon-btn:active:not(:disabled) { transform: none; }
