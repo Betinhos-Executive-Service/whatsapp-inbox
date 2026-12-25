@@ -1,41 +1,129 @@
 /* Movimento do app: entradas, saídas e microinterações. Vale para os três estilos.
- * Regras: só `transform`, `opacity` e `clip-path` (tests/motion.test.ts confere); saída mais
- * curta que a entrada e sem quique; mola só em detalhes pequenos. "Reduzir animações" e
- * `prefers-reduced-motion` já zeram as durações em app.css e design-tokens.css; o que é feito
- * por script passa por `animate` de ui/motion.ts. */
+ * As fichas abaixo espelham `MOTION` e `STAGGER` de ui/motion.ts (tests/motion.test.ts confere).
+ * No `:root` fica a substituta para motor sem `linear()`: cubic-bezier no tempo percebido da mola.
+ * Dentro do `@supports`, a mola de verdade, que dura até assentar.
+ * Regras: só `transform`, `opacity`, `clip-path` e `filter`; saída mais curta que a entrada e sem
+ * quique. "Reduzir animações" e `prefers-reduced-motion` já zeram as durações em app.css e
+ * design-tokens.css; o que é feito por script passa por `animate` de ui/motion.ts. */
 :root {
-  --bt-motion-enter: 260ms;
-  --bt-motion-exit: 190ms;
-  --bt-motion-move: 320ms;
-  --bt-motion-spring: 450ms;
-  --bt-ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --bt-motion-fast: 220ms;
+  --bt-motion-panel: 360ms;
+  --bt-motion-move: 420ms;
+  --bt-motion-bubble: 440ms;
+  --bt-motion-detail: 460ms;
+  --bt-motion-exit: 170ms;
+  --bt-motion-fade: 170ms;
+  --bt-motion-stagger: 38ms;
+  --bt-motion-stagger-bubble: 45ms;
+  --bt-spring-fast: cubic-bezier(.34, 1.306, .64, 1);
+  --bt-spring-panel: cubic-bezier(.34, 1.408, .64, 1);
+  --bt-spring-move: cubic-bezier(.34, 1.374, .64, 1);
+  --bt-spring-bubble: cubic-bezier(.34, 1.646, .64, 1);
+  --bt-spring-detail: cubic-bezier(.34, 1.765, .64, 1);
 }
 @supports (animation-timing-function: linear(0, 1)) {
-  :root { --bt-ease-spring: linear(0, 0.33 8%, 0.7 17%, 0.98 27%, 1.09 36%, 1.07 46%, 1.01 60%, 0.995 75%, 1); }
+  :root {
+    --bt-motion-fast: 284ms;
+    --bt-spring-fast: linear(0,0.122,0.3542,0.5801,0.756,0.8754,0.9478,0.9868,1.0047,1.0106,1.0107,1.0084,1.0058,1.0036,1);
+    --bt-motion-panel: 448ms;
+    --bt-spring-panel: linear(0,0.0526,0.1748,0.3257,0.4787,0.6182,0.7363,0.8306,0.9019,0.9529,0.9872,1.0084,1.0199,1.0247,1.0251,1.023,1.0195,1.0155,1.0118,1.0084,1.0057,1.0035,1);
+    --bt-motion-move: 532ms;
+    --bt-spring-move: linear(0,0.0372,0.1273,0.2445,0.3708,0.494,0.6068,0.7052,0.7877,0.8545,0.9067,0.9461,0.9748,0.9946,1.0075,1.0151,1.0188,1.0199,1.0192,1.0175,1.0151,1.0126,1.0102,1.0079,1.0059,1.0043,1.0029,1);
+    --bt-motion-bubble: 692ms;
+    --bt-spring-bubble: linear(0,0.0354,0.1247,0.2462,0.3821,0.5192,0.6479,0.7621,0.8585,0.9358,0.9946,1.0364,1.0634,1.0782,1.0834,1.0815,1.0747,1.0649,1.0537,1.0422,1.0313,1.0215,1.0132,1.0064,1.0012,0.9975,0.995,0.9936,0.9931,0.9931,0.9936,0.9944,0.9953,0.9963,0.9972,1);
+    --bt-motion-detail: 836ms;
+    --bt-spring-detail: linear(0,0.0333,0.1194,0.2392,0.3763,0.5176,0.653,0.7754,0.8804,0.9659,1.0315,1.0781,1.1077,1.1228,1.1262,1.1207,1.109,1.0934,1.0759,1.0581,1.0412,1.026,1.0132,1.0028,0.9949,0.9894,0.986,0.9843,0.9841,0.9849,0.9865,0.9886,0.9908,0.993,0.9951,0.997,0.9986,0.9998,1.0008,1.0014,1.0018,1.002,1);
+  }
 }
 
 /* Quem está saindo não recebe clique nem foco: evita agir sobre algo que já fechou. */
 [data-closing] { pointer-events: none; }
+/* A cascata é por `animation-delay`, que "Reduzir animações" não zera: sem passo, ninguém espera. */
+:root[data-motion='reduced'] { --bt-motion-stagger: 0ms; }
+@media (prefers-reduced-motion: reduce) { :root { --bt-motion-stagger: 0ms; } }
 
-/* Peças reutilizadas pelas áreas abaixo. */
+/* Vocabulário único de keyframes: as áreas do app usam estes, sem repetir corpo. */
 @keyframes motion-fade-in { from { opacity: 0; } }
 @keyframes motion-fade-out { to { opacity: 0; } }
-@keyframes motion-rise-in { from { opacity: 0; transform: translateY(8px); } }
-@keyframes motion-pop-in { from { opacity: 0; transform: scale(.92); } }
-@keyframes motion-pop-out { to { opacity: 0; transform: scale(.96); } }
+/* Crescer no lugar (modal, painel, anexo) e crescer subindo (seletores, botão "ir ao fim"). */
+@keyframes motion-pop-in { from { opacity: 0; transform: scale(.95); } }
+@keyframes motion-pop-out { to { opacity: 0; transform: scale(.95); } }
+@keyframes motion-grow-in { from { opacity: 0; transform: translateY(4px) scale(.95); } }
+@keyframes motion-grow-out { to { opacity: 0; transform: translateY(4px) scale(.95); } }
+/* Menu que cresce do gatilho (a origem vem do script, `growFrom`) e os itens dele, que sobem. */
+@keyframes motion-menu-in { from { opacity: 0; transform: scale(var(--bt-menu-from, .8)); } }
+@keyframes motion-item-in { from { opacity: 0; transform: translateY(var(--bt-item-y, 4px)); } }
+/* Modal (de .86, 18 px abaixo) e painel grande, que viaja menos (Configurações). */
+@keyframes motion-panel-in { from { opacity: 0; transform: translateY(var(--bt-panel-y, 18px)) scale(var(--bt-panel-scale, .86)); } }
+/* Quique de detalhe pequeno, sem e com esmaecer. */
 @keyframes motion-bounce { from { transform: scale(.6); } }
+@keyframes motion-bounce-in { from { opacity: 0; transform: scale(.6); } }
+/* Deslocamentos: barras sobem, o popup de versão desce, painéis e gavetas vêm do lado. */
+@keyframes motion-rise-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes motion-rise-out { to { opacity: 0; transform: translateY(6px); } }
+/* Anexo que sai encolhe um pouco mais que um painel. */
+@keyframes motion-shrink-out { to { opacity: 0; transform: scale(.9); } }
+@keyframes motion-drop-in { from { opacity: 0; transform: translateY(-10px); } }
+@keyframes motion-peek-in { from { opacity: 0; transform: translateX(-4px); } }
+/* Gavetas e painéis laterais vêm do lado deles. */
+@keyframes motion-drawer-in { from { opacity: 0; transform: translateX(32px); } }
+@keyframes motion-drawer-out { to { opacity: 0; transform: translateX(32px); } }
+@keyframes motion-slide-in { from { transform: translateX(-100%); } }
+@keyframes motion-slide-out { to { transform: translateX(-100%); } }
 
 /* ===== Conversa ===== */
 /* Entrada e quique de balão, tique e subida das linhas são feitos por script (ui/motion.ts). */
-.messages__jump[data-closing] .jump-end { animation: motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
-.jump-end .count { animation: motion-bounce var(--bt-motion-spring) var(--bt-ease-spring); }
-.bubble { transform-origin: 0 100%; }
-.bubble--me { transform-origin: 100% 100%; }
+.messages__jump[data-closing] .jump-end { animation: motion-grow-in var(--bt-motion-fast) var(--bt-spring-fast) paused, motion-grow-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.jump-end .count { animation: motion-bounce var(--bt-motion-detail) var(--bt-spring-detail); }
+/* Na cascata de abertura quem se move é o conjunto balão + reações, a partir do mesmo canto do balão. */
+.bubble, .bubble-wrap { transform-origin: 0 100%; }
+.bubble--me, .message-row--me .bubble-wrap { transform-origin: 100% 100%; }
+
+/* ===== Menus e seletores ===== */
+/* Crescem do clique ou do botão que abriu. `.bt-menu__panel.ctx-menu` vence a entrada do Menu do DS. */
+.bt-menu__panel.ctx-menu,
+.emoji-picker,
+.reaction-picker,
+.reactors,
+.quick-menu.quick-menu--replies { animation: motion-menu-in var(--bt-motion-fast) var(--bt-spring-fast); }
+/* Painel grande viaja menos. */
+.emoji-picker { --bt-menu-from: .9; }
+/* Itens do menu em cascata só nos 4 primeiros (do 5º em diante entram com o 4º): usado dezenas de vezes por
+ * dia, o menu tem de estar legível em ~170 ms. Os emojis do seletor de reação vão até o 6º. Depois de trocar
+ * de painel (`data-swapped`) o conteúdo novo sobe junto; filtrada (`data-settled`), a lista não anima. */
+.ctx-menu > *,
+.quick-menu--replies:not([data-settled]) > li { animation: motion-item-in var(--bt-motion-fast) var(--bt-spring-fast) backwards; }
+.ctx-menu > .emoji-picker { animation: motion-item-in var(--bt-motion-fast) var(--bt-spring-fast); }
+.reaction-picker > * { animation: motion-bounce-in var(--bt-motion-detail) var(--bt-spring-detail) backwards; }
+:is(.ctx-menu:not([data-swapped]), .quick-menu--replies:not([data-settled]), .reaction-picker) > :nth-child(2) { animation-delay: var(--bt-motion-stagger); }
+:is(.ctx-menu:not([data-swapped]), .quick-menu--replies:not([data-settled]), .reaction-picker) > :nth-child(3) { animation-delay: calc(var(--bt-motion-stagger) * 2); }
+:is(.ctx-menu:not([data-swapped]), .quick-menu--replies:not([data-settled])) > :nth-child(n + 4) { animation-delay: calc(var(--bt-motion-stagger) * 3); }
+.reaction-picker > :nth-child(4) { animation-delay: calc(var(--bt-motion-stagger) * 3); }
+.reaction-picker > :nth-child(5) { animation-delay: calc(var(--bt-motion-stagger) * 4); }
+.reaction-picker > :nth-child(n + 6) { animation-delay: calc(var(--bt-motion-stagger) * 5); }
+
+/* ===== Contador que rola (ui/rolling-count.tsx) ===== */
+/* O selo recorta. Cada número ocupa a altura toda dele, então sair 100% é sair do recorte. */
+.rolling-count { position: relative; overflow: hidden; }
+.rolling-count__value { display: grid; place-items: center; height: 100%; }
+.rolling-count__value--old { position: absolute; inset: 0; }
 
 /* ===== Lista ===== */
 /* O deslize das linhas e o quique do contador são feitos por script (ui/motion.ts); a linha que
  * se move fica por cima das vizinhas só enquanto anima. */
 .chat-row[data-moving] { position: relative; z-index: 1; }
+
+/* ===== Destaque das abas (ui/tab-indicator.tsx) ===== */
+/* Fica atrás das abas, dentro do próprio `tablist`; o visual de "aba escolhida" é de cada estilo. Com ele
+ * no lugar, a aba escolhida deixa o fundo, a borda e a sombra para ele (`!important`: vale por cima das
+ * regras de cada estilo, tema e destaque sem repetir a lista delas). O anel de foco continua na aba. */
+:where(.segmented, .settings-tabs):has(> .tab-indicator) { position: relative; isolation: isolate; }
+.tab-indicator { display: none; position: absolute; z-index: -1; pointer-events: none; transform-origin: 0 0; }
+/* Camada de rótulos (opcional): por cima das abas, cada cópia no lugar medido da aba dela. */
+.tab-indicator__labels { display: none; position: absolute; top: 0; left: 0; z-index: 1; pointer-events: none; }
+.tab-indicator__labels > .segmented__item { position: absolute; margin: 0; min-height: 0; color: inherit; }
+[data-indicator] > [role='tab'][aria-selected='true'] { background-color: transparent !important; border-color: transparent !important; }
+[data-indicator] > [role='tab'][aria-selected='true']:not(:focus-visible) { box-shadow: none !important; }
 
 /* ===== Visualizador ===== */
 /* A imagem cresce da miniatura e volta para ela por script (ui/media.tsx, useViewerMotion). Para ela
@@ -44,9 +132,9 @@
 .viewer-shell[data-viewer-motion]::before { content: ""; position: absolute; inset: 0; z-index: -1; background-color: rgba(0, 18, 43, .94); pointer-events: none; }
 .viewer-shell[data-viewer-motion]::before,
 .viewer-shell[data-viewer-motion] > :not(.viewer-shell__stage),
-.viewer-shell[data-viewer-motion] :is(.viewer-shell__nav, .viewer-shell__status) { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out); }
+.viewer-shell[data-viewer-motion] :is(.viewer-shell__nav, .viewer-shell__status) { animation: motion-fade-in var(--bt-motion-fade) var(--bt-ease-out); }
 /* Botões de zoom aparecem depois que a imagem pousa (o recorte do voo os esconde até lá). */
-.viewer-shell[data-viewer-motion] .zoomable__controls { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out) var(--bt-motion-move) backwards; }
+.viewer-shell[data-viewer-motion] .zoomable__controls { animation: motion-fade-in var(--bt-motion-fade) var(--bt-ease-out) var(--bt-motion-move) backwards; }
 .viewer-shell[data-viewer-motion][data-closing]::before,
 .viewer-shell[data-viewer-motion][data-closing] > :not(.viewer-shell__stage),
 .viewer-shell[data-viewer-motion][data-closing] :is(.viewer-shell__nav, .viewer-shell__status, .zoomable__controls) { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
@@ -55,37 +143,103 @@
 :root[data-motion='reduced'] .viewer-shell[data-viewer-motion] .zoomable__controls { animation: none; }
 @media (prefers-reduced-motion: reduce) { .viewer-shell[data-viewer-motion] .zoomable__controls { animation: none; } }
 
+/* ===== Modais e painéis ===== */
+.notes { animation: motion-drawer-in var(--bt-motion-panel) var(--bt-spring-panel); }
+/* Conteúdo em cascata curta: cabeçalho, seções e rodapé, até o 6º bloco (os seguintes entram com ele).
+ * Lista dentro do painel entra como um bloco só; trocar de aba não refaz (os blocos continuam os mesmos).
+ * Janela aberta de dentro de um painel (`.modal`) não é bloco dele. */
+.modal__panel > *,
+.drawer__panel--settings > :not(.settings-layout),
+.settings-layout > *,
+.notes > .notes__header,
+.notes__body > :not(.modal),
+.contacts-panel > * { --bt-item-y: 8px; animation: motion-item-in var(--bt-motion-panel) var(--bt-spring-panel) backwards; }
+.modal__panel > :nth-child(2),
+.settings-layout > .settings-tabs,
+.notes__body > :nth-child(1),
+.contacts-panel > :nth-child(2) { animation-delay: var(--bt-motion-stagger); }
+.modal__panel > :nth-child(3),
+.settings-layout > .drawer__body,
+.notes__body > :nth-child(2),
+.contacts-panel > :nth-child(3) { animation-delay: calc(var(--bt-motion-stagger) * 2); }
+.modal__panel > :nth-child(4),
+.drawer__panel--settings > .drawer__footer,
+.notes__body > :nth-child(3) { animation-delay: calc(var(--bt-motion-stagger) * 3); }
+.modal__panel > :nth-child(5),
+.notes__body > :nth-child(4) { animation-delay: calc(var(--bt-motion-stagger) * 4); }
+.modal__panel > :nth-child(n + 6),
+.notes__body > :nth-child(n + 5) { animation-delay: calc(var(--bt-motion-stagger) * 5); }
+/* Busca do seletor de conversas (ui/forward.tsx): depois de filtrar (`data-settled`), lista e aviso de
+ * vazio trocam um pelo outro no lugar, sem refazer a entrada do bloco. */
+.modal__panel[data-settled] > :is(.forward-dialog__list, .forward-dialog__empty) { animation: none; }
+
 /* ===== Saídas ===== */
-/* Modais, gavetas, menus, seletor de emoji, painéis laterais e avisos fazem o inverso da entrada em
- * 190 ms (ui/exit.tsx e useExit mantêm o elemento na tela até acabar; `inert` tira clique, foco
- * e tecla). `forwards` segura o último quadro até o React desmontar. Estes seletores têm mais
+/* Modais, gavetas, menus, seletor de emoji e painéis laterais (ui/exit.tsx e useExit mantêm o elemento na
+ * tela até acabar; `inert` tira clique, foco e tecla). Fechar no meio da entrada volta de onde está: a
+ * entrada fica na lista, pausada no quadro em que estava, e a saída, sem `from`, parte do valor dela. Por
+ * isso cada seletor repete a entrada que o elemento tem; trocar a entrada lá em cima muda aqui junto.
+ * (Transição não serve: o Chromium não cria transição ao tirar a animação.) Estes seletores têm mais
  * especificidade que os do app.css, então valem nos três estilos sem regra por estilo. */
-@keyframes motion-drawer-out { to { opacity: 0; transform: translateX(24px); } }
-@keyframes motion-picker-out { to { opacity: 0; transform: translateY(4px) scale(.95); } }
-@keyframes motion-toast-out { to { opacity: 0; transform: translateY(-10px); } }
-@keyframes motion-side-in { from { opacity: 0; transform: translateX(8px); } }
-@keyframes motion-side-out { to { opacity: 0; transform: translateX(8px); } }
 .modal[data-closing] .modal__overlay,
-.drawer[data-closing] .drawer__overlay { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.drawer[data-closing] .drawer__overlay {
+  animation: motion-fade-in var(--bt-motion-fade) var(--bt-ease-out) paused, motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards;
+}
 .modal[data-closing] .modal__panel,
-.drawer[data-closing] .drawer__panel--settings { animation: motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
-.drawer[data-closing] .drawer__panel:not(.drawer__panel--settings) { animation: motion-drawer-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
-.bt-menu__panel[data-closing] { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
-.emoji-picker[data-closing] { animation: motion-picker-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
-/* O painel completo de emojis dentro do menu da mensagem não tem animação própria: sai com o menu. */
-.ctx-menu--emoji .emoji-picker[data-closing] { animation: none; }
-.notes { animation: motion-side-in var(--bt-motion-enter) var(--bt-ease-out); }
-.notes[data-closing] { animation: motion-side-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
-.toast[data-closing] { animation: motion-toast-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.drawer[data-closing] .drawer__panel--settings {
+  animation: motion-panel-in var(--bt-motion-panel) var(--bt-spring-panel) paused, motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards;
+}
+.drawer[data-closing] .drawer__panel:not(.drawer__panel--settings),
+.notes[data-closing] {
+  animation: motion-drawer-in var(--bt-motion-panel) var(--bt-spring-panel) paused, motion-drawer-out var(--bt-motion-exit) var(--bt-ease-out) forwards;
+}
+.bt-menu__panel.ctx-menu[data-closing],
+.emoji-picker[data-closing]:not(.ctx-menu .emoji-picker), /* o painel dentro do menu da mensagem sai com o menu */
+.reaction-picker[data-closing],
+.reactors[data-closing],
+.quick-menu.quick-menu--replies[data-closing] {
+  animation: motion-menu-in var(--bt-motion-fast) var(--bt-spring-fast) paused, motion-pop-out var(--bt-motion-exit) var(--bt-ease-out) forwards;
+}
+
+/* ===== Avisos em pilha (Toasts, ui/main.tsx) ===== */
+/* Transições, não keyframes: avisos em sequência partem de onde estão. O script grava a pose de cada um
+ * (`toastPoses`); `--toast-dir` vira -1 com a pilha no rodapé. Sem `@starting-style` o aviso aparece sem descer. */
+.toast {
+  transform-origin: 50% 100%; z-index: var(--toast-z, 0);
+  transform: translateY(calc(var(--toast-y, 0px) * var(--toast-dir, 1))) scale(var(--toast-scale, 1));
+  opacity: var(--toast-alpha, 1);
+  transition: transform var(--bt-motion-move) var(--bt-spring-move), opacity var(--bt-motion-fade) var(--bt-ease-out);
+}
+.toast[data-new] { transition: transform var(--bt-motion-panel) var(--bt-spring-panel), opacity var(--bt-motion-fade) var(--bt-ease-out); }
+.toasts[data-fast] > .toast { transition: transform var(--bt-motion-fast) var(--bt-spring-fast), opacity var(--bt-motion-fade) var(--bt-ease-out); }
+@starting-style {
+  .toast { transform: translateY(calc(-140% * var(--toast-dir, 1))); opacity: 0; }
+}
+.toast > :is(svg, span, .bt-button) { transition: opacity var(--bt-motion-fade) var(--bt-ease-out); }
+/* Quem sai sobe 12 px e esmaece, sem quique, por cima de quem toma o lugar. */
+.toasts > .toast[data-closing] {
+  z-index: calc(var(--toast-z, 0) + 1);
+  transform: translateY(calc((var(--toast-y, 0px) - 12px) * var(--toast-dir, 1))) scale(var(--toast-scale, 1));
+  opacity: 0;
+  transition: transform var(--bt-motion-exit) var(--bt-ease-out), opacity var(--bt-motion-exit) var(--bt-ease-out);
+}
 
 /* ===== Microinterações ===== */
 /* Troca enviar/microfone, reação, estrela, alfinete, aba das Configurações e selo de conexão são
  * feitos por script (usePulse em ui/motion.ts): só animam na troca, nunca ao abrir a tela. Aqui
  * fica o que anima ao aparecer. */
-.attachment { animation: motion-pop-in var(--bt-motion-enter) var(--bt-ease-out); }
-.recording { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out); }
-.empty { animation: motion-fade-in var(--bt-motion-enter) var(--bt-ease-out); }
+/* Vários anexos de uma vez (colar, soltar) chegam em cascata até o 4º; `--batch` é o lugar na leva. */
+.attachment { animation: motion-pop-in var(--bt-motion-fast) var(--bt-spring-fast) backwards; animation-delay: calc(var(--bt-motion-stagger) * var(--batch, 0)); }
+.recording { animation: motion-rise-in var(--bt-motion-fast) var(--bt-spring-fast); }
+/* Saídas do campo de mensagem, no sentido inverso da entrada; a gravação e a seleção saem por cima de quem
+ * volta (`useLeaveInPlace`). Enviar não passa por aqui: a barra e a bandeja fecham na hora. */
+.attachment[data-closing] { animation: motion-pop-in var(--bt-motion-fast) var(--bt-spring-fast) paused, motion-shrink-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.attachments[data-closing] .attachments__tools { animation: motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.reply-bar[data-closing] { animation: motion-rise-in var(--bt-motion-fast) var(--bt-spring-fast) paused, motion-rise-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.reply-origin[data-closing],
+.selection-bar[data-closing] { animation: motion-rise-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.recording[data-closing] { animation: motion-rise-in var(--bt-motion-fast) var(--bt-spring-fast) paused, motion-fade-out var(--bt-motion-exit) var(--bt-ease-out) forwards; }
+.empty { animation: motion-fade-in var(--bt-motion-fade) var(--bt-ease-out); }
 .reaction { transition: transform var(--bt-duration-fast) var(--bt-ease-out); }
 .reaction:active { transform: scale(.94); }
 /* Marcar a mensagem: o visto entra com quique; desmarcar some seco (regra de app.css). */
-.message-check__input:checked + .message-check__box svg { transition-duration: var(--bt-duration-fast), var(--bt-motion-spring); transition-timing-function: var(--bt-ease-out), var(--bt-ease-spring); }
+.message-check__input:checked + .message-check__box svg { transition-duration: var(--bt-motion-fade), var(--bt-motion-detail); transition-timing-function: var(--bt-ease-out), var(--bt-spring-detail); }
