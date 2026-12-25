@@ -4,13 +4,13 @@
 - Pronto quando: cada tema tem PR com CI verde e prints com dado fictício, e o que depende de WhatsApp real é testado no app instalado. Desde 25/12 o teste fica com o Claude (sessão local no PC); o Renan usa no merge final.
 - Fora do escopo: chamada em grupo e link de chamada, canais, mensagens interativas, GIF e figurinhas, conversas favoritas, arquivo cifrado, ajustes de privacidade, proxy, macOS, app Electron, ferramentas novas no MCP.
 - Nível: 2 (várias telas, protocolo, áudio e vídeo; não cabe numa sessão)
-- Etapa: 6 de 7 Revisar e verificar (tarefas 1, 2, 3, 5 e 6); 5 de 7 Construir para trancar conversa e vídeo (em construção)
-- Próximo passo: montar a branch de integração (`claude/integracao-funcoes-zeus`) com os PRs prontos; revisar o trancar conversa; construir o vídeo em cima da integração · com Claude
-- Branch e PR: Grupos e docs `claude/focused-gates-9akqjx` #205 · conectar por número `claude/conectar-por-numero` #206 · bloqueio `claude/bloqueio-do-app` #207 · Ligações `claude/ligacoes` #209 · trancar conversa `claude/trancar-conversa` (em cima do bloqueio, sem PR ainda) · correção do roteiro de animações `claude/roteiro-animacoes-gravacao` #210 · código do ensaio do vídeo em `claude/video-ensaio` (descartável, sem PR)
+- Etapa: 6 de 7 Revisar e verificar (Grupos, conectar por número, bloqueio, Ligações e trancar conversa); 5 de 7 Construir para o vídeo (fatia 1 de 6 feita)
+- Próximo passo: fatias 2 a 6 do vídeo na `claude/video`; depois a `claude/video` entra na integração (#211) e o Renan usa o app do PR único antes do merge · com Claude
+- Branch e PR: **integração `claude/integracao-funcoes-zeus` #211 (é o PR do merge final)** · Grupos e docs `claude/focused-gates-9akqjx` #205 · conectar por número `claude/conectar-por-numero` #206 · bloqueio `claude/bloqueio-do-app` #207 · Ligações `claude/ligacoes` #209 · roteiro de animações `claude/roteiro-animacoes-gravacao` #210 · trancar conversa `claude/trancar-conversa` #213 (em cima do bloqueio) · vídeo `claude/video` #212 (em cima da integração) · código do ensaio do vídeo em `claude/video-ensaio` (descartável, sem PR)
 - Protótipo: aprovado, variação C (painel ao lado da conversa, com Ampliar) em `prototipo/video-variantes.html?variant=C`; demais telas seguem o `DESIGN.md`, sem protótipo
 - Go: 25/12/2026 00:18 · Renan (card): tudo, na ordem do plano; um PR por tema em branches `claude/<tema>` saindo da `main`; sem merge sem o ok dele
 - PROD: ainda não
-- Atualizado: 25/12/2026 12:40
+- Atualizado: 25/12/2026 17:40
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -40,6 +40,18 @@
 | 25/12/2026 | Toda branch recebe a `main` antes do merge final | A `main` ganhou o sistema de movimento (v0.0.214): deu conflito em Ligações e no bloqueio, e um teste novo pegou um tempo de animação solto no conectar por número | Claude |
 | 25/12/2026 | Ensaio do vídeo: cabe no webview, com codec e câmera nativos em Rust e quadros por WebSocket local; veredito e plano em `ensaio-video.md` | Medido na VM; nada provado contra celular nem no WebView2 | Claude (ensaio) |
 | 25/12/2026 | Sem troca de biblioteca: `whatsapp-rust` 0.8.0 já tem convite, permissões, pareamento por código e vídeo | Conferido no código da crate | Claude |
+| 25/12/2026 | A tranca mora numa tabela própria (`locked_chats`), fora de `chats` | Apagar a conversa ou zerar o app não pode destrancar; a pessoa escrevendo de novo nasce trancada | Claude (assumido) |
+| 25/12/2026 | Para o MCP, trancada responde exatamente como conversa que não existe; pelo número de telefone, como número sem WhatsApp; perfil pelo MCP só de quem tem conversa visível | Qualquer diferença de resposta revela a tranca a quem tem o token | Claude (assumido) |
+| 25/12/2026 | Aceitos nas trancadas (README, "Limites conhecidos"): contato trancado aparece como participante de grupo; LID sem par aparece destrancado até o par chegar; chamada tocando de trancada responde ocupado; totais de gasto com IA contam a trancada; logs e arquivo de foto em disco citam o número | Mesma classe do banco sem cifra: é tranca de tela | Claude (assumido) |
+| 25/12/2026 | Trocar o código das trancadas fica fora; fechar para a bandeja fecha a pasta | Trocar é o mesmo caminho de quem esqueceu (apagar `chat-lock.json`) | Claude (assumido) |
+| 25/12/2026 | Ligação de conversa trancada sai da aba Ligações mesmo com a pasta aberta (L3) | "Fora de tudo"; a ligação continua dentro da conversa | Claude (assumido) |
+| 25/12/2026 | Segurança (trancadas): revisado em duas passadas; 1ª: 9 achados corrigidos (3 altos); 2ª: os 3 altos fechados e 9 achados novos (2 médios: API com token distinguia trancada de inexistente; troca de número destrancava), 8 corrigidos e 1 aceito (totais de gasto com IA). Total: 17 corrigidos | Revisor independente com prova executada; os roteiros dele passaram de 9 respostas diferentes para 0 | Claude |
+| 25/12/2026 | Vídeo, fatia 1: depois de uma perda a imagem fica parada até o quadro-chave (o Zeus volta a mostrar a imagem danificada após 1 s) | Sem blocos borrados (V6); se o celular não responder ao pedido, a imagem não volta: observar na primeira chamada real | Claude (assumido) |
+| 25/12/2026 | Segurança (vídeo, fatia 1): revisado, 1 achado alto e 3 baixos corrigidos | Imagem malformada de quem liga derrubava o app (divisão por zero); teste que falha sem a correção | Claude |
+| 25/12/2026 | Vídeo, fatia 2 (painel ao lado): revisão independente achou 6 pontos (2 médios, 4 baixos); 5 corrigidos. Sem superfície nova de segurança (só consome a rota da fatia 1) | Conversa coberta pelo painel era marcada como lida; pedir a conversa não tirava o painel da frente | Claude |
+| 25/12/2026 | Vídeo, fatia 3 (câmera): só o app desktop liga a câmera real; uma prévia por vez no app inteiro; a prévia para em 2 minutos, no bloqueio e com a janela escondida; a seguinte espera até 2 s a anterior soltar a câmera | A câmera não fica ligada sem ninguém ver; "Parar" e "Testar" em seguida não dá erro | Claude (assumido) |
+| 25/12/2026 | PR do vídeo (#212) com base `main`, em rascunho, só para rodar o CI completo; o merge é pelo #211 | `pr.yml` só roda em PR com base `main`; o codec precisava compilar no Windows (passou) | Claude |
+| 25/12/2026 | Roteiro de animações: imagem que demora abre sem voo (plano B do app) e a cena 7 abre de novo; prazo de tempo real medido com o navegador parado (quadro acima de 100 ms) é só relatado | Falhou no #206 e no #212 com o runner travado no clique; não é defeito do app. Correção no #210 | Claude |
 
 ## Tarefas e provas
 Modelo Sonnet salvo indicação; Opus em segurança (bloqueio, trancadas) e tempo real (vídeo). Cada tarefa de tela carrega `emil-design-eng` antes da primeira edição de UI.
@@ -49,10 +61,10 @@ Modelo Sonnet salvo indicação; Opus em segurança (bloqueio, trancadas) e temp
 | 1 | PR Grupos: `invite_link` e `set_group_setting` no `WaClient`, rotas, seção no perfil do grupo (tela: emil-design-eng), fake-api e testes | — | G1–G5 | Sonnet |25/12/2026: código, testes e prints no #205; falta grupo real |
 | 2 | PR Conectar por número: pedido de código no `inbox-wa`, rota, caminho novo na tela de conexão e em Contas (tela: emil-design-eng), testes | — | P1–P4 | Sonnet | 25/12/2026: código, testes e prints no #206; falta parear com celular real |
 | 3 | PR Bloqueio do app: verificador no servidor, rotas `lock`, tela de bloqueio, bloqueio automático, atalho, aviso sem conteúdo (tela: emil-design-eng) | — | B1–B5 | Opus | 25/12/2026: código, testes e prints no #207; sem "Esqueci a senha"; atalho e senha provados no app instalado pelo CI (Windows); falta o aviso real do Windows |
-| 4 | PR Trancar conversa: `chats.locked`, filtro em toda leitura de `chats`, pasta Trancadas, MCP e IA de fora (tela: emil-design-eng) | 3 | T1–T6 | Opus | 25/12/2026: em construção na branch `claude/trancar-conversa` |
-| 5 | PR Ligações: aba com histórico e filtro Perdidas (tela: emil-design-eng) | 4 (só L3) | L1–L3 | Sonnet | 25/12/2026: no #209; L3 fica para depois do tema 4 |
+| 4 | PR Trancar conversa: tabela `locked_chats`, filtro em toda consulta que atravessa conversas, portão por JID, pasta Trancadas, MCP e IA de fora (tela: emil-design-eng) | 3 | T1–T6 | Opus | 25/12/2026: código, testes, roteiro e prints no #213; duas revisões de segurança; falta WhatsApp real |
+| 5 | PR Ligações: aba com histórico e filtro Perdidas (tela: emil-design-eng) | 4 (só L3) | L1–L3 | Sonnet | 25/12/2026: no #209; L3 feito na integração (#211) |
 | 6 | Mesmo PR de Ligações: apertar para falar (preferência, tecla, microfone fechado, indicador na faixa) | — | L4–L5 | Sonnet | 25/12/2026: no #209; falta chamada real |
-| 7 | (substituída em 25/12 pelas 6 fatias do `ensaio-video.md` §7, que valem para as tarefas 7 a 10) PR Vídeo 1: oferta e aceite com vídeo no `inbox-wa`, `openh264` para codificar e decodificar, controle de banda e de perda portados do Zeus, registro no chat | 12 | V1, V2, V6, V7 | Opus | — |
+| 7 | (substituída em 25/12 pelas 6 fatias do `ensaio-video.md` §7, que valem para as tarefas 7 a 10) PR Vídeo 1: oferta e aceite com vídeo no `inbox-wa`, `openh264` para codificar e decodificar, controle de banda e de perda portados do Zeus, registro no chat | 12 | V1, V2, V6, V7 | Opus | 25/12/2026: fatias 1 (receber) e 2 (painel) no #212; fatia 3 (câmera) em revisão; fatias 4 a 6 a fazer |
 | 8 | PR Vídeo 1: câmera por sistema (Windows e Linux), escolha e teste em Configurações | 7 | V4, V8 | Opus | — |
 | 9 | PR Vídeo 2: painel de vídeo ao lado da conversa e modo Ampliar (variação C), quadros do servidor para a interface (tela: emil-design-eng) | 7, 8 | V1–V3 | Sonnet | — |
 | 10 | PR Vídeo 3: janela flutuante sempre no topo | 9 | V5 | Sonnet | — |
@@ -71,6 +83,8 @@ Modelo Sonnet salvo indicação; Opus em segurança (bloqueio, trancadas) e temp
 - Conectar por número, abertos de baixo impacto: "Gerar outro" logo depois de digitar o código no celular pode abortar o pareamento; com duas janelas, uma fica com o código antigo; depois de "Voltar ao QR" em rede lenta, "Já estou gerando" por até 30 s.
 - Ligações, abertos de baixo impacto: recarregar no meio da chamada volta com o Mudo ligado; Ctrl ou Shift como tecla de falar abre o microfone em atalhos; ligação que chega durante a primeira carga do painel pode só aparecer na próxima atualização.
 - Roteiro de animações: falhou uma vez no #206 (saída das Notas medida em 1,2 s num runner lento; passou no re-run) e, já com a `main` nova, no #205 e no #206 na "gravação enviada" (corrida do roteiro; correção no #210). No #209 a falha era do próprio PR (escuta de foco na raiz do app) e foi corrigida lá.
+- Vídeo, aberto de baixo impacto (não confirmado): a resposta atrasada do botão Mudo pode apagar o aviso "câmera desligada" do contato até o próximo evento da chamada.
+- Câmera: se o driver travar na leitura sem devolver erro, a câmera fica ligada e a prévia seguinte é recusada até reiniciar o app (não há como interromper a leitura).
 - Skill de layout `ui-ux-pro-max` e MCP de referências não existem na VM cloud; referências usadas: tela de chamada do Zeus e a faixa de voz do próprio Inbox.
 
 ## Retro
