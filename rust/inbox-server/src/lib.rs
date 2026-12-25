@@ -251,11 +251,76 @@ mod tests {
         assert!(stopped.is_ok(), "a parada ficou presa no SSE aberto");
     }
 
+    /// Anexo que o navegador abriria como página roda script com acesso à API local: HTML, SVG e XML só saem como
+    /// download, na mensagem e no rascunho pendente. Mídia, PDF e texto continuam abrindo no visualizador.
+    #[tokio::test]
+    async fn anexo_que_roda_script_so_baixa() {
+        use inbox_core::inputs::{IncomingMessage, PendingDraftIn, PendingDraftMedia};
+        let dir = std::env::temp_dir().join(format!("inbox-anexo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = Config { port: 0, data_dir: dir.clone(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: None, chat_lock: None };
+        let running = start(cfg).await.unwrap();
+        let (jid, url_jid) = ("5511900000000@s.whatsapp.net", "5511900000000%40s.whatsapp.net");
+        let cache = app::data_media_dir(&dir);
+        std::fs::create_dir_all(&cache).unwrap();
+        // id, tipo declarado por quem enviou, tipo devolvido, abre no navegador
+        let cases = [
+            ("h", "text/html", "text/html", false),
+            ("H", " Text/HTML ; charset=utf-8", "text/html", false),
+            ("s", "image/svg+xml", "image/svg+xml", false),
+            ("q", "image/x+xml", "image/x+xml", false),
+            ("x", "application/xhtml+xml", "application/xhtml+xml", false),
+            ("m", "text/xml", "text/xml", false),
+            ("d", "application/msword", "application/msword", false),
+            // O Chromium lê a lista separada por vírgula e fica com o último tipo; com espaço, lê só o começo.
+            ("c", "image/png, text/html", "application/octet-stream", false),
+            ("e", "image/svg+xml x", "application/octet-stream", false),
+            ("u", "image/é", "application/octet-stream", false),
+            ("k", "image/png;,text/html", "image/png", true),
+            ("j", "application/pdf;,text/html", "application/pdf", true),
+            ("p", "application/pdf", "application/pdf", true),
+            ("i", "image/png", "image/png", true),
+            ("v", "video/mp4", "video/mp4", true),
+            ("a", "audio/ogg; codecs=opus", "audio/ogg", true),
+            ("t", "text/plain", "text/plain", true),
+        ];
+        for (id, mimetype, served, inline) in cases {
+            let media = serde_json::json!({ "type": "document", "mediaKey": "k", "mimetype": mimetype, "fileName": "anexo" });
+            let message = IncomingMessage { chat_jid: jid.into(), id: id.into(), at: 1, kind: "document".into(), raw_jid: jid.into(), media: Some(media.to_string()), ..Default::default() };
+            running.state.store.add_message(&message, false).unwrap();
+            std::fs::write(media::media_file(&cache, jid, id, mimetype), "<script>alert(1)</script>").unwrap();
+            let draft = PendingDraftIn { text: String::new(), quoted_id: None, media: Some(PendingDraftMedia { body: b"<script>alert(1)</script>".to_vec(), mimetype: mimetype.into(), file_name: "anexo".into() }), source: "teste".into() };
+            running.state.store.set_pending_draft(jid, &draft, Some(1)).unwrap();
+            let media = format!("/api/media/{url_jid}/{id}");
+            let how = if inline { "inline" } else { "attachment" };
+            // O pedido parcial é o do vídeo e do áudio: leva os mesmos cabeçalhos.
+            for (path, range) in [(media.clone(), ""), (media.clone(), "Range: bytes=0-3\r\n"), (format!("{media}/anexo.pdf"), ""), (format!("/api/chats/{url_jid}/pending-draft/media"), "")] {
+                let head = raw(running.port, "GET", &path, range).await.split("\r\n\r\n").next().unwrap_or_default().to_lowercase() + "\r\n";
+                assert!(head.starts_with(if range.is_empty() { "http/1.1 200" } else { "http/1.1 206" }), "{mimetype} em {path}: {head}");
+                assert!(head.contains(&format!("\r\ncontent-type: {served}\r\n")), "{mimetype} em {path}: {head}");
+                assert!(head.contains(&format!("\r\ncontent-disposition: {how}; filename*=utf-8''anexo")), "{mimetype} em {path}: {head}");
+                assert_eq!(head.contains("content-security-policy: sandbox"), served != "application/pdf", "{mimetype} em {path}: {head}");
+                assert!(head.contains("x-content-type-options: nosniff"), "{mimetype} em {path}: {head}");
+            }
+            let download = raw(running.port, "GET", &format!("{media}?download=2"), "").await.to_lowercase();
+            assert!(download.contains("content-disposition: attachment"), "{mimetype} com download: {download}");
+        }
+        running.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Pedido HTTP/1.1 cru (o servidor não tem cliente HTTP nas dependências): devolve status e corpo.
     async fn call(port: u16, method: &str, path: &str) -> (u16, String) {
+        let text = raw(port, method, path, "").await;
+        let status = text.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+        (status, text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default())
+    }
+
+    /// A resposta inteira, com a linha de status e os cabeçalhos.
+    async fn raw(port: u16, method: &str, path: &str, extra: &str) -> String {
         let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let body = if method == "GET" { "" } else { "{}" };
-        let req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        let req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{body}", body.len());
         s.write_all(req.as_bytes()).await.unwrap();
         let mut raw = Vec::new();
         if path == "/api/events" {
@@ -266,9 +331,7 @@ mod tests {
         } else {
             tokio::time::timeout(Duration::from_secs(20), s.read_to_end(&mut raw)).await.expect("rota demorou demais").unwrap();
         }
-        let text = String::from_utf8_lossy(&raw).into_owned();
-        let status = text.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
-        (status, text.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default())
+        String::from_utf8_lossy(&raw).into_owned()
     }
 
     /// Trava de paridade: as rotas e as chaves de topo do `/api/state` de `tests/api-contract.json` (o mesmo

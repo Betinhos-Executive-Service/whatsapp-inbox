@@ -52,6 +52,7 @@
 | 25/12/2026 | Vídeo, fatia 3 (câmera): só o app desktop liga a câmera real; uma prévia por vez no app inteiro; a prévia para em 2 minutos, no bloqueio e com a janela escondida; a seguinte espera até 2 s a anterior soltar a câmera | A câmera não fica ligada sem ninguém ver; "Parar" e "Testar" em seguida não dá erro | Claude (assumido) |
 | 25/12/2026 | PR do vídeo (#212) com base `main`, em rascunho, só para rodar o CI completo; o merge é pelo #211 | `pr.yml` só roda em PR com base `main`; o codec precisava compilar no Windows (passou) | Claude |
 | 25/12/2026 | Roteiro de animações: imagem que demora abre sem voo (plano B do app) e a cena 7 abre de novo; prazo de tempo real medido com o navegador parado (quadro acima de 100 ms) é só relatado | Falhou no #206 e no #212 com o runner travado no clique; não é defeito do app. Correção no #210 | Claude |
+| 25/12/2026 | Segurança (anexo recebido; o defeito já estava na `main` publicada): anexo HTML ou SVG abria como página na origem do app e o script dele lia a API local. Corrigido no #214 e trazido para cá. Revisado: 4 achados, 2 altos e 1 baixo corrigidos, 1 baixo aceito | Só abre no navegador mídia, PDF e texto puro; o tipo devolvido nunca repete o texto de quem enviou (o Chromium lê `image/png, text/html` como HTML). Aceito: o cache de quem já abriu o anexo malicioso antes da correção | Claude |
 
 ## Tarefas e provas
 Modelo Sonnet salvo indicação; Opus em segurança (bloqueio, trancadas) e tempo real (vídeo). Cada tarefa de tela carrega `emil-design-eng` antes da primeira edição de UI.
@@ -85,6 +86,8 @@ Modelo Sonnet salvo indicação; Opus em segurança (bloqueio, trancadas) e temp
 - Roteiro de animações: falhou uma vez no #206 (saída das Notas medida em 1,2 s num runner lento; passou no re-run) e, já com a `main` nova, no #205 e no #206 na "gravação enviada" (corrida do roteiro; correção no #210). No #209 a falha era do próprio PR (escuta de foco na raiz do app) e foi corrigida lá.
 - Vídeo, aberto de baixo impacto (não confirmado): a resposta atrasada do botão Mudo pode apagar o aviso "câmera desligada" do contato até o próximo evento da chamada.
 - Câmera: se o driver travar na leitura sem devolver erro, a câmera fica ligada e a prévia seguinte é recusada até reiniciar o app (não há como interromper a leitura).
+- Anexos: recusar em todas as rotas `/api/` o pedido que o navegador marca como vindo de outro site (`Sec-Fetch-Site`), como segunda barreira. Ficou fora do #214 para não arriscar regressão sem teste em aparelho.
+- Publicar o #214 antes do merge final (gera versão para todos) é decisão do Renan.
 - Skill de layout `ui-ux-pro-max` e MCP de referências não existem na VM cloud; referências usadas: tela de chamada do Zeus e a faixa de voz do próprio Inbox.
 
 ## Retro
