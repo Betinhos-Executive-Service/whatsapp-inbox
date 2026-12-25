@@ -1,0 +1,161 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>PROTÓTIPO · Chamada de vídeo (3 variações)</title>
+<!-- PROTÓTIPO descartável: três variações da tela de chamada de vídeo 1:1 do WhatsApp Inbox, trocadas por ?variant=A|B|C
+     (setas do teclado ou a barra do rodapé). Dados fictícios, nada funciona de verdade. -->
+<style>
+:root{--navy:#001a3d;--navy8:#0b2d5a;--blue:#2159d2;--blue1:#edf3ff;--ink:#0f172a;--sl5:#64748b;--sl4:#94a3b8;
+--line:#e2e8f0;--canvas:#f0f0f0;--soft:#f7f9fc;--green6:#168f57;--red:#c12f45;--ease:cubic-bezier(.23,1,.32,1)}
+*{box-sizing:border-box;margin:0}
+body{font-family:Manrope,"Segoe UI",system-ui,sans-serif;color:var(--ink);background:#e9ebef;padding:26px 32px 96px}
+h1{font-size:21px;font-weight:800;letter-spacing:-.01em}
+.sub{color:var(--sl5);font-size:13px;margin:6px 0 18px;max-width:980px;line-height:1.5}
+.cap{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--sl5);margin:26px 0 8px}
+.cap b{color:var(--ink)}
+.app{position:relative;width:1040px;height:600px;border-radius:12px;overflow:hidden;background:var(--canvas);
+ box-shadow:0 1px 2px rgba(15,23,42,.06),0 12px 32px rgba(15,23,42,.10);display:grid;grid-template-columns:270px 1fr;grid-template-rows:minmax(0,1fr)}
+.side{background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.sh{padding:14px 14px 10px;font-weight:800;font-size:15px}
+.srch{margin:0 12px 8px;height:32px;border-radius:8px;background:var(--soft);border:1px solid var(--line);display:flex;align-items:center;padding:0 10px;color:var(--sl4);font-size:12.5px}
+.row{display:flex;gap:10px;padding:9px 14px;align-items:center}
+.row.on{background:var(--blue1)}
+.av{flex:none;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:13px;width:36px;height:36px}
+.rt{flex:1;min-width:0}.rn{font-size:13px;font-weight:700}.rm{font-size:12px;color:var(--sl5);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.un{font-size:10.5px;font-weight:800;background:var(--blue);color:#fff;border-radius:999px;padding:1px 6px}
+.conv{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+.ch{height:56px;flex:none;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:0 14px}
+.ch .nm{font-weight:800;font-size:14px}.ch .st{font-size:11.5px;color:var(--sl5)}
+.msgs{flex:1;padding:16px 18px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.b{max-width:70%;padding:8px 11px;border-radius:10px;font-size:12.8px;line-height:1.4;background:#fff;box-shadow:0 1px 1px rgba(15,23,42,.05)}
+.b.me{align-self:flex-end;background:#e4ecfb}
+.b small{display:block;text-align:right;font-size:10px;color:var(--sl4);margin-top:2px}
+.cmp{height:54px;flex:none;background:#fff;border-top:1px solid var(--line);display:flex;align-items:center;padding:0 14px;color:var(--sl4);font-size:13px}
+.cmp span{flex:1;height:34px;border-radius:8px;background:var(--soft);border:1px solid var(--line);display:flex;align-items:center;padding:0 12px}
+/* vídeo fictício */
+.vid{position:relative;overflow:hidden;background:radial-gradient(120% 90% at 50% 20%,#3a5a86 0%,#1b3355 55%,#0c1c33 100%);display:grid;place-items:center}
+.vid.me{background:radial-gradient(120% 90% at 50% 20%,#5b6b62 0%,#33423b 60%,#1c2622 100%)}
+.vid svg.p{width:46%;max-width:260px;opacity:.5;fill:#dbe7f7}
+.vid.me svg.p{width:62%;fill:#dfe9e2}
+.lbl{position:absolute;left:10px;bottom:10px;font-size:11.5px;font-weight:700;color:#fff;background:rgba(0,0,0,.42);padding:3px 8px;border-radius:999px}
+.self{position:absolute;right:16px;bottom:88px;width:168px;aspect-ratio:16/10;border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.35);outline:2px solid rgba(255,255,255,.75)}
+.self .lbl{font-size:10.5px;left:6px;bottom:6px}
+.timer{font-variant-numeric:tabular-nums}
+.dot{width:8px;height:8px;border-radius:50%;background:#3ddc84;display:inline-block}
+/* botões da chamada */
+.bar{display:flex;gap:10px;align-items:center;justify-content:center}
+.rb{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:#fff;background:rgba(255,255,255,.16);border:0}
+.rb svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.rb.red{background:var(--red);width:58px;border-radius:999px}
+.rb.lt{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+.rb.lt.red{background:var(--red);color:#fff;border-color:var(--red)}
+.tx{font-size:12.5px;font-weight:700;color:#fff;display:flex;align-items:center;gap:8px}
+.ghost{height:32px;padding:0 12px;border-radius:999px;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:#fff;background:rgba(255,255,255,.14)}
+.ghost svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* A: palco no lugar da conversa */
+.stage{display:flex;flex-direction:column;background:var(--navy);min-height:0}
+.stage .hd{height:52px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px}
+.stage .vid{flex:1;margin:0 12px;border-radius:12px}
+.stage .ft{height:76px;flex:none;display:grid;place-items:center}
+/* B: tela cheia */
+.full{grid-column:1/-1;position:relative}
+.full>.vid:not(.self){position:absolute;inset:0}
+.full .tl{position:absolute;left:16px;top:14px}
+.full .tc{position:absolute;left:50%;top:16px;transform:translateX(-50%)}
+.full .bc{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);background:rgba(0,26,61,.72);padding:10px 14px;border-radius:999px;backdrop-filter:blur(8px)}
+.full .self{bottom:24px}
+/* C: painel ao lado */
+.split{display:grid;grid-template-columns:1fr 340px;min-height:0;min-width:0}
+.panel{background:#fff;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.panel .ph{height:56px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 14px;border-bottom:1px solid var(--line)}
+.panel .ph b{font-size:13.5px}.panel .ph span{font-size:12px;color:var(--sl5)}
+.panel .vid{margin:12px 12px 0;border-radius:12px;flex:1}
+.panel .vid.me{flex:none;height:112px;margin-top:8px}
+.panel .pf{height:72px;flex:none;display:grid;place-items:center}
+.lnk{font-size:12px;font-weight:700;color:var(--blue);display:inline-flex;gap:5px;align-items:center}
+.lnk svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* janela flutuante */
+.desk{position:relative;width:1040px;height:250px;border-radius:12px;overflow:hidden;background:linear-gradient(135deg,#cfd8e6,#e6ebf2)}
+.win{position:absolute;left:40px;top:34px;width:520px;height:300px;border-radius:10px;background:#fff;box-shadow:0 8px 24px rgba(15,23,42,.14);padding:14px;font-size:12px;color:var(--sl5)}
+.win i{display:block;height:9px;border-radius:5px;background:#e8edf4;margin:9px 0}
+.pip{position:absolute;right:36px;bottom:26px;width:300px;aspect-ratio:16/9;border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.35)}
+.pip .pb{position:absolute;right:8px;top:8px;display:flex;gap:6px}
+.pip .rb{width:30px;height:30px}.pip .rb svg{width:15px;height:15px}.pip .rb.red{width:30px;border-radius:50%}
+.pip .lbl{font-size:11px}
+/* trocador do protótipo (não faz parte do desenho) */
+.sw{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9;display:flex;align-items:center;gap:6px;background:#111827;color:#fff;border-radius:999px;padding:6px 8px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-size:13px;font-weight:700}
+.sw button{width:32px;height:32px;border-radius:50%;border:0;background:#374151;color:#fff;font-size:15px;cursor:pointer}
+.sw span{min-width:260px;text-align:center}
+[data-v]{display:none}
+</style></head><body>
+<h1 id="t"></h1><p class="sub" id="s"></p>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="p" viewBox="0 0 100 100"><circle cx="50" cy="36" r="19"/><path d="M12 100c2-24 18-36 38-36s36 12 38 36z"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></symbol>
+<symbol id="cam" viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/></symbol>
+<symbol id="cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></symbol>
+<symbol id="end" viewBox="0 0 24 24"><path d="M3 14c5-5 13-5 18 0l-2.5 2.5-3.5-1.5v-3a12 12 0 0 0-6 0v3l-3.5 1.5z"/></symbol>
+<symbol id="msg" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.5 7.2L4 20l1-4.6A8 8 0 1 1 21 12z"/></symbol>
+<symbol id="max" viewBox="0 0 24 24"><path d="M9 3H3v6M15 21h6v-6M3 3l7 7M21 21l-7-7"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+</defs></svg>
+
+<template id="lista">
+<div class="side"><div class="sh">Conversas</div><div class="srch">Buscar</div>
+<div class="row on"><div class="av" style="background:#2159d2">MA</div><div class="rt"><div class="rn">Marina Alves</div><div class="rm">Chamada de vídeo em curso</div></div></div>
+<div class="row"><div class="av" style="background:#168f57">TC</div><div class="rt"><div class="rn">Transfer Congonhas</div><div class="rm">Motorista a caminho do embarque</div></div><span class="un">2</span></div>
+<div class="row"><div class="av" style="background:#b7791f">RP</div><div class="rt"><div class="rn">Rafael Prado</div><div class="rm">Pode confirmar a reserva de sexta?</div></div><span class="un">1</span></div>
+<div class="row"><div class="av" style="background:#7c3aed">HB</div><div class="rt"><div class="rn">Hotel Bela Vista</div><div class="rm">Você: Segue o voucher em PDF</div></div></div>
+<div class="row"><div class="av" style="background:#c12f45">JS</div><div class="rt"><div class="rn">Júlia Souza</div><div class="rm">Obrigada, até amanhã</div></div></div>
+</div></template>
+
+<template id="conversa">
+<div class="conv"><div class="ch"><div class="av" style="background:#2159d2">MA</div><div><div class="nm">Marina Alves</div><div class="st">online</div></div></div>
+<div class="msgs"><div class="b">Bom dia! Consegue me mostrar o carro antes de fechar?<small>09:12</small></div>
+<div class="b me">Claro, te ligo por vídeo agora.<small>09:13</small></div>
+<div class="b">Perfeito, estou no escritório.<small>09:13</small></div></div>
+<div class="cmp"><span>Escreva uma mensagem</span></div></div></template>
+
+<!-- A -->
+<section data-v="A"><div class="cap"><b>A</b> · Palco no lugar da conversa</div>
+<div class="app"><div data-t="lista"></div>
+<div class="stage"><div class="hd"><div class="tx"><span class="dot"></span>Marina Alves · <span class="timer">02:47</span></div><span class="ghost"><svg><use href="#msg"/></svg>Voltar à conversa</span></div>
+<div class="vid"><svg class="p"><use href="#p"/></svg><span class="lbl">Marina Alves</span><div class="vid me self"><svg class="p"><use href="#p"/></svg><span class="lbl">Você</span></div></div>
+<div class="ft"><div class="bar"><span class="rb"><svg><use href="#mic"/></svg></span><span class="rb"><svg><use href="#cam"/></svg></span><span class="rb"><svg><use href="#cog"/></svg></span><span class="rb red"><svg><use href="#end"/></svg></span></div></div></div></div></section>
+
+<!-- B -->
+<section data-v="B"><div class="cap"><b>B</b> · Tela cheia (como o Zeus)</div>
+<div class="app"><div class="full"><div class="vid"><svg class="p"><use href="#p"/></svg></div>
+<span class="ghost tl"><svg><use href="#back"/></svg>Conversas <span class="un">3</span></span>
+<div class="tx tc"><span class="dot"></span>Marina Alves · <span class="timer">02:47</span></div>
+<div class="vid me self"><svg class="p"><use href="#p"/></svg><span class="lbl">Você</span></div>
+<div class="bc"><div class="bar"><span class="rb"><svg><use href="#mic"/></svg></span><span class="rb"><svg><use href="#cam"/></svg></span><span class="rb"><svg><use href="#cog"/></svg></span><span class="rb red"><svg><use href="#end"/></svg></span></div></div></div></div></section>
+
+<!-- C -->
+<section data-v="C"><div class="cap"><b>C</b> · Painel ao lado da conversa</div>
+<div class="app"><div data-t="lista"></div>
+<div class="split"><div data-t="conversa"></div>
+<div class="panel"><div class="ph"><div><b>Marina Alves</b><br><span><span class="dot"></span> Vídeo · <span class="timer">02:47</span></span></div><span class="lnk"><svg><use href="#max"/></svg>Ampliar</span></div>
+<div class="vid"><svg class="p"><use href="#p"/></svg><span class="lbl">Marina Alves</span></div>
+<div class="vid me"><svg class="p" style="width:30%"><use href="#p"/></svg><span class="lbl">Você</span></div>
+<div class="pf"><div class="bar"><span class="rb lt"><svg><use href="#mic"/></svg></span><span class="rb lt"><svg><use href="#cam"/></svg></span><span class="rb lt"><svg><use href="#cog"/></svg></span><span class="rb lt red" style="width:58px;border-radius:999px"><svg><use href="#end"/></svg></span></div></div></div></div></div></section>
+
+<div class="cap"><b>Janela flutuante</b> · igual nas três: aparece sozinha quando o Inbox perde o foco durante o vídeo</div>
+<div class="desk"><div class="win">Outro programa em uso<i style="width:70%"></i><i></i><i style="width:85%"></i><i style="width:55%"></i><i></i><i style="width:78%"></i></div>
+<div class="vid pip"><svg class="p"><use href="#p"/></svg><span class="lbl">Marina Alves · <span class="timer">02:47</span></span>
+<div class="pb"><span class="rb" title="Voltar ao Inbox"><svg><use href="#max"/></svg></span><span class="rb red" title="Encerrar"><svg><use href="#end"/></svg></span></div></div></div>
+
+<div class="sw"><button id="pv" aria-label="Variação anterior">←</button><span id="lb"></span><button id="nx" aria-label="Próxima variação">→</button></div>
+<script>
+const V={A:["Palco no lugar da conversa","O vídeo ocupa a área da conversa; a lista continua à esquerda, com as não lidas à vista. “Voltar à conversa” devolve a chamada para a faixa do topo."],
+B:["Tela cheia (como o Zeus)","O vídeo toma a janela inteira e os botões flutuam sobre a imagem. “Conversas” põe a chamada de lado; as não lidas aparecem só como número."],
+C:["Painel ao lado da conversa","A conversa continua aberta e utilizável; o vídeo fica num painel à direita. “Ampliar” leva ao palco quando a imagem importa mais que o texto."]};
+const keys=Object.keys(V);
+document.querySelectorAll("[data-t]").forEach(e=>e.replaceWith(document.getElementById(e.dataset.t).content.cloneNode(true)));
+function show(k){if(!V[k])k="A";document.querySelectorAll("[data-v]").forEach(s=>s.style.display=s.dataset.v===k?"block":"none");
+ document.getElementById("t").textContent="Chamada de vídeo · variação "+k;document.getElementById("s").textContent=V[k][1];
+ document.getElementById("lb").textContent=k+" · "+V[k][0];history.replaceState(null,"","?variant="+k);cur=k}
+let cur=new URLSearchParams(location.search).get("variant")||"A";
+const step=d=>show(keys[(keys.indexOf(cur)+d+keys.length)%keys.length]);
+document.getElementById("pv").onclick=()=>step(-1);document.getElementById("nx").onclick=()=>step(1);
+addEventListener("keydown",e=>{if(e.key==="ArrowLeft")step(-1);if(e.key==="ArrowRight")step(1)});
+show(cur);
+</script></body></html>

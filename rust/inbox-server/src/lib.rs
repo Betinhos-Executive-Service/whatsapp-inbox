@@ -110,6 +110,11 @@ fn random_token() -> String {
 
 /// Abre o banco, escuta em 127.0.0.1 e devolve o servidor rodando em segundo plano (tarefas tokio).
 pub async fn start(config: Config) -> anyhow::Result<Running> {
+    start_with(config, None).await
+}
+
+/// `wa` troca o cliente do WhatsApp por um falso nos testes das rotas.
+async fn start_with(config: Config, wa: Option<Arc<dyn inbox_core::wa::WaClient>>) -> anyhow::Result<Running> {
     std::fs::create_dir_all(&config.data_dir)?;
     let db = config.data_dir.join("inbox.db");
     let store = Arc::new(Store::open(db.to_str().context("caminho do banco")?)?);
@@ -122,7 +127,7 @@ pub async fn start(config: Config) -> anyhow::Result<Running> {
     let port = listener.local_addr()?.port();
     let token = random_token();
     let (events, _) = broadcast::channel(1024);
-    let wa = app::make_wa(config.wa_disabled, &store, &config.data_dir, config.audio.clone());
+    let wa = wa.unwrap_or_else(|| app::make_wa(config.wa_disabled, &store, &config.data_dir, config.audio.clone()));
     let mcp = Arc::new(ai::McpSetup { entry: config.mcp_entry.clone(), file: config.mcp_file.clone() });
     let (ai, host) = ai::create(&store, &config.data_dir, &events, &wa, config.wa_disabled);
     let state = Arc::new(app::AppState {
@@ -205,6 +210,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     running.shutdown().await;
     Ok(())
 }
+
+#[cfg(test)]
+mod group_tests;
 
 #[cfg(test)]
 mod tests {

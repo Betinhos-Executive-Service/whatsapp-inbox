@@ -1390,6 +1390,7 @@ body.is-resizing iframe, body.is-resizing video { pointer-events: none; }
 .profile__status { display: flex; align-items: center; gap: var(--bt-space-1-5); }
 .profile__section { gap: var(--bt-space-1-5); }
 .profile__text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--bt-color-text-primary); }
+.profile__link { overflow-wrap: anywhere; user-select: all; color: var(--bt-color-text-primary); }
 .participants { list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .participant { display: flex; align-items: center; gap: var(--bt-space-2-5); width: 100%; padding: var(--bt-space-1-5) var(--bt-space-2); border: 0; border-radius: var(--bt-radius-md); background: transparent; text-align: left; cursor: pointer; }
 .participant:disabled { cursor: default; }

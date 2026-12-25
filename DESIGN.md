@@ -33,3 +33,9 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - `prefers-reduced-motion`: sem animação de entrada, saída, anel, ponto, balanço do telefone, erro e menu; sobram só trocas de cor.
 - Ligar: telefone no cabeçalho (32 px, `--bt-color-action-soft`, desabilitado se já há chamada). Só no cabeçalho da conversa aberta: a lista não tem atalho de ligar (decisão do Renan em 14/12/2026, para evitar ligação acidental). Grupo, WhatsApp desconectado e servidor sem o recurso: sem botão.
 - Celular (≤ 820 px): a faixa quebra em duas linhas, botões embaixo.
+
+## Perfil do grupo: link e permissões (`ui/group-admin.tsx`)
+- Ordem no painel: Descrição, Link de convite, Permissões, Participantes; mesmas seções e eyebrows do perfil.
+- Link em texto quebrável, selecionável com um clique, e abaixo Copiar (secundário, com texto; confirma "Copiado" por 1,5 s) e Redefinir (ghost, só admin, sempre com o diálogo de ação irreversível). Para admin a seção já nasce no lugar, com os botões desabilitados, para os interruptores não descerem sob o cursor.
+- Permissões são interruptores (efeito imediato, sem Salvar): mudam na hora e voltam sozinhos, com aviso, se o WhatsApp recusar. Durante o envio não esmaecem.
+- Quem não é admin vê os interruptores desabilitados e "Só admins podem mudar."; o link só aparece se o WhatsApp o entregar.

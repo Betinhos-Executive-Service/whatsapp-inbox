@@ -1,10 +1,12 @@
-import { ArrowLeft, Ban, Camera, Check, Copy, Download, ImageOff, LoaderCircle, LogOut, MoreVertical, Pencil, Shield, ShieldOff, Timer, Trash2, UserMinus, UserRoundPen, UserRoundPlus, Users, X } from "lucide-react";
+import { ArrowLeft, Ban, Camera, Download, ImageOff, LoaderCircle, LogOut, MoreVertical, Pencil, Shield, ShieldOff, Timer, Trash2, UserMinus, UserRoundPen, UserRoundPlus, Users, X } from "lucide-react";
 import { useContacts } from "./contact-list.ts";
 import type { ContactTarget } from "./contacts.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Chat, type Participant, type ParticipantAction, type ParticipantResult, type Profile } from "./api.ts";
 import { Avatar, refreshAvatars } from "./avatar.tsx";
+import { CopyButton } from "./copy-button.tsx";
 import { AddParticipantsDialog, GroupInfoDialog } from "./dialogs.tsx";
+import { GroupAdmin } from "./group-admin.tsx";
 import { loadBitmap } from "./image-editor/render.ts";
 import { base64, PhotoViewer } from "./media.tsx";
 import { MediaSection, PersonaSection } from "./profile-sections.tsx";
@@ -28,25 +30,6 @@ const EPHEMERAL = [
   { value: "604800", label: "7 dias" },
   { value: "7776000", label: "90 dias" },
 ];
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <Button
-      variant="ghost"
-      size="compact"
-      icon={done ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
-      aria-label={done ? "Copiado" : label}
-      title={done ? "Copiado" : label}
-      onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setDone(true);
-          setTimeout(() => setDone(false), 1500);
-        });
-      }}
-    />
-  );
-}
 
 /** Foto de grupo como o WhatsApp manda: quadrado central, 640 px, JPEG. */
 export const GROUP_PHOTO_SIDE = 640;
@@ -76,7 +59,7 @@ async function toGroupPhoto(file: Blob): Promise<string> {
 }
 
 /** Ação confirmada antes de ir para o WhatsApp (bloquear, remover do grupo). */
-type Confirm = { title: string; text: string; action: string; run: () => Promise<void> };
+export type Confirm = { title: string; text: string; action: string; run: () => Promise<void> };
 
 /** Painel lateral com foto, número, recado e, em grupo, descrição e participantes. */
 export function ProfilePanel({ target, chat, connected, onClose, onChat, onContact, notify }: {
@@ -389,6 +372,17 @@ export function ProfilePanel({ target, chat, connected, onClose, onChat, onConta
               <p className="profile__text">{group.description ?? "Sem descrição."}</p>
               {group.createdAt && <span className="hint">Criado em {new Date(group.createdAt).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</span>}
             </section>
+            {group.permissions && (
+              <GroupAdmin
+                key={chat.jid}
+                jid={chat.jid}
+                meAdmin={group.meAdmin}
+                connected={connected}
+                initial={group.permissions}
+                ask={setConfirm}
+                notify={notify}
+              />
+            )}
             <section className="stack profile__section">
               <div className="profile__section-head">
                 <h5 className="eyebrow">

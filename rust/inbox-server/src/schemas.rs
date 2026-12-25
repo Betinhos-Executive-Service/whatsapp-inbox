@@ -401,6 +401,26 @@ pub fn group_info(v: &Value) -> V<inbox_core::wa::GroupInfo> {
     })
 }
 
+/// Permissões do grupo: só as enviadas mudam.
+pub fn group_settings(v: &Value) -> V<Vec<inbox_core::wa::GroupSetting>> {
+    use inbox_core::wa::{GroupSetting, GroupWho};
+    let o = object(v)?;
+    let who = |k: &str| -> V<Option<GroupWho>> { Ok(o.opt_enum(k, &["all", "admins"])?.map(|w| GroupWho::admins_if(w == "admins"))) };
+    let list: Vec<GroupSetting> = [
+        who("editInfo")?.map(GroupSetting::EditInfo),
+        who("sendMessages")?.map(GroupSetting::SendMessages),
+        who("addMembers")?.map(GroupSetting::AddMembers),
+        o.opt_bool("approval")?.map(GroupSetting::Approval),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if list.is_empty() {
+        return Err(bad("Nada para mudar."));
+    }
+    Ok(list)
+}
+
 pub fn delete(v: &Value) -> V<(String, String)> {
     let o = object(v)?;
     Ok((o.str("id", s().min(1).max(200))?, o.enumv("mode", &["everyone", "me"])?))

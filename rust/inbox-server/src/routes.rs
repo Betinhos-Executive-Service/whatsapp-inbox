@@ -218,6 +218,7 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     let chat_match: Option<(&str, String)> = match segs.as_slice() {
         ["api", "chats", x] if !x.is_empty() => Some((x, String::new())),
         ["api", "chats", x, a] if !x.is_empty() && re(&ACTION, r"^[a-z-]+$").is_match(a) => Some((x, format!("/{a}"))),
+        ["api", "chats", x, "invite-link", "reset"] if !x.is_empty() => Some((x, "/invite-link/reset".to_string())),
         _ => None,
     };
     let jid: Option<String> = match &chat_match {
@@ -844,6 +845,29 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             app.wa.update_group_info(jid, info).await?;
             app.broadcast("chat", &app.store.get_chat(jid)?);
             chat_json(&app, jid)
+        }
+        ("/invite-link", "GET") | ("/invite-link/reset", "POST") => {
+            let reset = m == "POST";
+            if reset {
+                ctx.body().await?;
+            }
+            if !is_group {
+                return Err(HttpError::new(400, "Só grupos têm link de convite."));
+            }
+            connected(&app)?;
+            json(&json!({ "link": app.wa.invite_link(jid, reset).await? }))
+        }
+        ("/group-settings", "POST") => {
+            let v = ctx.body().await?;
+            let settings = sc::group_settings(&v)?;
+            if !is_group {
+                return Err(HttpError::new(400, "Só grupos têm permissões."));
+            }
+            connected(&app)?;
+            for setting in settings {
+                app.wa.set_group_setting(jid, setting).await?;
+            }
+            json(&json!({ "ok": true }))
         }
         ("/info", "GET") => {
             let id = ctx.q("id").unwrap_or("").to_string();
