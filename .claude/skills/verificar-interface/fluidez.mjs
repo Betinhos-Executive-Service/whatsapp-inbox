@@ -6,7 +6,8 @@
 // Uso: build de produção, servidor no ar com WA_DISABLED=1 e só o seed.ts numa pasta de dados nova (com o
 // seed-longo.ts, montar a conversa de 250 mensagens dá quadros longos que não são animação e já existiam);
 //   ESTILO=classico|minimal|glass PLAYWRIGHT_CORE=<pasta com node_modules/playwright-core> node fluidez.mjs <saída>
-//   CHROMIUM=<executável> usa um navegador já instalado (Chrome ou Edge); INBOX_URL para outra porta.
+//   CHROMIUM=<executável> usa um navegador já instalado (Chrome ou Edge); INBOX_URL para outra porta;
+//   ARGS="--enable-gpu --use-angle=d3d11" passa argumentos ao navegador (para ele usar a placa sem abrir janela).
 // Limite (cenário C14 de docs/features/movimento-expressivo/spec.md): nas janelas de animação (1,2 s depois de
 // cada passo), nenhum quadro acima de 50 ms e p95 até 20 ms. Sai com código 1 se passar do limite.
 // QUADROS=relatar só relata. Sem placa de vídeo (CI, VM) o estilo Vidro não serve de régua: o desfoque de fundo é
@@ -48,7 +49,7 @@ const FOTO = png(1200, 800, [30, 120, 200], [240, 170, 40]);
 let seq = 0;
 const message = (chatJid, id, text, fromMe = false) => ({ chatJid, id, fromMe, at: Date.now() + seq++, text, kind: "text", media: null, contacts: null, quoted: null, deleted: false, sender: null, ack: fromMe ? 0 : null, editedAt: null, reactions: [], extra: null, poll: null, starred: false, forwarded: 0 });
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: (process.env.ARGS ?? "").split(" ").filter(Boolean) });
 // Gravar pesa nos quadros: ou mede, ou grava.
 const medir = !process.env.VIDEO;
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "pt-BR", colorScheme: "light", ...(medir ? {} : { recordVideo: { dir: out, size: { width: 1280, height: 800 } } }) });

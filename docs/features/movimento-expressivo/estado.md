@@ -4,13 +4,13 @@
 - Pronto quando: roteiro de animações verde no PR, com vídeo de antes e depois nos 3 estilos, e o Renan sentiu no app pelo instalador do PR
 - Fora do escopo: layout, cor, texto, sons, componentes do Design System (`ui/ds/`), popup de atualização e instalador
 - Nível: 2 (várias telas, questão de gosto)
-- Etapa: 6 de 7 Revisar e verificar
-- Próximo passo: tarefa 9 (endurecer o roteiro para o CI, simplificar, vídeo de antes e depois, PR) · sozinho
+- Etapa: 7 de 7 Entregar
+- Próximo passo: CI verde no PR; medir a fluidez do Vidro numa máquina com placa de vídeo; Renan usa o instalador do job `windows` (C18) e decide o merge · com você
 - Branch e PR: claude/determined-allen-9iqzvx (da `main`) · ainda não
 - Protótipo: C · Expressiva, escolhida em 24/12/2026 (`prototipos/tres-direcoes.html`, que guarda as três para comparação)
 - Go: 24/12/2026 19:58 por Renan (clique no card)
 - PROD: ainda não
-- Atualizado: 25/12/2026 02:28
+- Atualizado: 25/12/2026 04:15
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -108,8 +108,12 @@ Achados da tarefa 8:
 - Faixa de chamada: saiu a classe `call-bar--leaving`; "saindo" é só o `data-closing`.
 - Fluidez (C14), passeio sem instrumentar (`fluidez.mjs`), antes × depois na mesma VM sem placa de vídeo: Clássico e Minimalista iguais a antes e dentro do limite (0 quadros acima de 50 ms, p95 17 ms). Vidro já estourava antes (p95 50 ms, quadro médio 23 ms) e ficou mais pesado (p95 67 ms, médio 30 ms): as animações duram mais e o desfoque de fundo é redesenhado por software a cada quadro. Com placa de vídeo o desfoque é da placa (inferência, não medido). Os quadros longos que o `animacoes.mjs` relata vêm em boa parte da própria conferência.
 - Segurança: sem superfície tocada (só interface; sem dependência nova, sem `innerHTML`, sem rede nem armazenamento novos).
+- `fluidez.mjs` em modo estrito, com dados limpos (só `seed.ts`): Clássico (mais longo 50 ms, p95 17 ms) e Minimalista (34 ms, p95 17 ms) dentro do limite; Vidro fora (117 ms, p95 67 ms, 62 quadros acima de 50 ms), com o renderizador SwiftShader.
+- Auditoria de UX, modo Fluxo (subagente Sonnet, navegador, 1280×800, Clássico e trecho no Vidro): nenhuma animação nova atrapalhou o fio. 0 achados críticos, altos ou médios nas animações; 1 baixo (nos primeiros ~100 ms do menu da mensagem o item ainda não está no lugar final: um clique por script 30 ms depois de abrir caiu no item vizinho; uma pessoa não clica tão cedo, ficou como está). Encaminhar: lista e aviso de vazio trocam no lugar, amostrado quadro a quadro, sem quadro em branco. Clique logo depois de fechar com Esc pega; reabrir durante a saída funciona; três trocas de conversa em ~250 ms terminam na certa; por teclado o foco volta a quem abriu. Pela régua estrita da skill o veredito é Fail, por erro de console e de rede que já existia (ver pendências). axe-core: não exercitado (não instalado na VM).
 
 ## Pendências e fora de escopo
+- Vistos na auditoria de UX, já existiam (fora do escopo): `GET /api/calls` devolve 404 no servidor Node e suja o console a cada abertura; Esc não fecha o painel Notas; o aviso "Texto copiado." cobre o nome do contato no cabeçalho; ao filtrar no Encaminhar a janela muda de altura e o campo de busca desce enquanto se digita; botão direito no balão e Esc deixam o foco fora do campo de mensagem.
+- Menu da mensagem: nos primeiros ~100 ms o item ainda não está no lugar final. Se alguém clicar errado no uso real, ignorar clique no painel até a escala assentar.
 - Vidro em máquina sem aceleração de vídeo (área de trabalho remota, driver antigo) fica mais travado do que antes. Se aparecer no uso real: fichas mais curtas só no Vidro, ou tirar o desfoque de fundo do painel durante a entrada. Medir primeiro numa máquina com placa de vídeo (`fluidez.mjs`).
 - Nível "Suave" (direção B) como preferência ao lado de "Reduzir animações": só se a Expressiva cansar no uso real. As fichas ficam numa tabela, então é trocar a tabela; exigiria preferência nova nos dois servidores (Node e Rust).
 - Prova no app instalado (Windows, WebView2) e no AppImage (WebKitGTK): com o Renan, pelo instalador do PR.
@@ -121,4 +125,8 @@ Achados da tarefa 8:
 - Conversa, sem animação por regra antiga do `freshTail` (não mexida): mensagem recebida enquanto uma minha ainda está "enviando", e a primeira mensagem de uma conversa vazia. Tique de álbum não se revela ao mudar (visto no código, não testado). Selo de 9 para 10 alarga ~5 px de uma vez.
 
 ## Retro
--
+- Conferir animação depois de espera fixa ou contando quadros deu falso verde e falha instável; virou regra da skill (leitura armada antes da ação, movimento lido pela curva) e o roteiro caiu de 105 para 49 esperas fixas.
+- A própria conferência custa quadros: fluidez se mede à parte, sem instrumentar (`fluidez.mjs`), comparando antes e depois na mesma máquina.
+- VM sem placa de vídeo não prova o Vidro. A medida com placa devia ter entrado no plano como tarefa com a máquina do Renan, não aparecido na revisão.
+- Entrada em cascata por seletor genérico (`> *`) pega bloco que troca depois; cascata é só da abertura (`data-settled`), e está no DESIGN.md.
+- O protótipo que abre no celular fechou a direção em uma rodada.
