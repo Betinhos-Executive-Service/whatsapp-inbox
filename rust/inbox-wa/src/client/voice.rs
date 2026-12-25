@@ -4,7 +4,7 @@
 use inbox_core::calls::{Call, CallDirection, CallFailure, CallPhase, EndReason, OwnCamera};
 use inbox_core::call_audio::Tone;
 use whatsapp_rust::CallError;
-use whatsapp_rust::voip::{CallHandle, VIDEO_UPGRADE_TIMEOUT, VideoUpgradeToken};
+use whatsapp_rust::voip::{CallEvent, CallHandle, VIDEO_UPGRADE_TIMEOUT, VideoUpgradeToken};
 use whatsapp_rust::wacore::types::call::{CallAction, IncomingCall};
 
 use super::*;
@@ -204,19 +204,28 @@ impl Inner {
         self.spawn(async move {
             if let Some(mut events) = handle.take_events() {
                 while let Ok(ev) = events.recv().await {
-                    match step_of_event(&ev) {
-                        Step::Connected => me.voice_connected(&id),
-                        Step::End(reason) => {
-                            me.voice_ended_remotely(&id, reason);
-                            return;
-                        }
-                        step => me.video_step(&id, step),
+                    if !me.voice_event(&id, &ev) {
+                        return;
                     }
                 }
             }
             handle.wait_ended().await;
             me.voice_ended_remotely(&id, None);
         });
+    }
+
+    /// Um aviso da biblioteca sobre a chamada `id`; `false` quando ela acabou.
+    fn voice_event(self: &Arc<Self>, id: &str, ev: &CallEvent) -> bool {
+        self.calls.camera_event(id, ev);
+        match step_of_event(ev) {
+            Step::Connected => self.voice_connected(id),
+            Step::End(reason) => {
+                self.voice_ended_remotely(id, reason);
+                return false;
+            }
+            step => self.video_step(id, step),
+        }
+        true
     }
 
     /// O que a biblioteca avisou sobre o vídeo da chamada.
@@ -933,6 +942,70 @@ mod tests {
             waited += 1;
             assert!(waited <= 5, "o pedido não virou quadro-chave");
         }
+        r.wa.0.voice_end("A1", None).unwrap();
+        r.off().await;
+    }
+
+    /// Rede ruim diminui a imagem, por quadro-chave; câmera religada, trocada ou de outra chamada começa de novo.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_camera_acompanha_a_rede_e_a_seguinte_comeca_de_novo() {
+        use crate::video_rate::{RateControl, tests::{DROPPED, loss}};
+        fn width(r: &CallRig) -> Option<usize> {
+            Some(r.wa.own_video()?.borrow().as_ref()?.width)
+        }
+        async fn starts_over(r: &CallRig) {
+            r.camera(OwnCamera::On).await;
+            assert_eq!(r.wa.0.calls.camera_setting(), Some(RateControl::default().setting()));
+        }
+        /// Um corte, que a câmera seguinte não pode herdar.
+        fn cut(r: &CallRig) {
+            assert!(r.wa.0.voice_event("A1", &loss(100)), "a chamada segue");
+            assert!(r.wa.0.calls.camera_setting().unwrap().bitrate < RateControl::default().setting().bitrate);
+        }
+        let r = in_call("rede", true, CallPhase::Active);
+        *r.link.source.lock().unwrap() = r.wa.0.calls.line("A1").unwrap().timed_frames();
+        // Sem câmera, o relatório não tem o que mudar.
+        assert!(r.wa.0.voice_event("A1", &loss(100)));
+        r.wa.call_camera("A1", true, None).await.unwrap();
+        starts_over(&r).await;
+        r.until("imagem", |r| width(r) == Some(640)).await;
+
+        // Lê sem parar, como a biblioteca, e guarda o tamanho de cada quadro-chave.
+        let link = r.link.clone();
+        let keys = Arc::new(Mutex::new(Vec::new()));
+        let seen = keys.clone();
+        let reader = tokio::spawn(async move {
+            let mut decoder = inbox_video::VideoDecoder::new().unwrap();
+            loop {
+                let unit = link.frame().await;
+                let frame = decoder.push(&unit, 0, Instant::now()).frame.expect("todo quadro abre: a troca de tamanho veio por quadro-chave");
+                if is_key(&unit) {
+                    seen.lock().unwrap().push((frame.width, frame.height));
+                }
+            }
+        });
+        // Dois cortes, com a folga que separa um do outro: o segundo cruza o degrau.
+        cut(&r);
+        tokio::time::sleep(Duration::from_millis(850)).await;
+        assert!(r.wa.0.voice_event("A1", &DROPPED));
+        r.until("menor", |r| width(r) == Some(320)).await;
+        r.until("quadro-chave menor", |_| keys.lock().unwrap().last() == Some(&(320, 240))).await;
+        assert!(!reader.is_finished());
+        reader.abort();
+
+        // Trocar de câmera, desligar e religar, e outra chamada.
+        r.wa.call_camera("A1", true, Some("b")).await.unwrap();
+        starts_over(&r).await;
+        cut(&r);
+        r.wa.call_camera("A1", false, None).await.unwrap();
+        r.wa.call_camera("A1", true, None).await.unwrap();
+        starts_over(&r).await;
+        cut(&r);
+        assert!(!r.wa.0.voice_event("A1", &CallEvent::Closed(whatsapp_rust::wacore::voip_control::MediaCloseReason::Local)), "acabou");
+        r.off().await;
+        r.place(true, CallPhase::Active);
+        r.camera_on();
+        starts_over(&r).await;
         r.wa.0.voice_end("A1", None).unwrap();
         r.off().await;
     }

@@ -4,7 +4,7 @@ Código de outros projetos copiado ou adaptado neste repositório, e bibliotecas
 
 ## Zeus
 
-Trechos em: `rust/inbox-video/src/loss.rs` (detector de imagem perdida na chamada de vídeo), `rust/inbox-video/src/encoder.rs` (codificador da própria câmera), `rust/inbox-wa/src/camera.rs` (envio da câmera na chamada) e `rust/inbox-camera/` (leitura da câmera, escolha do modo e conversão dos formatos para I420, com os testes).
+Trechos em: `rust/inbox-video/src/loss.rs` (detector de imagem perdida na chamada de vídeo), `rust/inbox-video/src/encoder.rs` (codificador da própria câmera), `rust/inbox-wa/src/camera.rs` (envio da câmera na chamada), `rust/inbox-wa/src/video_rate.rs` (taxa do envio conforme a rede) e `rust/inbox-camera/` (leitura da câmera, escolha do modo e conversão dos formatos para I420, com os testes).
 
 ```text
 MIT License

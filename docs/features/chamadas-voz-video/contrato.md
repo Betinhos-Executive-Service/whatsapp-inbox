@@ -77,7 +77,7 @@ Quem liga a câmera: só `call` com `video: true`, `accept` sem `camera: false`,
 
 Recusas do que liga a câmera (`call` com `video: true`, `…/camera {"on":true}`, `…/video`): 404 com `x-inbox-token` (o MCP não liga câmera) ou chamada que não é a atual, 403 sem o `Origin` da página do app (outro processo deste PC), 501 com `videoCalls` desligado, 423 app bloqueado, 503 desconectado, 409 ainda não atendida, chamada de voz sem pedido (`…/camera {"on":true}`) ou pedido do outro lado já vencido. `accept` nesses casos não falha: atende sem câmera, e isso inclui o botão Atender da notificação do Windows, que não manda `Origin`. `…/camera {"on":false}` só recusa o MCP (404), chamada que não é a atual (404) e servidor sem chamadas (501).
 
-Envio: até 640 px no lado maior, 15 imagens por segundo, 500 kbit/s, fixos (a taxa que acompanha a rede é a fatia 5).
+Envio: 15 imagens por segundo, com tamanho e taxa que acompanham a rede (`inbox-wa/src/video_rate.rs`). Começa em até 640 px no lado maior e 500 kbit/s; vai de 320 px e 120 kbit/s a 960 px (540 no lado menor) e 1,2 Mbit/s, sem aumentar a imagem da câmera. A taxa inclui a correção de erro que a biblioteca manda junto. Nada disso aparece no `Call`; o tamanho da imagem em `own-video` muda no meio da conexão, junto com o enviado. Cada câmera ligada recomeça do ponto de partida.
 
 ## Câmera: escolha e teste (só o app Rust)
 - Preferência `prefs.camera`: id do aparelho ou `null` (a primeira). Id que não existe mais vale como `null`; a tela avisa. Os ids são do sistema (`/dev/videoN` no Linux, link simbólico no Windows), não os do webview.

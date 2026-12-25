@@ -16,4 +16,5 @@ pub mod poll;
 pub mod presence;
 pub mod text;
 mod video;
+mod video_rate;
 pub use client::WhatsApp;

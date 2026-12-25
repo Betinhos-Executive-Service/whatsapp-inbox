@@ -14,7 +14,9 @@ use inbox_core::call_camera::{CAMERA_BUSY, CAMERA_FAILED, CAMERA_LOST, CAMERA_NO
 use inbox_core::call_video::{Frame, Frames};
 use inbox_video::encoder::{FPS, VideoEncoder, fit};
 use tokio::sync::{OwnedSemaphorePermit, watch};
-use whatsapp_rust::voip::{TimedVideoFrame, VideoSource};
+use whatsapp_rust::voip::{CallEvent, TimedVideoFrame, VideoSource};
+
+use crate::video_rate::RateControl;
 
 /// Espera a prévia (ou a câmera anterior desta chamada) soltar a vez. Abrir a câmera no Windows pode levar mais
 /// de 2 s, e quem abre só solta depois.
@@ -153,6 +155,8 @@ pub struct CameraOut {
     mirror: Mirror,
     running: Arc<AtomicBool>,
     keyframe: Arc<AtomicBool>,
+    /// Quanto esta câmera manda; a próxima começa do ponto de partida.
+    rate: Arc<Mutex<RateControl>>,
 }
 
 impl Drop for CameraOut {
@@ -169,9 +173,10 @@ impl CameraOut {
         let number = line.next();
         let mirror = mirror.unwrap_or_else(|| Arc::new(watch::channel(None).0));
         let (running, keyframe) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        let rate = Arc::<Mutex<RateControl>>::default();
         // Já aqui, para a prévia começar a soltar a câmera.
         let claim = camera.as_ref().map(SharedCamera::claim);
-        let job = Capture { device: device.clone(), line: line.clone(), number, mirror: Arc::downgrade(&mirror), running: running.clone(), keyframe: keyframe.clone(), report: Arc::new(report) };
+        let job = Capture { device: device.clone(), line: line.clone(), number, mirror: Arc::downgrade(&mirror), running: running.clone(), keyframe: keyframe.clone(), rate: rate.clone(), report: Arc::new(report) };
         std::thread::Builder::new().name("camera-da-chamada".into()).spawn(move || {
             let end = match camera {
                 Some(camera) => job.run(&camera, claim),
@@ -181,12 +186,22 @@ impl CameraOut {
                 give_up(&job.running, &job.report, number, why);
             }
         })?;
-        Ok(Self { number, device, line, mirror, running, keyframe })
+        Ok(Self { number, device, line, mirror, running, keyframe, rate })
     }
 
     /// O próximo quadro sai como quadro-chave.
     pub fn force_keyframe(&self) {
         self.keyframe.store(true, Ordering::SeqCst);
+    }
+
+    /// O que a biblioteca avisou sobre a rede muda o que sai a partir do próximo quadro.
+    pub fn on_event(&self, ev: &CallEvent) {
+        lock_rate(&self.rate).on_event(ev, Instant::now());
+    }
+
+    #[cfg(test)]
+    pub fn setting(&self) -> crate::video_rate::Setting {
+        lock_rate(&self.rate).setting()
     }
 
     pub fn frames(&self) -> Frames {
@@ -196,6 +211,10 @@ impl CameraOut {
     pub fn mirror(&self) -> Mirror {
         self.mirror.clone()
     }
+}
+
+fn lock_rate(rate: &Mutex<RateControl>) -> MutexGuard<'_, RateControl> {
+    rate.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Avisa o motivo, uma vez só, se a câmera ainda era querida.
@@ -213,6 +232,7 @@ struct Capture {
     mirror: Weak<watch::Sender<Option<Arc<Frame>>>>,
     running: Arc<AtomicBool>,
     keyframe: Arc<AtomicBool>,
+    rate: Arc<Mutex<RateControl>>,
     report: Report,
 }
 
@@ -257,7 +277,8 @@ impl Capture {
         }
         (self.report)(self.number, Ok(()));
         let beat = self.watch(&held)?;
-        let mut encoder = VideoEncoder::default();
+        let mut setting = lock_rate(&self.rate).setting();
+        let mut encoder = VideoEncoder::new(setting.bitrate);
         let mut due = Instant::now();
         // Um quadro não chegou à biblioteca: o outro lado perdeu a referência, e só um quadro-chave serve.
         let mut resync = false;
@@ -279,7 +300,14 @@ impl Capture {
                 continue;
             }
             due = (due + PERIOD).max(captured);
-            let frame = fit(&frame);
+            let wanted = lock_rate(&self.rate).setting();
+            if wanted.max_size != setting.max_size {
+                eprintln!("[câmera] envio de até {} px, {} kbit/s", wanted.max_size.0, wanted.bitrate / 1000);
+            }
+            setting = wanted;
+            encoder.set_bitrate(setting.bitrate);
+            // Tamanho novo sai por quadro-chave.
+            let frame = fit(&frame, setting.max_size);
             if !(resync && resynced.is_some_and(|at| at.elapsed() < RESYNC_GAP)) {
                 let forced = self.keyframe.swap(false, Ordering::SeqCst) || resync;
                 let out = encoder.encode(&frame, forced).map_err(|e| {

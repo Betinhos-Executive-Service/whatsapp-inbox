@@ -452,6 +452,18 @@ impl Calls {
         self.stop_camera(&id)
     }
 
+    #[cfg(test)]
+    pub fn camera_setting(&self) -> Option<crate::video_rate::Setting> {
+        self.lock().slot.as_ref()?.camera.as_ref().map(CameraOut::setting)
+    }
+
+    /// Entrega à câmera ligada o que a biblioteca avisou sobre a rede. Abrindo, o aviso ainda é da anterior.
+    pub fn camera_event(&self, id: &str, ev: &CallEvent) {
+        if let Some(camera) = self.lock().slot.as_ref().filter(|s| s.call.id == id && s.call.camera == OwnCamera::On).and_then(|s| s.camera.as_ref()) {
+            camera.on_event(ev);
+        }
+    }
+
     pub fn force_keyframe(&self, id: &str) {
         if let Some(camera) = self.lock().slot.as_ref().filter(|s| s.call.id == id).and_then(|s| s.camera.as_ref()) {
             camera.force_keyframe();
