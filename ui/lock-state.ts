@@ -5,8 +5,6 @@ export type LockStatus = { enabled: boolean; locked: boolean; autoLockMinutes: n
 /** Evento enviado por main.tsx a cada `lock` do SSE. */
 export const LOCK_EVENT = "inbox:lock";
 export const MIN_PASSWORD = 6;
-/** Palavra digitada para confirmar o "Esqueci a senha"; o servidor confere a mesma. */
-export const FORGOT_WORD = "APAGAR";
 export const AUTO_LOCK = [
   { value: "0", label: "Nunca" },
   { value: "1", label: "1 min" },

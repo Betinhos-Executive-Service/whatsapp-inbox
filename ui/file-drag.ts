@@ -122,8 +122,6 @@ export const tray = {
     else if (!trays.delete(jid)) return;
     notifyTray(jid);
   },
-  /** Só com o app desmontado (tela de bloqueio): não há bandeja na tela para avisar. */
-  clear: () => trays.clear(),
 };
 const EMPTY: Attachment[] = [];
 

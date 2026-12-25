@@ -14,8 +14,8 @@ const MIN_CHARS: usize = 6;
 const ROUNDS: u32 = 600_000;
 const MAX_WAIT_MS: u64 = 60_000;
 
-pub fn long_enough(password: &str) -> bool {
-    password.chars().count() >= MIN_CHARS
+pub fn long_enough(text: &str) -> bool {
+    text.chars().count() >= MIN_CHARS
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -83,42 +83,60 @@ fn wait_after(failures: u32) -> u64 {
     }
 }
 
+/// Senha gerada na hora, para os testes daqui e do bloqueio: o CodeQL acusa senha fixa no código.
+#[cfg(test)]
+pub(crate) fn test_password() -> String {
+    rand::rng().sample_iter(rand::distr::Alphanumeric).take(16).map(char::from).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn aceita_a_certa_e_recusa_a_errada() {
-        let v = Verifier::new("segredo ção");
-        assert!(v.matches("segredo ção"));
-        for wrong in ["segredo cao", "Segredo ção", "segredo ção ", ""] {
-            assert!(!v.matches(wrong), "{wrong:?}");
+        // Acento e espaço fazem parte do caso.
+        let right = format!("{} ção", test_password());
+        let v = Verifier::new(&right);
+        assert!(v.matches(&right));
+        let wrongs = [right.replace("ção", "cao"), right.to_uppercase(), format!("{right} "), String::new()];
+        for (i, wrong) in wrongs.iter().enumerate() {
+            assert!(!v.matches(wrong), "variação {i}");
         }
-        assert!(long_enough("ção123") && !long_enough("ção12"));
+    }
+
+    #[test]
+    fn minimo_conta_caracteres_e_nao_bytes() {
+        let six: String = format!("ção{}", test_password()).chars().take(6).collect();
+        let five: String = six.chars().take(5).collect();
+        assert!(long_enough(&six) && !long_enough(&five));
     }
 
     #[test]
     fn sal_muda_e_rodadas_ficam_gravadas() {
-        let (a, b) = (Verifier::new("igual123"), Verifier::new("igual123"));
+        let same = test_password();
+        let (a, b) = (Verifier::new(&same), Verifier::new(&same));
         assert!(a.salt != b.salt && a.hash != b.hash);
         let text = serde_json::to_string(&a).unwrap();
-        assert!(text.contains("\"rounds\":600000") && !text.contains("igual123"), "{text}");
+        assert!(text.contains("\"rounds\":600000") && !text.contains(&same), "grava as rodadas e nunca a senha");
         // Verificador antigo, com outro número de rodadas, continua conferindo.
+        let before = test_password();
         let mut hash = [0u8; 32];
-        pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, NonZeroU32::new(1000).unwrap(), &[7; 16], b"antiga1", &mut hash);
+        pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, NonZeroU32::new(1000).unwrap(), &[7; 16], before.as_bytes(), &mut hash);
         let old = Verifier { rounds: 1000, salt: B64.encode([7; 16]), hash: B64.encode(hash), ..a };
-        assert!(old.matches("antiga1") && !old.matches("igual123"));
+        assert!(old.matches(&before) && !old.matches(&same));
     }
 
     #[test]
     fn verificador_estragado_nunca_confere() {
-        let ok = Verifier::new("segredo1");
+        let right = test_password();
+        let ok = Verifier::new(&right);
         for bad in [
             Verifier { rounds: 0, ..ok.clone() },
             Verifier { hash: String::new(), ..ok.clone() },
             Verifier { salt: "***".into(), ..ok.clone() },
         ] {
-            assert!(!bad.is_valid() && !bad.matches("segredo1") && !bad.matches(""));
+            assert!(!bad.is_valid() && !bad.matches(&right) && !bad.matches(&String::new()));
         }
     }
 

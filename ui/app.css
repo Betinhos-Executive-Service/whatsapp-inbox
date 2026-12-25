@@ -629,8 +629,6 @@ ul, ol { margin: 0; padding: 0; }
 .lock { height: 100dvh; overflow-y: auto; display: grid; place-items: center; padding: var(--bt-space-4); background-color: var(--bt-color-canvas); }
 .lock__card { width: min(100%, 400px); display: flex; flex-direction: column; gap: var(--bt-space-3); padding: var(--bt-space-6); }
 .lock__card > .connect__icon, .lock__card > .connect__icon + h1 { align-self: center; }
-.lock__list { display: flex; flex-direction: column; gap: var(--bt-space-1); padding-left: var(--bt-space-5); }
-.lock__actions { justify-content: flex-end; }
 .lock-form { max-width: 360px; }
 
 /* ---- drawer */

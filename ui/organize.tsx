@@ -437,14 +437,6 @@ export const drafts = {
     }
     draftListeners.get(jid)?.forEach((fn) => fn());
   },
-  clear() {
-    draftCache.clear();
-    try {
-      for (const key of Object.keys(localStorage)) if (key.startsWith(this.key(""))) localStorage.removeItem(key);
-    } catch {
-      // armazenamento indisponível: não há rascunho salvo
-    }
-  },
   subscribe(jid: string, fn: () => void) {
     let set = draftListeners.get(jid);
     if (!set) draftListeners.set(jid, (set = new Set()));

@@ -1,13 +1,11 @@
 // Bloqueio do app por senha. O estado mora no servidor (vale para todas as contas e sobrevive a recarregar a
 // página). Bloqueado, o app não é montado: não há conversa na página, nem por baixo da tela de bloqueio.
 import { LockKeyhole } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, type ApiError } from "./api.ts";
 import { desktop } from "./desktop.ts";
 import { Button, Field, Input } from "./ds/index.ts";
-import { tray } from "./file-drag.ts";
-import { drafts } from "./organize.tsx";
-import { activity, FORGOT_WORD, LOCK_EVENT, resume, waitText, type LockStatus } from "./lock-state.ts";
+import { activity, LOCK_EVENT, resume, waitText, type LockStatus } from "./lock-state.ts";
 
 type Lock = { status: LockStatus; set: (s: LockStatus) => void };
 const LockContext = createContext<Lock | null>(null);
@@ -85,26 +83,11 @@ function useWait(initial: number): [number, (ms: number) => void] {
   ];
 }
 
-function LockScreen({ status, onStatus: setStatus }: { status: LockStatus; onStatus: (s: LockStatus) => void }) {
+function LockScreen({ status, onStatus }: { status: LockStatus; onStatus: (s: LockStatus) => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<ReactNode>(null);
   const [busy, setBusy] = useState(false);
-  const [forgot, setForgot] = useState(false);
   const [left, setLeft] = useWait(status.retryAfterMs ?? 0);
-
-  // Bloqueado que ficou sem senha: foi "Esqueci a senha", nesta conta ou em outra. Rascunhos e anexos não enviados
-  // moram na página: é a parte daqui do `erase_local_data` do servidor.
-  const onStatus = useCallback(
-    (next: LockStatus) => {
-      if (!next.enabled) {
-        resume.jid = null;
-        drafts.clear();
-        tray.clear();
-      }
-      setStatus(next);
-    },
-    [setStatus],
-  );
 
   useEffect(() => {
     // Só os eventos do bloqueio: a página bloqueada não recebe mensagem nenhuma.
@@ -142,68 +125,18 @@ function LockScreen({ status, onStatus: setStatus }: { status: LockStatus; onSta
 
   return (
     <main className="lock">
-      {forgot ? (
-        <ForgotForm onCancel={() => setForgot(false)} onStatus={onStatus} />
-      ) : (
-        <form className="surface lock__card" onSubmit={unlock}>
-          <div className="connect__icon">
-            <LockKeyhole size={24} aria-hidden />
-          </div>
-          <h1 className="heading-detail">WhatsApp Inbox bloqueado</h1>
-          <Field label="Senha" error={error}>
-            <Input type="password" autoComplete="off" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
-          </Field>
-          <Button variant="primary" type="submit" fullWidth loading={busy} disabled={left > 0 || !password}>
-            {waitText(left) ?? "Desbloquear"}
-          </Button>
-          <Button variant="ghost" onClick={() => setForgot(true)}>
-            Esqueci a senha
-          </Button>
-        </form>
-      )}
+      <form className="surface lock__card" onSubmit={unlock}>
+        <div className="connect__icon">
+          <LockKeyhole size={24} aria-hidden />
+        </div>
+        <h1 className="heading-detail">WhatsApp Inbox bloqueado</h1>
+        <Field label="Senha" error={error}>
+          <Input type="password" autoComplete="off" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+        </Field>
+        <Button variant="primary" type="submit" fullWidth loading={busy} disabled={left > 0 || !password}>
+          {waitText(left) ?? "Desbloquear"}
+        </Button>
+      </form>
     </main>
-  );
-}
-
-function ForgotForm({ onCancel, onStatus }: { onCancel: () => void; onStatus: (s: LockStatus) => void }) {
-  const [word, setWord] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const confirmed = word.trim().toUpperCase() === FORGOT_WORD;
-  const run = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!confirmed || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      onStatus(await api.forgotLock(FORGOT_WORD));
-    } catch (err) {
-      setError(`A senha continua valendo e parte das contas pode já ter saído. ${(err as Error).message}`);
-      setBusy(false);
-    }
-  };
-  return (
-    <form className="surface lock__card" onSubmit={run} aria-labelledby="forgot-title">
-      <h1 id="forgot-title" className="heading-detail">
-        Esqueceu a senha?
-      </h1>
-      <p>Não dá para recuperar a senha. Para entrar sem ela, o app sai de todas as contas do WhatsApp deste computador.</p>
-      <ul className="lock__list">
-        <li>As conversas, mídias, notas, lembretes e rascunhos guardados neste computador são apagados. Isso não tem volta.</li>
-        <li>Cada conta precisa ser conectada de novo pelo celular, e o WhatsApp devolve só parte do histórico.</li>
-        <li>As conversas no celular, as etiquetas e as configurações do app continuam.</li>
-      </ul>
-      <Field label={`Digite ${FORGOT_WORD} para confirmar`} error={error}>
-        <Input autoComplete="off" autoFocus value={word} disabled={busy} onChange={(e) => setWord(e.target.value)} />
-      </Field>
-      <div className="cluster lock__actions">
-        <Button variant="secondary" onClick={onCancel} disabled={busy}>
-          Voltar
-        </Button>
-        <Button variant="danger" type="submit" loading={busy} disabled={!confirmed}>
-          Sair das contas e apagar
-        </Button>
-      </div>
-    </form>
   );
 }

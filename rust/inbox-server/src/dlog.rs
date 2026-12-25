@@ -39,18 +39,13 @@ pub fn format_entry(e: &DeliveryEntry, at_ms: i64) -> String {
     cols.join("  ")
 }
 
-/// Para onde vai o log que passou de 1 MB.
-pub fn rotated(file: &Path) -> PathBuf {
-    let mut name = file.as_os_str().to_owned();
-    name.push(".1");
-    name.into()
-}
-
 /// Acrescenta uma linha; acima de 1 MB o arquivo vira `.1`. Falha de disco não derruba o app.
 pub fn append_rotated(file: &Path, line: &str) {
     let run = || -> std::io::Result<()> {
         if file.metadata().is_ok_and(|m| m.len() > ROTATE_BYTES) {
-            std::fs::rename(file, rotated(file))?;
+            let mut rotated = file.as_os_str().to_owned();
+            rotated.push(".1");
+            std::fs::rename(file, rotated)?;
         }
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(file)?;
         f.write_all(format!("{line}\n").as_bytes())

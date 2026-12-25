@@ -471,11 +471,6 @@ fn download_to(url: &str, path: &Path) -> anyhow::Result<()> {
     result
 }
 
-/// Mídia copiada ou aberta em outro app, por conta.
-fn media_temp_dir(id: &str) -> PathBuf {
-    std::env::temp_dir().join(PRODUCT).join(id)
-}
-
 async fn start_instance(app: AppHandle, account: Account) {
     let c = ctx(&app);
     let id = account.id.clone();
@@ -489,8 +484,6 @@ async fn start_instance(app: AppHandle, account: Account) {
     // e a origem inclui a porta. Nunca a porta guardada de outra conta: os rascunhos são por contato e
     // apareceriam na conta errada.
     let data_dir = PathBuf::from(&account.data_dir);
-    c.lock.expect_account(&data_dir);
-    c.lock.erase_on_forget(media_temp_dir(&id));
     let others: Vec<u16> = accounts::load(&c.user_data)
         .map(|r| r.accounts.iter().filter(|a| a.id != id).map(|a| accounts::saved_port(Path::new(&a.data_dir))).collect())
         .unwrap_or_default();
@@ -829,7 +822,6 @@ async fn remove_existing(app: AppHandle, id: String) {
         running.shutdown().await;
     }
     let _ = std::fs::remove_dir_all(&account.data_dir);
-    c.lock.account_removed(Path::new(&account.data_dir));
     let active = active_id(&c);
     activate(&app, &active);
     push_accounts(&app);
@@ -964,13 +956,11 @@ async fn chat_icon(c: &Ctx, state: Option<Shared>, jid: &str) -> PathBuf {
     photo.and_then(|bytes| avatar_file(&c.user_data, &bytes)).unwrap_or_else(|| icon_path(c))
 }
 
-const AVATARS_DIR: &str = "avatars";
-
 /// Grava a miniatura (JPEG) uma vez por conteúdo, para o toast ler do disco.
 fn avatar_file(user_data: &Path, bytes: &[u8]) -> Option<PathBuf> {
     use sha2::{Digest, Sha256};
     let name: String = Sha256::digest(bytes).iter().take(8).map(|b| format!("{b:02x}")).collect();
-    let path = user_data.join(AVATARS_DIR).join(format!("{name}.jpg"));
+    let path = user_data.join("avatars").join(format!("{name}.jpg"));
     if !path.exists() {
         std::fs::create_dir_all(path.parent()?).ok()?;
         // Grava ao lado e troca: escrita interrompida não deixa um JPEG cortado que o `exists` manteria para sempre.
@@ -1526,7 +1516,7 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
     let (origin, temp) = {
         let insts = c.insts.lock().unwrap();
         let Some(i) = insts.get(&id) else { return Err("Origem não autorizada.".into()) };
-        (i.origin.clone(), media_temp_dir(&id))
+        (i.origin.clone(), std::env::temp_dir().join(PRODUCT).join(&id))
     };
     let updates = c.updates.get().cloned();
     let blocking = |f: Box<dyn FnOnce() -> Result<Value, String> + Send>| async move { tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())? };
@@ -1811,11 +1801,6 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
     let registry = accounts::load(&user_data).map_err(|e| anyhow::anyhow!("Não foi possível ler as contas. {e}"))?;
     let hidden = std::env::args().any(|a| a == "--hidden");
     let lock = AppLock::open(user_data.join(lock::FILE), platform::sleep_aware_clock());
-    lock.erase_on_forget(user_data.join(AVATARS_DIR));
-    lock.erase_on_forget(std::env::temp_dir().join(inbox_server::mcp_server::FILES_DIR));
-    for a in &registry.accounts {
-        lock.expect_account(Path::new(&a.data_dir));
-    }
     let c = Arc::new(Ctx {
         user_data: user_data.clone(),
         dist: find_dist(app),

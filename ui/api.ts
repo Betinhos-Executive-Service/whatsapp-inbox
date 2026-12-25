@@ -325,8 +325,6 @@ export const api = {
   setLockPassword: (password: string, current: string) => request<LockStatus>("POST", "/api/lock/password", { password, current }),
   removeLockPassword: (current: string) => request<LockStatus>("POST", "/api/lock/remove", { current }),
   setAutoLock: (minutes: number) => request<LockStatus>("POST", "/api/lock/auto", { minutes }),
-  /** Sai de todas as contas, apaga as conversas deste computador e só então a senha. */
-  forgotLock: (confirm: string) => request<LockStatus>("POST", "/api/lock/forgot", { confirm }),
   chats: () => request<Chat[]>("GET", "/api/chats"),
   messages: (jid: string, before?: number) =>
     request<Message[]>("GET", `${chatPath(jid)}/messages${before ? `?before=${before}` : ""}`),

@@ -17,8 +17,6 @@ use serde_json::{Map, Value, json};
 use crate::mcp::{McpAccount, default_file, read_file};
 
 pub const INBOX_UNAVAILABLE: &str = "Abra o WhatsApp Inbox neste computador e tente de novo.";
-/// Pasta, na temporária do sistema, dos arquivos que a ferramenta de mídia entrega ao Claude Code.
-pub const FILES_DIR: &str = "whatsapp-inbox-mcp";
 /// Mesmo limite do envio pela interface.
 const MAX_MEDIA: u64 = 100 * 1024 * 1024;
 const PROPOSED: &str = "Rascunho proposto; a pessoa decide enviar no WhatsApp Inbox.";
@@ -797,7 +795,7 @@ fn run_tool(client: &Client, name: &str, a: &Map<String, Value>) -> Result<Tool,
             if file.mimetype.starts_with("image/") {
                 return Ok(Tool { content: vec![json!({ "type": "image", "data": B64.encode(&file.body), "mimeType": file.mimetype })], error: false });
             }
-            let dir = std::env::temp_dir().join(FILES_DIR).join(safe_id(&id));
+            let dir = std::env::temp_dir().join("whatsapp-inbox-mcp").join(safe_id(&id));
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let base = file.file_name.as_deref().map(|n| n.rsplit(['/', '\\']).next().unwrap_or(n)).filter(|n| !n.is_empty()).unwrap_or("arquivo");
             let path = dir.join(safe_name(base));

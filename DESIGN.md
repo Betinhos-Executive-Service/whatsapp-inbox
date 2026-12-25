@@ -18,5 +18,5 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Sem animação para bloquear nem desbloquear: é ação de teclado, repetida o dia todo.
 - Senha errada: erro no próprio campo e a espera no botão ("Tente de novo em 4 s"), desabilitado. Sem tremer e sem toast.
 - Durante uma chamada feita ou atendida o app não bloqueia: aviso "Encerre a chamada antes de bloquear o app.", para o Encerrar nunca sumir com o microfone aberto. Chamada recebida com o app bloqueado: só o aviso do sistema, sem nome.
-- "Esqueci a senha" troca o conteúdo do mesmo cartão (não abre outra janela): o que se perde em lista, palavra APAGAR digitada e botão `danger`.
+- A tela de bloqueio tem só o campo, o erro ou a espera e o botão Desbloquear: não há recuperação de senha. Como tirar a senha (remover o `app-lock.json`) fica em um aviso sempre visível em Configurações → Bloqueio do app.
 - Configurações: formulário de senha com até 360 px, dentro da própria seção; cada ação vale na hora, sem o "Salvar alterações".

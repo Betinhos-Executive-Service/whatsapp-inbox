@@ -27,6 +27,12 @@ Na primeira vez, leia o código QR pelo celular (WhatsApp › Aparelhos conectad
 
 O Windows pode mostrar "O Windows protegeu o computador" na primeira instalação, porque o instalador não tem assinatura digital paga. Clique em **Mais informações › Executar assim mesmo**.
 
+## Bloqueio do app
+
+Em **Configurações › Bloqueio do app** (só no app Tauri) dá para pedir uma senha ao abrir, depois de um tempo parado ou com `Ctrl+Shift+L`. É uma tranca de tela: o banco não é cifrado e o Claude Code conectado continua lendo e enviando.
+
+Não há recuperação de senha. Quem esquecer fecha o app (na bandeja, **Sair**), apaga o arquivo `app-lock.json` da pasta do app e abre de novo, sem perder conversas nem contas. A pasta é `%APPDATA%\WhatsApp Inbox` no Windows e `~/.config/WhatsApp Inbox` no Linux.
+
 ## Classificação (Jev ou DeepSeek)
 
 Em **Configurações › IA**, escolha quem classifica: **Jev** (chave do Jev, ou `JEV_API_KEY` em `.env.local`) ou **DeepSeek** (mesma chave usada em rascunho e resumo, ou `DEEPSEEK_API_KEY`). Sem chave do escolhido, o app usa o outro que tiver chave.

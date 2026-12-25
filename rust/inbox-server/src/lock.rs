@@ -4,9 +4,10 @@
 //! O arquivo (`FILE`) guarda o verificador, o tempo do bloqueio automático e os erros seguidos:
 //! - ausente: não há senha (é também o estado de quem nunca usou);
 //! - ilegível ou estragado: o app abre BLOQUEADO e nenhuma senha serve; cada tentativa relê o arquivo (pode ter
-//!   sido uma falha de leitura passageira) e "Esqueci a senha" é a saída.
+//!   sido uma falha de leitura passageira).
+//!
+//! Não há recuperação de senha: a saída é fechar o app e remover o arquivo.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
@@ -14,10 +15,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use inbox_core::calls::{Call, CallPhase};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::watch;
 
-use crate::app::{AppState, Shared, data_media_dir};
+use crate::app::{AppState, Shared};
 use crate::http::{ApiResult, HttpError, json as ok, json_status};
 use crate::password::{self, Tries, Verifier};
 use crate::routes::Ctx;
@@ -25,9 +26,6 @@ use crate::routes::Ctx;
 pub const FILE: &str = "app-lock.json";
 const AUTO_LOCK_MINUTES: [u64; 5] = [0, 1, 5, 15, 60];
 const DEFAULT_AUTO_LOCK: u64 = 15;
-/// Palavra digitada no "Esqueci a senha". Conferida aqui também: um pedido solto à rota não sai de conta nenhuma.
-const FORGOT_WORD: &str = "APAGAR";
-
 /// Relógio em ms que só anda para a frente, alheio à hora do computador.
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
@@ -80,7 +78,6 @@ pub enum LockError {
     NoPassword,
     Locked,
     Unreadable,
-    AccountDown,
     InCall,
     BadMinutes,
     UnknownAction,
@@ -95,8 +92,7 @@ impl IntoResponse for LockError {
             Self::Short => (400, "A senha precisa ter pelo menos 6 caracteres.", None),
             Self::NoPassword => (409, "O bloqueio do app não tem senha definida.", None),
             Self::Locked => (423, "O app está bloqueado.", None),
-            Self::Unreadable => (409, "Não foi possível ler a senha salva neste computador. Feche e abra o app; se continuar, use “Esqueci a senha”.", None),
-            Self::AccountDown => (409, "Uma das contas não abriu, então não dá para sair dela. Feche e abra o app e tente de novo.", None),
+            Self::Unreadable => (409, "Não foi possível ler a senha salva neste computador. Feche e abra o app; se continuar, feche-o de novo e apague o arquivo app-lock.json da pasta do app.", None),
             Self::InCall => (409, "Encerre a chamada antes de bloquear o app.", None),
             Self::BadMinutes => (400, "Tempo inválido. Use 0, 1, 5, 15 ou 60 minutos.", None),
             Self::UnknownAction => (404, "Rota não encontrada.", None),
@@ -141,10 +137,8 @@ pub struct AppLock {
     /// Uma operação com senha por vez: pedidos em paralelo não furam a espera entre tentativas.
     op: Mutex<()>,
     changed: watch::Sender<()>,
-    /// Contas do app pela pasta de dados; `None` = ainda não subiu ou falhou ao subir.
-    accounts: Mutex<HashMap<PathBuf, Option<Weak<AppState>>>>,
-    /// Pastas fora das contas com cópia de foto ou mídia: "Esqueci a senha" também as apaga.
-    copies: Mutex<Vec<PathBuf>>,
+    /// Contas no ar, para recusar o bloqueio durante uma chamada.
+    accounts: Mutex<Vec<Weak<AppState>>>,
 }
 
 impl std::fmt::Debug for AppLock {
@@ -160,7 +154,7 @@ impl AppLock {
         let saved = load(&file);
         let failures = if let Saved::Password(s) = &saved { s.failures } else { 0 };
         let inner = Inner { locked: !matches!(saved, Saved::None), saved, last_activity: now, tries: Tries::resume(failures, now) };
-        Arc::new(Self { file, clock, inner: Mutex::new(inner), op: Mutex::new(()), changed: watch::channel(()).0, accounts: Mutex::default(), copies: Mutex::default() })
+        Arc::new(Self { file, clock, inner: Mutex::new(inner), op: Mutex::new(()), changed: watch::channel(()).0, accounts: Mutex::default() })
     }
 
     fn now(&self) -> u64 {
@@ -203,7 +197,7 @@ impl AppLock {
     /// Bloqueio pedido pela pessoa. Recusado durante uma chamada, em qualquer conta: a tela de bloqueio esconderia o
     /// botão de encerrar com o microfone aberto.
     fn lock_by_hand(&self) -> Res {
-        let up: Vec<Shared> = self.accounts.lock().unwrap().values().flatten().filter_map(Weak::upgrade).collect();
+        let up: Vec<Shared> = self.accounts.lock().unwrap().iter().filter_map(Weak::upgrade).collect();
         if up.iter().filter_map(|a| a.wa.current_call()).any(|c| mic_in_use(&c)) {
             return Err(LockError::InCall);
         }
@@ -306,12 +300,11 @@ impl AppLock {
     pub fn remove_password(&self, current: &str) -> Res {
         let _op = self.op();
         self.check(current)?;
-        self.erase()
-    }
-
-    /// Apaga o arquivo antes de liberar: se o disco recusar, o app continua com senha.
-    fn erase(&self) -> Res {
-        gone(std::fs::remove_file(&self.file)).map_err(LockError::Other)?;
+        // Apaga o arquivo antes de liberar: se o disco recusar, o app continua com senha.
+        match std::fs::remove_file(&self.file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(LockError::Other(e.into())),
+            _ => {}
+        }
         let mut i = self.inner();
         i.saved = Saved::None;
         i.tries = Tries::default();
@@ -337,84 +330,16 @@ impl AppLock {
         self.store(stored)
     }
 
-    /// Conta que existe no app, mesmo que o servidor dela não suba: "Esqueci a senha" não vale sem sair dela.
-    pub fn expect_account(&self, data_dir: &Path) {
-        self.accounts.lock().unwrap().entry(data_dir.to_path_buf()).or_default();
-    }
-
-    /// Pasta com cópia de foto ou mídia que o "Esqueci a senha" também apaga.
-    pub fn erase_on_forget(&self, dir: PathBuf) {
-        self.copies.lock().unwrap().push(dir);
-    }
-
     pub(crate) fn account_up(&self, app: &Shared) {
-        self.accounts.lock().unwrap().insert(app.data_dir.clone(), Some(Arc::downgrade(app)));
-    }
-
-    pub fn account_removed(&self, data_dir: &Path) {
-        self.accounts.lock().unwrap().remove(data_dir);
-    }
-
-    /// "Esqueci a senha": sai de todas as contas, depois apaga os dados e só então a senha. Falhou no meio, a senha
-    /// fica e dá para repetir; os dados só começam a sair quando nenhuma conta está mais conectada.
-    async fn forget<F, Fut>(&self, sign_out: F) -> Res
-    where
-        F: Fn(Shared) -> Fut,
-        Fut: Future<Output = anyhow::Result<()>>,
-    {
-        if !self.status().enabled {
-            return Err(LockError::NoPassword);
-        }
-        let up: Option<Vec<Shared>> = self.accounts.lock().unwrap().values().map(|a| a.as_ref()?.upgrade()).collect();
-        let up = up.ok_or(LockError::AccountDown)?;
-        for app in &up {
-            sign_out(app.clone()).await.map_err(LockError::Other)?;
-        }
-        // Ponto único do "apagar os dados": sem esta linha, "Esqueci a senha" só sai das contas.
-        self.erase_local_data(up).await.map_err(LockError::Other)?;
-        let _op = self.op();
-        self.erase()
-    }
-
-    /// Apaga conversas, mídias, fotos, textos da IA e logs de todas as contas, e as cópias fora delas. Sem isto,
-    /// "Esqueci a senha" abriria tudo o que a tranca esconde: as conversas salvas aparecem mesmo sem WhatsApp conectado.
-    async fn erase_local_data(&self, apps: Vec<Shared>) -> anyhow::Result<()> {
-        let copies = self.copies.lock().unwrap().clone();
-        tokio::task::spawn_blocking(move || {
-            for app in apps {
-                app.store.clear_conversations()?;
-                gone(std::fs::remove_dir_all(data_media_dir(&app.data_dir)))?;
-                // As três últimas são da IA (`inbox-ai/src/service.rs`): texto de áudio, perfil do contato e tradução.
-                for name in ["photos", "transcripts", "personas", "translations"] {
-                    gone(std::fs::remove_dir_all(app.data_dir.join(name)))?;
-                }
-                for log in [&app.delivery.file, &app.conn_log] {
-                    gone(std::fs::remove_file(log))?;
-                    gone(std::fs::remove_file(crate::dlog::rotated(log)))?;
-                }
-                app.broadcast("reload", &Value::Null);
-            }
-            copies.into_iter().try_for_each(|dir| gone(std::fs::remove_dir_all(dir)))
-        })
-        .await?
+        let mut accounts = self.accounts.lock().unwrap();
+        accounts.retain(|a| a.strong_count() > 0);
+        accounts.push(Arc::downgrade(app));
     }
 }
 
 /// Chamada feita ou atendida; a que só está tocando não prende o bloqueio.
 fn mic_in_use(call: &Call) -> bool {
     matches!(call.state, CallPhase::Calling | CallPhase::Connecting | CallPhase::Active)
-}
-
-async fn sign_out(app: Shared) -> anyhow::Result<()> {
-    if app.wa.enabled() { app.wa.logout().await } else { Ok(()) }
-}
-
-/// Apagar o que já não existe não é erro.
-fn gone(removed: std::io::Result<()>) -> anyhow::Result<()> {
-    match removed {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-        _ => Ok(()),
-    }
 }
 
 /// Manda o evento `lock` às páginas desta conta a cada mudança, inclusive a do tempo parado.
@@ -444,30 +369,23 @@ pub async fn act(ctx: &mut Ctx, action: &str) -> ApiResult {
     let body = ctx.body().await?;
     let lock = ctx.app.lock.clone();
     let action = action.to_string();
-    let done = if action == "forgot" {
-        if body["confirm"] != FORGOT_WORD {
-            return Err(HttpError::new(400, format!("Digite {FORGOT_WORD} para confirmar.")));
-        }
-        lock.forget(sign_out).await
-    } else {
-        // Conferir senha é lento de propósito: fora das threads do tokio.
-        tokio::task::spawn_blocking(move || {
-            let text = |key: &str| body[key].as_str().unwrap_or_default();
-            match action.as_str() {
-                "lock" => lock.lock_by_hand(),
-                "activity" => {
-                    lock.touch();
-                    Ok(())
-                }
-                "auto" => lock.set_auto_lock(body["minutes"].as_u64().unwrap_or(u64::MAX)),
-                "password" => lock.set_password(text("current"), text("password")),
-                "remove" => lock.remove_password(text("current")),
-                "unlock" => lock.unlock(text("password")),
-                _ => Err(LockError::UnknownAction),
+    // Conferir senha é lento de propósito: fora das threads do tokio.
+    let done = tokio::task::spawn_blocking(move || {
+        let text = |key: &str| body[key].as_str().unwrap_or_default();
+        match action.as_str() {
+            "lock" => lock.lock_by_hand(),
+            "activity" => {
+                lock.touch();
+                Ok(())
             }
-        })
-        .await?
-    };
+            "auto" => lock.set_auto_lock(body["minutes"].as_u64().unwrap_or(u64::MAX)),
+            "password" => lock.set_password(text("current"), text("password")),
+            "remove" => lock.remove_password(text("current")),
+            "unlock" => lock.unlock(text("password")),
+            _ => Err(LockError::UnknownAction),
+        }
+    })
+    .await?;
     match done {
         Ok(()) => ok(&ctx.app.lock.status()),
         Err(e) => Ok(e.into_response()),

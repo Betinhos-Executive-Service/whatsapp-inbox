@@ -1,8 +1,16 @@
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
 use super::*;
+use crate::password::test_password;
 
 const MIN: u64 = 60_000;
+
+/// Define uma senha gerada num app ainda sem senha e a devolve.
+fn define(lock: &AppLock) -> String {
+    let password = test_password();
+    lock.set_password(&String::new(), &password).unwrap();
+    password
+}
 
 struct Rig {
     file: PathBuf,
@@ -31,8 +39,9 @@ fn sem_senha_nada_bloqueia() {
     l.lock_now();
     r.pass(1_000 * MIN);
     assert_eq!(l.status(), LockStatus { enabled: false, locked: false, auto_lock_minutes: 0, retry_after_ms: None });
-    assert!(matches!(l.unlock("x"), Err(LockError::NoPassword)));
-    assert!(matches!(l.set_password("", "curta"), Err(LockError::Short)));
+    assert!(matches!(l.unlock(&test_password()), Err(LockError::NoPassword)));
+    let short: String = test_password().chars().take(5).collect();
+    assert!(matches!(l.set_password(&String::new(), &short), Err(LockError::Short)));
     assert!(!r.file.exists());
 }
 
@@ -40,15 +49,16 @@ fn sem_senha_nada_bloqueia() {
 fn trocar_e_remover_pedem_a_senha_atual() {
     let r = Rig::new("trocar");
     let l = r.open();
-    l.set_password("", "primeira").unwrap();
+    let first = define(&l);
+    let second = test_password();
     assert!(!l.locked());
-    assert!(matches!(l.set_password("errada", "segunda"), Err(LockError::Wrong(_))));
+    assert!(matches!(l.set_password(&test_password(), &second), Err(LockError::Wrong(_))));
     r.pass(MIN);
-    l.set_password("primeira", "segunda").unwrap();
-    assert!(matches!(l.remove_password("primeira"), Err(LockError::Wrong(_))));
+    l.set_password(&first, &second).unwrap();
+    assert!(matches!(l.remove_password(&first), Err(LockError::Wrong(_))));
     assert!(l.status().enabled);
     r.pass(MIN);
-    l.remove_password("segunda").unwrap();
+    l.remove_password(&second).unwrap();
     assert!(!l.status().enabled && !r.file.exists());
 }
 
@@ -56,29 +66,29 @@ fn trocar_e_remover_pedem_a_senha_atual() {
 fn espera_e_imposta_e_sobrevive_a_reabrir() {
     let r = Rig::new("espera");
     let l = r.open();
-    l.set_password("", "segredo1").unwrap();
+    let (right, wrong) = (define(&l), test_password());
     l.lock_now();
-    assert!(matches!(l.unlock("errada1"), Err(LockError::Wrong(1000))));
+    assert!(matches!(l.unlock(&wrong), Err(LockError::Wrong(1000))));
     // Antes do prazo nem a certa é conferida, e a tentativa não conta como erro.
     r.pass(999);
-    assert!(matches!(l.unlock("segredo1"), Err(LockError::Wait(1))));
+    assert!(matches!(l.unlock(&right), Err(LockError::Wait(1))));
     r.pass(1);
-    assert!(matches!(l.unlock("errada2"), Err(LockError::Wrong(2000))));
+    assert!(matches!(l.unlock(&wrong), Err(LockError::Wrong(2000))));
     // Fechar e abrir o app não zera a espera.
     let l = r.open();
     assert_eq!(l.status().retry_after_ms, Some(2000));
     r.pass(2000);
     assert!(l.locked());
-    l.unlock("segredo1").unwrap();
+    l.unlock(&right).unwrap();
     l.lock_now();
-    assert!(matches!(l.unlock("errada3"), Err(LockError::Wrong(1000))), "o acerto zera a espera");
+    assert!(matches!(l.unlock(&wrong), Err(LockError::Wrong(1000))), "o acerto zera a espera");
 }
 
 #[test]
 fn bloqueia_ao_abrir_e_pelo_tempo_parado() {
     let r = Rig::new("parado");
     let l = r.open();
-    l.set_password("", "segredo1").unwrap();
+    let right = define(&l);
     l.set_auto_lock(5).unwrap();
     r.pass(4 * MIN);
     l.touch();
@@ -89,7 +99,7 @@ fn bloqueia_ao_abrir_e_pelo_tempo_parado() {
     l.touch();
     assert!(l.locked());
     assert!(matches!(l.set_auto_lock(0), Err(LockError::Locked)));
-    l.unlock("segredo1").unwrap();
+    l.unlock(&right).unwrap();
     l.set_auto_lock(0).unwrap();
     r.pass(10_000 * MIN);
     assert!(!l.locked(), "nunca");
@@ -101,7 +111,7 @@ fn bloqueia_ao_abrir_e_pelo_tempo_parado() {
 fn uso_depois_do_prazo_avisa_as_paginas() {
     let r = Rig::new("avisa");
     let l = r.open();
-    l.set_password("", "segredo1").unwrap();
+    define(&l);
     let told = l.changed.subscribe();
     l.touch();
     assert!(!told.has_changed().unwrap());
@@ -113,19 +123,19 @@ fn uso_depois_do_prazo_avisa_as_paginas() {
 #[test]
 fn arquivo_estragado_abre_bloqueado_e_se_recupera() {
     let r = Rig::new("estragado");
-    r.open().set_password("", "segredo1").unwrap();
+    let right = define(&r.open());
     let good = std::fs::read(&r.file).unwrap();
     for bad in [&b""[..], b"{}", b"\xff\xfe", &good[..good.len() / 2]] {
         std::fs::write(&r.file, bad).unwrap();
         let l = r.open();
         assert!(l.status().enabled && l.locked());
-        for guess in ["", "segredo1"] {
+        for guess in [&String::new(), &right] {
             assert!(matches!(l.unlock(guess), Err(LockError::Unreadable)));
         }
-        assert!(matches!(l.set_password("", "outra123"), Err(LockError::Unreadable)));
+        assert!(matches!(l.set_password(&String::new(), &test_password()), Err(LockError::Unreadable)));
         // Falha de leitura passageira: com o arquivo de volta, a senha vale sem reabrir o app.
         std::fs::write(&r.file, &good).unwrap();
-        l.unlock("segredo1").unwrap();
+        l.unlock(&right).unwrap();
     }
     std::fs::remove_file(&r.file).unwrap();
     assert!(!r.open().status().enabled, "ausente = sem senha");
@@ -135,22 +145,22 @@ fn arquivo_estragado_abre_bloqueado_e_se_recupera() {
 fn arquivo_que_volta_traz_a_espera() {
     let r = Rig::new("volta");
     let l = r.open();
-    l.set_password("", "segredo1").unwrap();
-    assert!(matches!(l.unlock("errada1"), Err(LockError::Wrong(1000))));
+    let right = define(&l);
+    assert!(matches!(l.unlock(&test_password()), Err(LockError::Wrong(1000))));
     let good = std::fs::read(&r.file).unwrap();
     std::fs::write(&r.file, b"{").unwrap();
     let l = r.open();
     std::fs::write(&r.file, good).unwrap();
-    assert!(matches!(l.unlock("segredo1"), Err(LockError::Wait(1000))));
+    assert!(matches!(l.unlock(&right), Err(LockError::Wait(1000))));
 }
 
 #[test]
 fn tentativas_em_paralelo_contam_uma_a_uma() {
     let r = Rig::new("paralelo");
     let l = r.open();
-    l.set_password("", "segredo1").unwrap();
+    define(&l);
     l.lock_now();
-    let tries: Vec<_> = (0..8).map(|i| (l.clone(), format!("errada{i}"))).map(|(l, p)| std::thread::spawn(move || l.unlock(&p))).collect();
+    let tries: Vec<_> = (0..8).map(|_| (l.clone(), test_password())).map(|(l, guess)| std::thread::spawn(move || l.unlock(&guess))).collect();
     let results: Vec<_> = tries.into_iter().map(|t| t.join().unwrap()).collect();
     assert_eq!(results.iter().filter(|r| matches!(r, Err(LockError::Wrong(1000)))).count(), 1, "{results:?}");
     assert_eq!(results.iter().filter(|r| matches!(r, Err(LockError::Wait(_)))).count(), 7, "{results:?}");
@@ -169,6 +179,7 @@ mod http {
     use super::*;
     use crate::{Config, Running, start};
     use inbox_core::inputs::IncomingMessage;
+    use serde_json::Value;
 
     async fn server(dir: &Path, lock: &Arc<AppLock>) -> Running {
         let cfg = Config { port: 0, data_dir: dir.into(), dist_dir: dir.join("dist"), wa_disabled: true, mcp_entry: None, mcp_file: dir.join("mcp.json"), audio: None, lock: Some(lock.clone()) };
@@ -208,13 +219,15 @@ mod http {
         let lock = r.open();
         let (a, b) = (server(&dir.join("a"), &lock).await, server(&dir.join("b"), &lock).await);
         seed(&a);
+        let (right, wrong_one) = (test_password(), test_password());
+        let short: String = right.chars().take(5).collect();
         let mut events = b.events();
         let post = |s, action: &'static str, body| call(s, "POST", action, body, false);
 
         assert_eq!(call(&a, "GET", "/api/lock", Value::Null, false).await, (200, json!({ "enabled": false, "locked": false, "autoLockMinutes": 0 })));
         assert_eq!(post(&a, "/api/lock/lock", json!({})).await.1["locked"], false);
-        assert_eq!(post(&a, "/api/lock/password", json!({ "password": "12345" })).await.0, 400);
-        let (status, set) = post(&a, "/api/lock/password", json!({ "password": "segredo1" })).await;
+        assert_eq!(post(&a, "/api/lock/password", json!({ "password": short })).await.0, 400);
+        let (status, set) = post(&a, "/api/lock/password", json!({ "password": right })).await;
         assert_eq!((status, &set), (200, &json!({ "enabled": true, "locked": false, "autoLockMinutes": 15 })));
         assert_eq!(post(&a, "/api/lock/auto", json!({ "minutes": 7 })).await.0, 400);
         assert_eq!(post(&a, "/api/lock/auto", json!({ "minutes": 5 })).await.1["autoLockMinutes"], 5);
@@ -231,45 +244,45 @@ mod http {
         assert_eq!((status, chats.as_array().map(Vec::len)), (200, Some(1)));
         assert_eq!(call(&a, "POST", "/api/chats/5511900000001%40s.whatsapp.net/read", json!({}), true).await.0, 200);
         let (_, state) = call(&a, "GET", "/api/state", Value::Null, true).await;
-        let (status, wrong) = post(&b, "/api/lock/unlock", json!({ "password": "errada99" })).await;
+        let (status, wrong) = post(&b, "/api/lock/unlock", json!({ "password": wrong_one })).await;
         assert_eq!((status, wrong["retryAfterMs"].as_u64()), (401, Some(1000)));
-        let (status, wait) = post(&a, "/api/lock/unlock", json!({ "password": "segredo1" })).await;
+        let (status, wait) = post(&a, "/api/lock/unlock", json!({ "password": right })).await;
         assert_eq!((status, wait["retryAfterMs"].as_u64()), (429, Some(1000)));
         for v in [&set, &state, &wrong, &wait] {
             let text = v.to_string();
-            for secret in ["segredo1", "errada99", "verifier", "salt", "app-lock"] {
-                assert!(!text.contains(secret), "{secret} em {text}");
+            // A mensagem não repete o que foi achado nem a resposta: poderia ser a própria senha.
+            for (i, hidden) in [right.as_str(), wrong_one.as_str(), "verifier", "salt", "app-lock"].into_iter().enumerate() {
+                assert!(!text.contains(hidden), "item {i} apareceu numa resposta");
             }
         }
         r.pass(1000);
-        assert_eq!(post(&b, "/api/lock/unlock", json!({ "password": "segredo1" })).await.1["locked"], false);
+        assert_eq!(post(&b, "/api/lock/unlock", json!({ "password": right })).await.1["locked"], false);
         assert_eq!(call(&a, "GET", "/api/lock", Value::Null, false).await.1["locked"], false);
         a.shutdown().await;
         b.shutdown().await;
     }
 
-    /// Página de outro site aberta no navegador: não apaga, não bloqueia e não gasta tentativas de senha.
+    /// Página de outro site aberta no navegador: não remove a senha, não bloqueia e não gasta tentativas.
     #[tokio::test]
     async fn outra_origem_nao_mexe_no_bloqueio() {
         let r = Rig::new("origem");
         let lock = r.open();
         let s = server(&r.file.parent().unwrap().join("a"), &lock).await;
-        seed(&s);
-        lock.set_password("", "segredo1").unwrap();
+        let right = define(&lock);
         let own = format!("http://127.0.0.1:{}", s.port);
         let json = "application/json";
-        for action in ["forgot", "unlock"] {
+        for action in ["lock", "remove", "unlock"] {
             // `no-cors` e formulário só mandam text/plain ou form; com JSON o navegador sempre manda o Origin.
             for (origin, content_type, status) in [("https://mau.example", json, 403), ("null", json, 403), ("http://127.0.0.1:1", json, 403), (own.as_str(), "text/plain", 415)] {
                 let req = ureq::post(format!("{own}/api/lock/{action}")).config().http_status_as_error(false).proxy(None).build();
                 let req = req.header("origin", origin).header("content-type", content_type);
-                let got = tokio::task::spawn_blocking(move || req.send(r#"{"confirm":"APAGAR","password":"errada99"}"#).unwrap().status().as_u16()).await.unwrap();
+                let body = json!({ "current": right, "password": test_password() }).to_string();
+                let got = tokio::task::spawn_blocking(move || req.send(body).unwrap().status().as_u16()).await.unwrap();
                 assert_eq!(got, status, "{action} de {origin}");
             }
         }
         let st = lock.status();
         assert!(st.enabled && !st.locked && st.retry_after_ms.is_none());
-        assert_eq!(s.state.store.list_chats(10).unwrap().len(), 1);
         s.shutdown().await;
     }
 
@@ -303,54 +316,5 @@ mod http {
         let page = crate::http::static_file(&s.state, &axum::http::Method::GET, &Default::default(), "/").await.unwrap_or_else(|_| panic!("index"));
         assert_eq!(page.headers()["x-frame-options"], "SAMEORIGIN");
         s.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn esqueci_so_apaga_a_senha_depois_de_sair_de_todas() {
-        let r = Rig::new("esqueci");
-        let dir = r.file.parent().unwrap().to_path_buf();
-        let lock = r.open();
-        lock.expect_account(&dir.join("c"));
-        let copies = dir.join("avatars");
-        std::fs::create_dir_all(&copies).unwrap();
-        std::fs::write(copies.join("x.jpg"), "dado").unwrap();
-        lock.erase_on_forget(copies.clone());
-        lock.erase_on_forget(dir.join("nunca-existiu"));
-        let (a, b) = (server(&dir.join("a"), &lock).await, server(&dir.join("b"), &lock).await);
-        let leftovers = |s: &Running| ["envios.log", "envios.log.1", "conexao.log", "media/x.jpg", "photos/x.jpg", "transcripts/x.txt", "personas/x.json", "translations/x.json"].map(|f| s.state.data_dir.join(f));
-        for s in [&a, &b] {
-            seed(s);
-            for f in leftovers(s) {
-                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-                std::fs::write(f, "dado").unwrap();
-            }
-        }
-        let forgot = json!({ "confirm": "APAGAR" });
-        let chats = |s: &Running| s.state.store.list_chats(10).unwrap().len();
-        assert_eq!(call(&a, "POST", "/api/lock/forgot", forgot.clone(), false).await.0, 409, "sem senha não apaga nada");
-        assert_eq!(chats(&a), 1);
-        lock.set_password("", "segredo1").unwrap();
-        lock.lock_now();
-        // A conta C não subiu: não dá para sair dela, então nada muda.
-        assert_eq!(call(&a, "POST", "/api/lock/forgot", forgot.clone(), false).await.0, 409);
-        assert!(lock.locked() && chats(&a) == 1);
-        lock.account_removed(&dir.join("c"));
-
-        assert_eq!(call(&a, "POST", "/api/lock/forgot", json!({}), false).await.0, 400, "sem a palavra digitada");
-
-        // Falha ao sair de uma conta: a senha fica e nenhuma conta perde dados.
-        let failed = lock.forget(|app: Shared| async move { if app.data_dir.ends_with("b") { anyhow::bail!("falhou") } else { Ok(()) } }).await;
-        assert!(matches!(failed, Err(LockError::Other(_))) && lock.locked() && r.file.exists());
-        assert!(chats(&a) == 1 && chats(&b) == 1 && leftovers(&a).iter().all(|f| f.exists()) && copies.exists());
-
-        let (status, done) = call(&a, "POST", "/api/lock/forgot", forgot, false).await;
-        assert_eq!((status, done), (200, json!({ "enabled": false, "locked": false, "autoLockMinutes": 0 })));
-        assert!(!copies.exists());
-        assert!(!r.file.exists() && chats(&a) == 0 && chats(&b) == 0);
-        for f in leftovers(&a).iter().chain(&leftovers(&b)) {
-            assert!(!f.exists(), "{f:?}");
-        }
-        a.shutdown().await;
-        b.shutdown().await;
     }
 }

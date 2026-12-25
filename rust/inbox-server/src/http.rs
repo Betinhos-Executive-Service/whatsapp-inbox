@@ -201,7 +201,7 @@ pub async fn static_file(app: &Shared, method: &Method, headers: &HeaderMap, pat
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type(&file)));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(if hashed { "public, max-age=31536000, immutable" } else { "no-cache" }));
     h.insert(header::ETAG, HeaderValue::from_str(&entry.etag).unwrap());
-    // Outro site não embute o app para induzir cliques (Bloquear, "Esqueci a senha").
+    // Outro site não embute o app para induzir cliques (no botão Bloquear, por exemplo).
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
     if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(entry.etag.as_str()) {
         *res.status_mut() = StatusCode::NOT_MODIFIED;

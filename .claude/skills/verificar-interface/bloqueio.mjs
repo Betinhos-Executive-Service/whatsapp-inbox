@@ -1,6 +1,6 @@
 // Bloqueio do app (B1, B2, B3 e B5) no servidor Rust com o seed fictício, WA_DISABLED=1 e SEM senha definida.
 // Uso: PLAYWRIGHT_CORE=<pasta do playwright-core> PORT=38303 node bloqueio.mjs <saída>
-// Termina em "Esqueci a senha", que APAGA as conversas da pasta de dados: rode só com pasta descartável.
+// Termina removendo a senha. Use uma pasta de dados descartável.
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -42,6 +42,7 @@ assert.equal(await heading.count(), 0);
 ok("sem senha: Ctrl+Shift+L não faz nada");
 
 await settings();
+await p.getByText("Não há recuperação de senha").waitFor();
 await shot("config-sem-senha");
 const [senha, repete] = [p.getByLabel("Senha", { exact: true }), p.getByLabel("Repita a senha")];
 await senha.fill("12345");
@@ -127,21 +128,22 @@ if (!process.env.SEM_ESPERA) {
   await p.keyboard.press("Control+Shift+L");
 }
 
-await p.getByRole("button", { name: "Esqueci a senha" }).click();
-const confirm = p.getByRole("button", { name: "Sair das contas e apagar" });
-assert.ok(await confirm.isDisabled());
-await shot("esqueci-a-senha");
+assert.equal(await p.locator(".lock button").count(), 1, "a tela de bloqueio só tem o Desbloquear");
 await p.setViewportSize({ width: 375, height: 700 });
 assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-await shot("esqueci-a-senha-375");
+await shot("tela-375");
+await unlock("segredo3");
+await p.locator(".chat-item").first().waitFor();
+await settings();
+await p.getByText("Não há recuperação de senha").waitFor();
+await shot("config-com-senha-375");
 await p.setViewportSize({ width: 1280, height: 800 });
-await p.getByRole("textbox").fill("apagar");
-await confirm.click();
-await heading.waitFor({ state: "detached" });
-await p.locator(".app, .connect").first().waitFor();
+await p.getByRole("button", { name: "Remover senha" }).click();
+await p.getByLabel("Senha atual").fill("segredo3");
+await p.getByRole("button", { name: "Remover senha" }).click();
+await p.getByRole("button", { name: "Ativar bloqueio" }).waitFor();
 assert.equal(JSON.parse((await api("/api/lock")).text).enabled, false);
-assert.equal((await api("/api/chats")).text, "[]");
-ok("B5: Esqueci a senha pede confirmação, apaga as conversas e só então a senha");
+ok("B5: remover pede a senha atual e tira o bloqueio");
 assert.deepEqual(errors, []);
 await browser.close();
 console.log("Tudo certo.");

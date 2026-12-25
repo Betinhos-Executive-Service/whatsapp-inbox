@@ -28,6 +28,7 @@ export function LockPanel({ notify }: { notify: Notify }) {
           Pede uma senha ao abrir o app, em todas as contas. Bloqueado, os avisos do sistema não mostram nome nem texto. As conversas no disco não são cifradas, e o Claude Code
           conectado continua lendo e enviando.
         </p>
+        <p className="hint hint--warning">Não há recuperação de senha: se esquecer, feche o app e apague o arquivo app-lock.json na pasta do app.</p>
         {!status.enabled ? (
           <PasswordForm key="set" mode="set" onDone={done} />
         ) : mode ? (
@@ -102,9 +103,6 @@ function PasswordForm({ mode, onDone, onCancel }: { mode: Mode; onDone: (s: Lock
         <>
           {field("password", mode === "set" ? "Senha" : "Senha nova", password, setPassword, "Pelo menos 6 caracteres.")}
           {field("repeat", "Repita a senha", repeat, setRepeat)}
-          <p className="hint hint--warning">
-            Guarde a senha: não dá para recuperar. Quem esquece só entra saindo de todas as contas, o que apaga as conversas deste computador.
-          </p>
         </>
       )}
       <div className="cluster">
