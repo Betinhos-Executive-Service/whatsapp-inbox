@@ -8,6 +8,7 @@ mod clipboard;
 mod files;
 mod float;
 mod float_rule;
+mod opening;
 mod platform;
 mod policy;
 mod splash;
@@ -30,7 +31,7 @@ use serde_json::{Value, json};
 use tauri::image::Image;
 use tauri::menu::{ContextMenu, Menu, MenuBuilder, MenuItemBuilder, CheckMenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::{DownloadEvent, NewWindowResponse, WebviewBuilder};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::window::{Color, WindowBuilder};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -247,6 +248,8 @@ fn layout(app: &AppHandle) {
             let _ = v.hide();
         }
     }
+    // Enquanto o app abre, o aviso "Abrindo…" fica por cima das páginas que acabaram de mudar de lugar.
+    opening::fit(app);
 }
 
 fn status_of(i: &Inst) -> (&'static str, String) {
@@ -330,19 +333,29 @@ fn write_mcp(c: &Ctx) {
 }
 
 fn activate(app: &AppHandle, id: &str) {
+    if !select(app, id) {
+        return;
+    }
+    if let Some(v) = app.get_webview(&label(id)) {
+        let _ = v.set_focus();
+    }
+}
+
+/// Troca a conta mostrada sem mexer no foco do teclado. Devolve se a conta existe.
+fn select(app: &AppHandle, id: &str) -> bool {
     let c = ctx(app);
     if !c.insts.lock().unwrap().contains_key(id) {
-        return;
+        return false;
     }
     let cur = c.registry.lock().unwrap().clone();
     if cur.active != id {
         persist(&c, accounts::set_active(&cur, id));
+        // Trocou de conta enquanto o app abria: a página dela pode já ter carregado e não avisaria de novo.
+        opening::uncover(app);
     }
     layout(app);
     push_rail(app);
-    if let Some(v) = app.get_webview(&label(id)) {
-        let _ = v.set_focus();
-    }
+    true
 }
 
 fn open_external(app: &AppHandle, url: &str) {
@@ -354,8 +367,9 @@ fn open_external(app: &AppHandle, url: &str) {
 /// Cada área só mostra o app local da sua conta; qualquer outro endereço abre no navegador padrão.
 fn nav_allowed(url: &url::Url, port: Option<u16>) -> bool {
     let local = port.is_some() && url.host_str() == Some("127.0.0.1") && url.port() == port;
-    let own = matches!(url.host_str(), Some("tauri.localhost") | Some("localhost")) || url.scheme() == "tauri" || url.scheme() == "about";
-    local || (own && port.is_none())
+    let own = matches!(url.host_str(), Some("tauri.localhost") | Some("localhost")) || url.scheme() == "tauri";
+    // `about:` sempre: a página em branco adiantada pode começar a carregar com o servidor já de pé.
+    local || url.scheme() == "about" || (own && port.is_none())
 }
 
 /// Só para o teste do CI: com INBOX_DEVTOOLS_PORT, abre o DevTools do WebView2 nessa porta.
@@ -374,17 +388,71 @@ fn devtools_args() -> Option<String> {
     Some(format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --use-fake-device-for-media-stream --remote-debugging-port={port}"))
 }
 
-fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
+/// Porta do servidor da conta; `None` antes de ele subir ou se falhou.
+fn inst_port(app: &AppHandle, id: &str) -> Option<u16> {
+    let c = ctx(app);
+    let insts = c.insts.lock().unwrap();
+    insts.get(id)?.running.as_ref().map(|r| r.port)
+}
+
+/// Tira o "Abrindo…" se a página que carregou (ou falhou) é a da conta na tela: a de outra pode ficar pronta antes.
+fn uncover_for(app: &AppHandle, id: &str) {
+    if active_id(&ctx(app)) == id {
+        opening::uncover(app);
+    }
+}
+
+/// Mostra o endereço na página da conta: reaproveita a que `start_instance` adiantou ou cria agora.
+fn open_page(app: &AppHandle, id: &str, url: url::Url) {
+    match app.get_webview(&label(id)) {
+        Some(v) => {
+            if let Err(e) = v.navigate(url) {
+                eprintln!("Falha ao abrir a página da conta: {e}");
+                uncover_for(app, id);
+            }
+        }
+        None => create_view(app, id, WebviewUrl::External(url)),
+    }
+    ensure_rail(app);
+}
+
+/// Canto onde as páginas nascem, até o `layout` pôr no lugar. No Windows fica fora da área visível: senão
+/// apareceria um quadrado por cima do "Abrindo…".
+fn birth_corner() -> LogicalPosition<f64> {
+    let corner = if cfg!(windows) { -100.0 } else { 0.0 };
+    LogicalPosition::new(corner, corner)
+}
+
+/// O trilho de contas é um WebView2 inteiro: só existe a partir da segunda conta, e depois da página dela.
+/// Criado sem foco: senão o WebView2 dele, escondido logo depois, fica com o foco do teclado do Windows.
+fn ensure_rail(app: &AppHandle) {
     let Some(window) = app.get_window("main") else { return };
-    let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
+    if !multiple(&ctx(app)) || app.get_webview("rail").is_some() {
+        return;
+    }
+    let rail = with_devtools_port(WebviewBuilder::new("rail", WebviewUrl::App("rail.html".into()))).focused(false).background_color(Color(0x0b, 0x12, 0x20, 255));
+    if let Err(e) = window.add_child(rail, birth_corner(), LogicalSize::new(RAIL_WIDTH, 820.0)) {
+        eprintln!("Falha ao criar o trilho de contas: {e}");
+    }
+    layout(app);
+}
+
+fn create_view(app: &AppHandle, id: &str, url: WebviewUrl) {
+    let Some(window) = app.get_window("main") else { return };
+    let (a1, a2, a3, a4, a5) = (app.clone(), app.clone(), app.clone(), app.clone(), app.clone());
+    // A porta é lida na hora: a página adiantada nasce antes de o servidor ter uma.
+    let (id1, id4, id5) = (id.to_string(), id.to_string(), id.to_string());
     let builder = with_devtools_port(WebviewBuilder::new(label(id), url))
         .initialization_script(BRIDGE)
+        // Só a conta ativa nasce com o foco: o Tauri devolve o foco à última página que o teve, e uma conta
+        // escondida ficaria com o teclado de quem saiu do app durante a abertura e voltou.
+        .focused(active_id(&ctx(app)) == id)
         .background_color(Color(240, 240, 240, 255))
         // Sem isto o Tauri pega o arquivo solto na janela (DragDropEvent, que o app não usa) e a página
         // não recebe o `drop`: arrastar arquivo para a conversa não anexava nada no Windows.
         .disable_drag_drop_handler()
         .on_navigation(move |u| {
-            let ok = nav_allowed(u, port);
+            let ok = nav_allowed(u, inst_port(&a1, &id1));
             if !ok {
                 open_external(&a1, u.as_str());
             }
@@ -395,14 +463,23 @@ fn create_view(app: &AppHandle, id: &str, url: WebviewUrl, port: Option<u16>) {
             NewWindowResponse::Deny
         })
         // Gravar áudio: sem isto o WebView2 pergunta a cada vez; site externo nunca recebe a permissão.
-        .on_permission_request(move |wv, kind| policy::media_permission(kind, wv.url().ok().as_ref(), port))
+        .on_permission_request(move |wv, kind| policy::media_permission(kind, wv.url().ok().as_ref(), inst_port(&a4, &id4)))
+        .on_page_load(move |_, page| {
+            // A página em branco adiantada não conta: o aviso "Abrindo…" só sai com a tela de verdade.
+            if matches!(page.event(), PageLoadEvent::Finished) && page.url().scheme() != "about" {
+                opening::step("pagina");
+                uncover_for(&a5, &id5);
+                opening::write_log(&ctx(&a5).user_data.join("logs"), VERSION);
+            }
+        })
         .on_download(move |_, event| match event {
             DownloadEvent::Requested { url, destination } => save_as(&a3, &url, destination),
             _ => true,
         });
-    let webview = window.add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(100.0, 100.0));
+    let webview = window.add_child(builder, birth_corner(), LogicalSize::new(100.0, 100.0));
     if let Err(e) = &webview {
         eprintln!("Falha ao criar a página da conta: {e}");
+        uncover_for(app, id);
     }
     // WebKitGTK: sem enable-media-stream (desligado por padrão) a página nem tem navigator.mediaDevices.
     // Daqui na thread da janela o ajuste roda na hora, antes de a página carregar.
@@ -493,6 +570,12 @@ async fn start_instance(app: AppHandle, account: Account) {
         id.clone(),
         Inst { account: account.clone(), running: None, state: None, origin: None, status: None, me: None, syncing: false, error: None, unread: 0 },
     );
+    // O WebView2 leva de 1 a 3 s para nascer: a página da conta ativa começa em branco já, enquanto o
+    // servidor sobe, e depois só navega. Fora do Windows a página nasce direto no endereço.
+    if cfg!(windows) && c.registry.lock().unwrap().active == id {
+        let (a, id) = (app.clone(), id.clone());
+        let _ = app.run_on_main_thread(move || create_view(&a, &id, WebviewUrl::External("about:blank".parse().unwrap())));
+    }
     let mcp_file = c.user_data.join("mcp.json");
     // Mesma porta da última abertura: o localStorage da página (rascunhos, tema, larguras) é por origem
     // e a origem inclui a porta. Nunca a porta guardada de outra conta: os rascunhos são por contato e
@@ -531,6 +614,7 @@ async fn start_instance(app: AppHandle, account: Account) {
     }
     match started {
         Ok(running) => {
+            opening::step("servidor");
             if !keep_saved {
                 accounts::save_port(&data_dir, running.port);
             }
@@ -576,9 +660,7 @@ async fn start_instance(app: AppHandle, account: Account) {
                 }
             });
             let a = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                create_view(&a, &id, WebviewUrl::External(origin.parse().unwrap()), Some(state.port));
-            });
+            let _ = app.run_on_main_thread(move || open_page(&a, &id, origin.parse().unwrap()));
         }
         Err(e) => {
             eprintln!("Conta {} não iniciou: {e:#}", account.name);
@@ -588,7 +670,9 @@ async fn start_instance(app: AppHandle, account: Account) {
             }
             let q: String = url::form_urlencoded::Serializer::new(String::new()).append_pair("m", &msg).finish();
             let a = app.clone();
-            let _ = app.run_on_main_thread(move || create_view(&a, &id, WebviewUrl::App(format!("erro.html?{q}").into()), None));
+            // Mesmo endereço que o Tauri dá às páginas do app (`WebviewUrl::App`) em cada sistema.
+            let base = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
+            let _ = app.run_on_main_thread(move || open_page(&a, &id, format!("{base}/erro.html?{q}").parse().unwrap()));
         }
     }
     push_rail(&app);
@@ -686,13 +770,12 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
 
 /// Tema da janela e iniciar com o Windows seguem as preferências da conta principal.
 fn apply_prefs(app: &AppHandle, prefs: &Value) {
+    let theme = prefs["theme"].as_str().unwrap_or("system");
     if let Some(w) = app.get_window("main") {
-        let _ = w.set_theme(match prefs["theme"].as_str() {
-            Some("dark") => Some(tauri::Theme::Dark),
-            Some("light") => Some(tauri::Theme::Light),
-            _ => None,
-        });
+        let _ = w.set_theme(opening::parse_theme(theme));
     }
+    // O estilo Minimalista é sempre claro (`ui/theme.ts`).
+    opening::save_theme(&ctx(app).user_data, if prefs["uiStyle"] == "minimal" { "light" } else { theme });
     // Empacotado só: em desenvolvimento registraria o executável de desenvolvimento.
     if cfg!(debug_assertions) {
         return;
@@ -1501,26 +1584,28 @@ fn run_installer(path: &std::path::Path, log: &dyn Fn(&str)) -> anyhow::Result<(
 }
 
 /// Windows: nome do app nas notificações e esquemas de link (o instalador também registra).
-/// Sem isso o Windows pode exibir o nome do executável como remetente. `reg.exe` sempre oculto.
+/// Sem isso o Windows pode exibir o nome do executável como remetente. Direto na API do registro: com
+/// `reg.exe` eram 8 processos em fila, mais de meio segundo antes de a janela existir.
+#[cfg(windows)]
 fn register_platform(c: &Ctx) {
-    if !cfg!(windows) || cfg!(debug_assertions) {
+    if cfg!(debug_assertions) {
         return;
     }
-    let reg = |args: &[&str]| {
-        let mut cmd = std::process::Command::new("reg");
-        cmd.args(args).arg("/f").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-        let _ = platform::hidden(&mut cmd).status();
+    let set = |key: &str, name: &str, value: &str| {
+        let result = windows_registry::CURRENT_USER.create(format!("Software\\Classes\\{key}")).and_then(|k| k.set_string(name, value));
+        if let Err(e) = result {
+            eprintln!("Falha ao registrar {key}: {e}");
+        }
     };
-    let key = format!("HKCU\\Software\\Classes\\AppUserModelId\\{}", toast::APP_ID);
-    reg(&["add", &key, "/v", "DisplayName", "/t", "REG_SZ", "/d", PRODUCT]);
+    let app_key = format!("AppUserModelId\\{}", toast::APP_ID);
+    set(&app_key, "DisplayName", PRODUCT);
     // IconUri precisa ser uma imagem pequena: com o .exe o shell lia o arquivo inteiro a cada toast.
-    reg(&["add", &key, "/v", "IconUri", "/t", "REG_SZ", "/d", &icon_path(c).to_string_lossy()]);
+    set(&app_key, "IconUri", &icon_path(c).to_string_lossy());
     if let Ok(exe) = std::env::current_exe() {
         for scheme in walink::LINK_SCHEMES {
-            let base = format!("HKCU\\Software\\Classes\\{scheme}");
-            reg(&["add", &base, "/ve", "/t", "REG_SZ", "/d", &format!("URL:{scheme}")]);
-            reg(&["add", &base, "/v", "URL Protocol", "/t", "REG_SZ", "/d", ""]);
-            reg(&["add", &format!("{base}\\shell\\open\\command"), "/ve", "/t", "REG_SZ", "/d", &format!("\"{}\" \"%1\"", exe.display())]);
+            set(scheme, "", &format!("URL:{scheme}"));
+            set(scheme, "URL Protocol", "");
+            set(&format!("{scheme}\\shell\\open\\command"), "", &format!("\"{}\" \"%1\"", exe.display()));
         }
     }
 }
@@ -1557,8 +1642,11 @@ async fn bridge(app: AppHandle, webview: Webview, channel: String, args: Value) 
     }
     if wl == "rail" {
         match channel.as_str() {
-            // O selo pedido antes de o trilho carregar se perdeu: pede de novo.
-            "rail:ready" => update_unread(&app),
+            // As contas e o selo enviados antes de o trilho carregar se perderam: manda de novo.
+            "rail:ready" => {
+                push_rail(&app);
+                update_unread(&app);
+            }
             "rail:select" => {
                 if let Some(id) = args.as_str() {
                     activate(&app, id);
@@ -1768,10 +1856,9 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .icon(icon)?
         .build()?;
-    // A página do trilho de contas; só aparece com duas ou mais contas. Criada sem foco: senão o
-    // WebView2 dela, escondido logo depois, fica com o foco do teclado do Windows.
-    let rail = with_devtools_port(WebviewBuilder::new("rail", WebviewUrl::App("rail.html".into()))).focused(false).background_color(Color(0x0b, 0x12, 0x20, 255));
-    window.add_child(rail, LogicalPosition::new(0.0, 0.0), LogicalSize::new(RAIL_WIDTH, 820.0))?;
+    // Tema da última abertura: as preferências ficam no banco, que ainda não abriu.
+    let _ = window.set_theme(opening::saved_theme(&ctx(app).user_data));
+    opening::cover(&window);
     let app2 = app.clone();
     window.on_window_event(move |event| match event {
         // Fechar a janela só esconde: o WhatsApp continua recebendo e o Jev classificando.
@@ -1900,9 +1987,15 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
     app.manage(c.clone());
     let app2 = app.clone();
     app.on_menu_event(move |_, event| on_menu(&app2, event.id().as_ref()));
-    register_platform(&c);
     create_window(app)?;
+    // A janela aparece já, com "Abrindo…"; banco, servidor e página sobem por trás dela.
+    if !hidden {
+        show_window(app);
+        opening::step("janela");
+    }
     create_tray(app)?;
+    #[cfg(windows)]
+    std::thread::spawn(move || register_platform(&c));
     watch_resume(app.clone());
     let app = app.clone();
     // Contas sobem em tarefas do runtime: nada bloqueia o laço de eventos da janela.
@@ -1919,9 +2012,12 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
             return;
         }
         let active = active_id(&c);
-        activate(&app, &active);
-        if !c.hidden {
-            show_window(&app);
+        // A janela já está na tela desde o começo. Quem a fechou ou foi para outro programa enquanto o app
+        // abria não a recebe de volta na frente.
+        if app.get_window("main").is_some_and(|w| w.is_focused().unwrap_or(false)) {
+            activate(&app, &active);
+        } else {
+            select(&app, &active);
         }
         // Primeira abertura depois de atualizar: "Atualizado para vX" e fim do popup do instalador.
         splash::after_start(&app, &c.user_data, VERSION, c.hidden);
@@ -1971,6 +2067,7 @@ fn watch_resume(app: AppHandle) {
 }
 
 fn main() {
+    opening::start();
     // O Claude Code abre este executável com `mcp`: servidor MCP (stdio), sem janela nem servidor HTTP.
     if std::env::args().nth(1).as_deref() == Some(inbox_server::mcp::MCP_ARG) {
         std::process::exit(if inbox_server::mcp_server::run_stdio().is_ok() { 0 } else { 1 });
