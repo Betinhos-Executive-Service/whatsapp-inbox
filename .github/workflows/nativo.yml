@@ -62,14 +62,10 @@ jobs:
         run: |
           gh release download -R "${{ github.repository }}" -p 'WhatsApp-Inbox-Setup-*.exe' -D "$env:RUNNER_TEMP\publicada"
           $publicado = (Get-ChildItem "$env:RUNNER_TEMP\publicada\*.exe" | Select-Object -First 1).FullName
-          # A versão da abertura rápida entra na comparação enquanto o instalador dela existir.
-          $pr215 = ''
-          $run = gh run list -R "${{ github.repository }}" -b claude/abertura-rapida -w tauri.yml -s success -L 1 --json databaseId --jq '.[0].databaseId'
-          if ($run) {
-            gh run download $run -R "${{ github.repository }}" -n instalador-tauri-windows -D "$env:RUNNER_TEMP\pr215"
-            $pr215 = (Get-ChildItem "$env:RUNNER_TEMP\pr215" -Recurse -Filter *.exe | Select-Object -First 1).FullName
-          }
-          ./native/ci/mede.ps1 -Publicado $publicado -Nativo "$PWD\nativo-exe\inbox-nativo.exe" -Pr215 "$pr215"
+          # A última versão antes da abertura rápida (v0.0.217) é o ponto de partida da comparação.
+          gh release download v0.0.216 -R "${{ github.repository }}" -p 'WhatsApp-Inbox-Setup-*.exe' -D "$env:RUNNER_TEMP\anterior"
+          $anterior = (Get-ChildItem "$env:RUNNER_TEMP\anterior\*.exe" | Select-Object -First 1).FullName
+          ./native/ci/mede.ps1 -Publicado $publicado -Nativo "$PWD\nativo-exe\inbox-nativo.exe" -Anterior $anterior
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:

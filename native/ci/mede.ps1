@@ -3,7 +3,7 @@
 param(
   [Parameter(Mandatory)] [string] $Publicado,
   [Parameter(Mandatory)] [string] $Nativo,
-  [string] $Pr215 = '',
+  [string] $Anterior = '',
   [int] $Frias = 10,
   [int] $Quentes = 5,
   [int] $MetaMs = 1300
@@ -57,9 +57,9 @@ for ($i = 0; $i -lt 12; $i++) {
 }
 
 $versoes = [ordered]@{ publicado = $null }
-if ($Pr215) { $versoes['abertura-rapida'] = $null }
+if ($Anterior) { $versoes['v0.0.216'] = $null }
 foreach ($v in @($versoes.Keys)) {
-  $inst = if ($v -eq 'publicado') { $Publicado } else { $Pr215 }
+  $inst = if ($v -eq 'publicado') { $Publicado } else { $Anterior }
   $p = Start-Process -PassThru $inst -ArgumentList '/S'; $p.WaitForExit()
   if ($p.ExitCode -ne 0) { throw "Instalador $inst terminou com código $($p.ExitCode)." }
   Copy-Item -Recurse "$env:LOCALAPPDATA\WhatsApp Inbox" "$raiz\$v"
@@ -89,6 +89,10 @@ function Aponta-Contas($pasta) {
 foreach ($v in @($versoes.Keys) -ne 'publicado') { Copy-Item -Recurse $base "$raiz\dados-$v"; Aponta-Contas "$raiz\dados-$v" }
 Aponta-Contas "$raiz\dados-vazio"
 
+# Arquivo de controle, que nenhuma versão usa: lido antes de cada abertura a frio, mostra se o disco da máquina travou.
+$controle = "$raiz\controle.bin"
+$bytes = New-Object byte[] (16MB); (New-Object Random 1).NextBytes($bytes); [IO.File]::WriteAllBytes($controle, $bytes)
+
 $linhas = @()
 $total = $Frias + $Quentes
 # A rodada 0 só aquece e tira as fotos.
@@ -100,6 +104,7 @@ for ($r = 0; $r -le $total; $r++) {
     Remove-Item $log -ErrorAction SilentlyContinue
     [Olho]::Aponta(2, 2)
     if ($tipo -ne 'quente') { $frio = [Olho]::Esfria(); if ($frio -ne 0) { throw "Não consegui esvaziar o cache de arquivos (código $frio)." } }
+    $disco = if ($tipo -ne 'quente') { [long](Measure-Command { [IO.File]::ReadAllBytes($controle) | Out-Null }).TotalMilliseconds } else { '' }
     $a = Abre $versoes[$v]
     $olho = [Olho]::new($a.Proc.Id, $a.Inicio)
     $interna = ''
@@ -118,8 +123,8 @@ for ($r = 0; $r -le $total; $r++) {
     if ($r -eq 0) { Foto "lista-$v" }
     if ($texto -lt 0) { Foto "erro-$v"; throw "O olho não achou a lista em '$v'." }
     if ($v -eq 'nativo') { Copy-Item $log "prova\fases-$r-$tipo.txt" }
-    $linhas += [pscustomobject]@{ rodada = $r; tipo = $tipo; versao = $v; janela = $olho.JanelaMs; conversas = $texto; fotos = $tudo; interna = $interna; capturas = $olho.Capturas }
-    "$tipo $r, ${v}: janela $($olho.JanelaMs), conversas $texto, com fotos $tudo, marca interna $interna ms ($($olho.Capturas) quadros diferentes)"
+    $linhas += [pscustomobject]@{ rodada = $r; tipo = $tipo; versao = $v; janela = $olho.JanelaMs; conversas = $texto; fotos = $tudo; interna = $interna; capturas = $olho.Capturas; disco = $disco }
+    "$tipo $r, ${v}: janela $($olho.JanelaMs), conversas $texto, com fotos $tudo, marca interna $interna ms ($($olho.Capturas) quadros diferentes; disco de controle $disco ms)"
     Encerra $a.Proc
   }
 }
@@ -137,6 +142,8 @@ $mediana = ($doNativo[[int][Math]::Floor(($doNativo.Count - 1) / 2)] + $doNativo
 $md += '', "Meta do nativo (mediana a frio até $MetaMs ms): **$(if ($mediana -le $MetaMs) { 'atingida' } else { 'não atingida' })** ($mediana ms)."
 $video = (Get-CimInstance Win32_VideoController | ForEach-Object Name) -join ', '
 $md += "Máquina: $env:NUMBER_OF_PROCESSORS núcleos, vídeo $video. Esvaziar o cache de arquivos não reproduz a primeira abertura depois de ligar o PC."
+$d = @($linhas | Where-Object tipo -eq 'fria' | ForEach-Object { [double]$_.disco } | Sort-Object)
+$md += "Disco: 16 MB de controle lidos em $($d[[int][Math]::Floor($d.Count / 2)]) ms na mediana e $($d[-1]) ms no pior caso."
 $md | Tee-Object prova\tempos.md
 
 # Cenas do nativo: rolagem, conversa aberta e os estados de borda.

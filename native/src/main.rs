@@ -254,6 +254,7 @@ impl Inbox {
         let grupo = conversa.jid.ends_with("@g.us");
         let corpo = match &self.painel {
             Painel::Nenhuma | Painel::Abrindo => div().into_any_element(),
+            Painel::Falhou(Falha::Ocupado) => aviso("O banco está em uso", "Clique na conversa para tentar de novo."),
             Painel::Falhou(f) => aviso_de_falha(f),
             Painel::Pronto(m) if m.is_empty() => aviso("Nenhuma mensagem nesta conversa", ""),
             Painel::Pronto(m) => {
