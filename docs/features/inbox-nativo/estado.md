@@ -28,7 +28,7 @@
 | # | Tarefa | Depende de | Cenários (IDs da spec) | Modelo | Feita |
 |---|---|---|---|---|---|
 | 1 | Protótipo de lista e conversa | | | Opus | sim |
-| 2 | Medir no CI ao lado do publicado | 1 | | Opus | em andamento: 2 rodadas, falta a do controle de disco |
+| 2 | Medir no CI ao lado do publicado | 1 | | Opus | sim (35ff70a) |
 | 3 | Medir e otimizar banco e backend, em PR próprio | | | Opus | #217, falta a última medição |
 | 4 | Conferir no PC do Renan, com ok | 2 | | Opus | 1ª medição feita em bee785a; faltam a frio e a mesma régua do publicado |
 
@@ -38,8 +38,11 @@
 | bee785a | publicado (v0.0.216) | 4.584 / 13.538 | 1.331 / 4.439 |
 | bee785a | abertura rápida (#215) | 3.399 / 16.152 | 1.066 / 1.141 |
 | bee785a | nativo | 363 / 10.476 | 190 / 202 |
+| 35ff70a | publicado (v0.0.217, com a abertura rápida) | 2.764 / 3.855 | 1.136 / 3.099 |
+| 35ff70a | v0.0.216 | 4.498 / 5.339 | 1.452 / 3.022 |
+| 35ff70a | nativo | **368 / 469** | 205 / 213 |
 
-Nas rodadas ruins outras versões também travaram, e o nativo só chegou ao próprio código aos 5 s: indício de disco da máquina do CI, a confirmar com o controle. O CI não reproduz a primeira abertura depois de ligar o PC.
+Nas rodadas ruins outras versões também travaram, e o nativo só chegou ao próprio código aos 5 s: indício de travamento da máquina do CI. Em 35ff70a o travamento não se repetiu (controle de disco: 11 ms na mediana, 15 no pior caso), então a causa continua sem prova. O CI não reproduz a primeira abertura depois de ligar o PC.
 
 ### PC do Renan (bee785a, banco real só leitura, sem esvaziar o cache)
 Sete aberturas até a lista na tela: 1844 (primeira), 1094, 966, 1065, 1004, 1518 e 461 ms; mediana 1065. Rolagem: mediana 8,8 ms por quadro.
