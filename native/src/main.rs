@@ -471,8 +471,35 @@ fn hora_da_lista(ms: i64, agora: i64) -> String {
     }
 }
 
+/// Carrega o driver de vídeo em paralelo com as fontes; o GPUI faz um depois do outro. Experimento para comparar
+/// no mesmo executável, ligado por NATIVO_PREPARA_VIDEO. O dispositivo criado não é liberado, para o driver
+/// continuar carregado até o GPUI criar o dele.
+#[cfg(windows)]
+fn prepara_video() {
+    use std::ffi::c_void;
+    use std::ptr::{null, null_mut};
+    #[link(name = "d3d11")]
+    unsafe extern "system" {
+        fn D3D11CreateDevice(
+            adaptador: *mut c_void, tipo: i32, rasterizador: *mut c_void, opcoes: u32, niveis: *const i32, quantos: u32, sdk: u32,
+            dispositivo: *mut *mut c_void, nivel: *mut i32, contexto: *mut *mut c_void,
+        ) -> i32;
+    }
+    const HARDWARE: i32 = 1;
+    const BGRA: u32 = 0x20;
+    const SDK: u32 = 7;
+    let mut dispositivo = null_mut();
+    // SAFETY: os ponteiros nulos são opcionais na API; `dispositivo` é uma variável local viva.
+    let codigo = unsafe { D3D11CreateDevice(null_mut(), HARDWARE, null_mut(), BGRA, null(), 0, SDK, &mut dispositivo, null_mut(), null_mut()) };
+    fases::marca(&format!("vídeo preparado em paralelo ({codigo:#x})"));
+}
+
 fn main() {
     fases::marca("main");
+    #[cfg(windows)]
+    if std::env::var_os("NATIVO_PREPARA_VIDEO").is_some() {
+        std::thread::spawn(prepara_video);
+    }
     let usuario = dados::pasta_do_usuario();
     let pasta = dados::pasta_da_conta(&usuario);
     let (envia, leituras) = async_channel::unbounded();
@@ -488,7 +515,10 @@ fn main() {
             std::thread::sleep(Duration::from_secs(1));
         }
     });
-    gpui_platform::application().run(move |cx: &mut App| {
+    let app = gpui_platform::application();
+    // Até aqui: fontes e COM do Windows. Até "gpui pronto": placa de vídeo.
+    fases::marca("gpui criado");
+    app.run(move |cx: &mut App| {
         fases::marca("gpui pronto");
         let fontes: [&'static [u8]; 3] = [
             include_bytes!("../fontes/Manrope-Medium.ttf"),

@@ -12,7 +12,7 @@
 - Direção: sistema denso, tokens de `ui/design-tokens.css`, linha de 60 px
 - Go: pendente
 - PROD: ainda não
-- Atualizado: 01/01/2027 20:34
+- Atualizado: 01/01/2027 20:37
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -30,7 +30,7 @@
 | 1 | Protótipo de lista e conversa | | | Opus | sim |
 | 2 | Medir no CI ao lado do publicado | 1 | | Opus | em andamento: 2 rodadas, falta a do controle de disco |
 | 3 | Medir e otimizar banco e backend, em PR próprio | | | Opus | #217, falta a última medição |
-| 4 | Conferir no PC do Renan, com ok | 2 | | Opus | |
+| 4 | Conferir no PC do Renan, com ok | 2 | | Opus | 1ª medição feita em bee785a; faltam a frio e a mesma régua do publicado |
 
 ## Medições (ms, mediana / pior, conversas na tela)
 | Rodada | Versão | Abertura a frio | A quente |
@@ -40,6 +40,21 @@
 | bee785a | nativo | 363 / 10.476 | 190 / 202 |
 
 Nas rodadas ruins outras versões também travaram, e o nativo só chegou ao próprio código aos 5 s: indício de disco da máquina do CI, a confirmar com o controle. O CI não reproduz a primeira abertura depois de ligar o PC.
+
+### PC do Renan (bee785a, banco real só leitura, sem esvaziar o cache)
+Sete aberturas até a lista na tela: 1844 (primeira), 1094, 966, 1065, 1004, 1518 e 461 ms; mediana 1065. Rolagem: mediana 8,8 ms por quadro.
+
+| Trecho | Mediana |
+|---|---|
+| Processo criado até `main` | 96 ms |
+| `main` até GPUI pronto (fontes, COM e driver de vídeo) | **706 ms** |
+| GPUI pronto até janela criada | 180 ms |
+| Janela criada até a lista na tela | 86 ms |
+
+- O banco é lido em paralelo, em cerca de 34 ms: não é o gargalo. No CI, a quente, o trecho até o GPUI pronto leva cerca de 60 ms, e lá o vídeo é emulado.
+- App 0.0.217 no mesmo PC: página carregada em 2124 ms após instalar e 1173 ms na abertura seguinte. Página carregada não é lista na tela: não compare direto.
+- Hipótese a testar: driver de vídeo (Intel Iris Xe) ou consulta às fontes do sistema. A marca "gpui criado" separa os dois, e NATIVO_PREPARA_VIDEO testa carregar o driver em paralelo.
+- Sem medição depois de reiniciar o PC nem de horas fechado.
 
 ## Pendências e fora de escopo
 - O CI do nativo não roda quando só `rust/inbox-core` muda: o protótipo pode deixar de compilar sem aviso. Separar os testes num workflow próprio se ele virar produto.
