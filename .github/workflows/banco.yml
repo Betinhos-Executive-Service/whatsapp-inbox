@@ -1,0 +1,40 @@
+# Mede o banco do app (abrir, lista, conversa, busca) antes e depois de um PR que mexe nele: a base do PR e o
+# PR, na mesma máquina, com dados fictícios. Não publica nada e não reprova por tempo: a tabela sai no resumo.
+name: banco
+
+on:
+  pull_request:
+    paths: ["rust/inbox-core/**", "scripts/ci/mede-banco.sh", ".github/workflows/banco.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: banco-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  medir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: depois
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: antes
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            antes/rust
+            depois/rust
+      - name: Compilar as duas versões com a mesma medição
+        run: |
+          cp depois/rust/inbox-core/examples/abertura.rs antes/rust/inbox-core/examples/
+          for v in antes depois; do (cd $v/rust && cargo build --release -p inbox-core --example abertura); done
+      - name: Medir
+        run: |
+          bash depois/scripts/ci/mede-banco.sh antes/rust/target/release/examples/abertura depois/rust/target/release/examples/abertura "$RUNNER_TEMP/banco" | tee -a "$GITHUB_STEP_SUMMARY"
