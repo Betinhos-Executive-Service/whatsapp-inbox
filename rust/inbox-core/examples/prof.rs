@@ -17,7 +17,7 @@ fn main() -> anyhow::Result<()> {
         while let Some(r) = rows.next().unwrap() { let _ = r.get_ref(0).unwrap(); }
     });
     for (n, q) in [
-        ("ai", "select chat_jid, count(*), coalesce(sum(input_tokens + output_tokens), 0), coalesce(sum(cost_usd), 0) from ai_usage indexed by ai_usage_chat where chat_jid is not null group by chat_jid"),
+        ("ai", "select chat_jid, count(*), coalesce(sum(input_tokens + output_tokens), 0), coalesce(sum(cost_usd), 0) from ai_usage indexed by ai_usage_chat_totals where chat_jid is not null group by chat_jid"),
         ("pins", "select p.chat_jid, json_group_array(json_object('id', p.message_id, 'until', p.until, 'at', p.at, 'text', m.text, 'fromMe', m.from_me)) from pins p left join messages m on m.chat_jid = p.chat_jid and m.id = p.message_id where p.until > unixepoch() * 1000 group by p.chat_jid"),
         ("rem", "select chat_jid, min(due_at) from reminders where done_at is null group by chat_jid"),
     ] {
