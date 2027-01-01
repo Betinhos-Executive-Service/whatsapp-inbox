@@ -79,6 +79,7 @@ pub fn close_call(account: &str, call_id: &str, _id: u32) {
     remove(account, Some(call_id));
 }
 
+#[cfg(windows)]
 pub const APP_ID: &str = "br.com.betinhos.whatsapp-inbox";
 
 /// Mostra o toast e chama `on_action` quando a pessoa clica. Devolve o id (Linux) para substituir depois.

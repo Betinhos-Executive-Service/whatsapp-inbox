@@ -2,6 +2,10 @@
 
 Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e `ui/ds/`; nada de cor solta.
 
+## Abertura do app (`rust/inbox-desktop/src/opening.rs`, só Windows)
+- A janela aparece antes do banco, do servidor e da página: fundo `--bt-color-canvas` do tema da última abertura, ícone de 56 px e "Abrindo…" em 15 px no centro. Desenhada pelo Windows (Segoe UI), porque o WebView2 ainda não existe.
+- Sem animação nem barra de progresso: dura pouco e não há porcentagem real para mostrar. Some quando a página da conta termina de carregar.
+
 ## Movimento (fichas em `ui/motion.ts` e `ui/styles/motion.css`)
 - Direção "C · Expressiva": molas (`spring(ms, quique)`) com quique na entrada. Sem número solto: o CSS usa as variáveis, o script usa `MOTION`; os dois lados mudam juntos (há teste).
 - `fast` (220, .18): menus, seletores e barras pequenas. `panel` (360, .24): modais, gavetas e painéis. `move` (420, .22): o que se desloca (lista, conversa, imagem). `bubble` (440, .38): balão novo. `detail` (460, .45): reação, contador, enviar, tique.

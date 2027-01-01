@@ -6,6 +6,7 @@ description: "Verifica os instaladores do app Tauri e a migração Electron → 
 
 ## Cobre
 - `installer/tauri-hooks.nsh`, `rust/inbox-desktop/tauri.conf.json`, `scripts/tauri.mjs`, `scripts/upload-assets.mjs`, `scripts/release.mjs`, `.github/workflows/tauri.yml`, `.github/workflows/release.yml`.
+- Tempo de abertura: `rust/inbox-desktop/src/opening.rs`, `setup`/`start_instance` em `main.rs` e `scripts/ci/mede-abertura.ps1`.
 
 ## Preparar ambiente
 - Nada local: o NSIS só roda no Windows. A prova é o workflow `tauri` do PR (runner `windows-latest` e `ubuntu-latest`).
@@ -21,8 +22,9 @@ description: "Verifica os instaladores do app Tauri e a migração Electron → 
    - "Bloqueio do app pelo atalho e pela senha" (entrada real do Windows): define uma senha gerada na hora pela API da página, `Ctrl+Shift+L` com a janela em foco tem de bloquear (a página fica só com a tela de bloqueio e o foco no campo da senha), a senha digitada e Enter desbloqueiam, e o passo termina sem senha mesmo se falhar; guarda `prova/bloqueio.png`;
    - "Janela reabre na mesma posição e tamanho" move e redimensiona a janela (SetWindowPos), encerra o app à força e exige que ele reabra com o mesmo retângulo (±2 px); mostra o `%APPDATA%\br.com.betinhos.whatsapp-inbox\.window-state.json` do plugin window-state;
    - por fim, o passo "Atualizar pelo botão do app" pede `update:install-version` pela ponte (o mesmo caminho do "Atualizar agora"): o app tem de fechar sem travar, instalar a v0.0.173 e reabrir; e, em toda amostra (0,5 s) com o app fechado, o popup do instalador (`splash.ps1` num powershell) tem de estar vivo. Guarda `prova/durante-atualizacao.png` e o `splash.log` (`abrindo` → `exibindo`; erro do script aparece como `erro: ...`). Se falhar, o passo mostra o fim do `atualizacao.log` e eventos 1000 (travamento) do Windows.
-3. Job `linux`: `pnpm exe:tauri` gera `WhatsApp-Inbox.AppImage`, e o sha512 do `latest-linux.yml` confere.
-4. Baixe o artefato `prova-migracao-windows` (`depois-migracao.png` e logs) e mostre o print.
+3. Job `abertura`: instala a versão publicada e a do PR, usa o mesmo banco fictício de 93 mil mensagens e mede a frio o tempo até a janela e até a lista de conversas. Falha se a janela passar de 1,3 s ou se as conversas demorarem mais de 25% acima da publicada (a do PR é compilada sem otimização). Baixe `prova-abertura` (tabela `abertura.md`, prints de cada momento e `abertura.log`). Na máquina de quem usa, os tempos de cada etapa ficam em `%APPDATA%\WhatsApp Inbox\logs\abertura.log`.
+4. Job `linux`: `pnpm exe:tauri` gera `WhatsApp-Inbox.AppImage`, e o sha512 do `latest-linux.yml` confere.
+5. Baixe o artefato `prova-migracao-windows` (`depois-migracao.png` e logs) e mostre o print.
 
 ## Casos de borda
 - O nome do exe é o mesmo nos dois apps (`WhatsApp Inbox.exe`): o `taskkill` do hook também encerra os servidores MCP do Electron.

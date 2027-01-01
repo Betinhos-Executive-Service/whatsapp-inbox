@@ -41,7 +41,9 @@ webkit2gtk = { version = "3", features = ["v2_4"] }
 
 # Toast do WinRT (Tag/Group, campo de resposta e Central de Ações); a mesma versão que o Tauri já usa.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications", "Win32_System", "Win32_System_WindowsProgramming"] }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System", "Win32_System_LibraryLoader", "Win32_System_WindowsProgramming", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+# Nome do app nas notificações e links whatsapp://, sem abrir o reg.exe; a mesma versão que o auto-launch já traz.
+windows-registry = "0.6"
 # Nível de memória do WebView2 com a janela em segundo plano; a mesma versão que o Tauri já usa.
 webview2-com = "0.39"
 # Lista de arquivos (CF_HDROP) na área de transferência; a mesma versão que o arboard já usa.
