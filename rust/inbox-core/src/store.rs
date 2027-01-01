@@ -454,24 +454,29 @@ impl Store {
     }
 
     fn ai_totals(&self, conn: &Connection) -> Result<Arc<HashMap<String, AiUsageTotals>>> {
-        let sig: (i64, i64, i64) = conn
-            .prepare_cached("select count(*), coalesce(max(rowid), 0), coalesce(sum(rowid), 0) from ai_usage")?
-            .query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        if let Some((s, map)) = self.ai_totals.lock().unwrap().as_ref() {
-            if *s == sig {
+        // A assinatura também varre o índice: só vale a pena quando há um total guardado para comparar.
+        if let Some((saved, map)) = self.ai_totals.lock().unwrap().as_ref() {
+            let sig: (i64, i64, i64) = conn
+                .prepare_cached("select count(*), coalesce(max(rowid), 0), coalesce(sum(rowid), 0) from ai_usage")?
+                .query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            if *saved == sig {
                 return Ok(map.clone());
             }
         }
-        // Soma na ordem do índice (conversa, rowid), a mesma da subconsulta: o total em ponto flutuante não muda.
+        // O índice `ai_usage_chat_totals` tem todas as colunas: soma e assinatura saem dele, sem ler a tabela.
         let mut stmt = conn.prepare_cached(
-            "select chat_jid, count(*), coalesce(sum(input_tokens + output_tokens), 0), coalesce(sum(cost_usd), 0)
-               from ai_usage indexed by ai_usage_chat where chat_jid is not null group by chat_jid",
+            "select chat_jid, count(*), coalesce(sum(input_tokens + output_tokens), 0), coalesce(sum(cost_usd), 0), max(rowid), sum(rowid)
+               from ai_usage group by chat_jid",
         )?;
-        let map: HashMap<String, AiUsageTotals> = stmt
-            .query_map([], |r| {
-                Ok((r.get(0)?, AiUsageTotals { calls: opt_i64(r, 1)?.unwrap_or(0), tokens: opt_i64(r, 2)?.unwrap_or(0), cost_usd: opt_f64(r, 3)?.unwrap_or(0.0) }))
-            })?
-            .collect::<Result<_, _>>()?;
+        let mut rows = stmt.query([])?;
+        let (mut sig, mut map) = ((0, 0, 0), HashMap::new());
+        while let Some(r) = rows.next()? {
+            let calls: i64 = r.get(1)?;
+            sig = (sig.0 + calls, sig.1.max(r.get(4)?), sig.2 + r.get::<_, i64>(5)?);
+            if let Some(jid) = opt_str(r, 0)? {
+                map.insert(jid, AiUsageTotals { calls, tokens: opt_i64(r, 2)?.unwrap_or(0), cost_usd: opt_f64(r, 3)?.unwrap_or(0.0) });
+            }
+        }
         let map = Arc::new(map);
         *self.ai_totals.lock().unwrap() = Some((sig, map.clone()));
         Ok(map)
@@ -742,21 +747,21 @@ fn migrate_usage_providers(conn: &Connection) -> Result<()> {
       drop table ai_usage_old;
       create index if not exists ai_usage_at on ai_usage(at desc);
       create index if not exists ai_usage_chat on ai_usage(chat_jid);
+      create index if not exists ai_usage_chat_totals on ai_usage(chat_jid, input_tokens, output_tokens, cost_usd);
       commit;",
         &SCHEMA[start..end]
     ))?;
     Ok(())
 }
 
-/// Índice de busca ao abrir: monta na primeira vez e refaz se a contagem ou a última linha não bater com as
-/// mensagens (linha sobrando além da última faria a próxima mensagem falhar ao gravar). A conferência
-/// linha a linha lê o banco inteiro (segundos com o disco frio) e fica para depois, em `Store::check_search`.
+/// Índice de busca ao abrir: monta na primeira vez e refaz se a última linha não bater com a última mensagem
+/// (linha sobrando além dela faria a próxima mensagem falhar ao gravar). Contar as linhas ou conferir uma a uma
+/// lê megabytes do disco e segura a abertura: fica para depois, em `Store::check_search`.
 fn setup_search(conn: &Connection) -> Result<()> {
     conn.execute_batch(SEARCH_SCHEMA)?;
     // `messages_fts_docsize` é a tabela do FTS5 com uma linha por texto indexado.
     let same: bool = conn.query_row(
-        "select (select count(*) from messages) = (select count(*) from messages_fts_docsize)
-            and (select max(rowid) from messages) is (select max(id) from messages_fts_docsize)",
+        "select (select max(rowid) from messages) is (select max(id) from messages_fts_docsize)",
         [],
         |r| r.get(0),
     )?;
@@ -1331,8 +1336,8 @@ mod cache_tests {
         }
     }
 
-    /// Falta de linhas aparece na contagem e é refeita já ao abrir; linha trocada, com a contagem certa, só na
-    /// conferência completa que o servidor roda depois.
+    /// Diferença na última linha é refeita já ao abrir; linha que falta no meio ou trocada, só na conferência
+    /// completa que o servidor roda depois.
     #[test]
     fn indice_de_busca_volta_a_bater_com_as_mensagens() {
         let (s, dir) = open("indice");
@@ -1345,12 +1350,13 @@ mod cache_tests {
         drop(s);
 
         let s = Store::open(&path).unwrap();
-        assert!(search_matches(&s.read()).unwrap(), "linha que faltava volta ao abrir");
+        assert!(!search_matches(&s.read()).unwrap(), "a abertura só olha a última linha");
+        assert!(s.check_search().unwrap(), "linha que faltava volta na conferência");
         s.write().execute("update messages_fts set id = 'trocada' where id = '3'", []).unwrap();
         drop(s);
 
         let s = Store::open(&path).unwrap();
-        assert!(!search_matches(&s.read()).unwrap(), "a contagem sozinha não vê a linha trocada");
+        assert!(!search_matches(&s.read()).unwrap(), "a abertura não vê a linha trocada");
         assert!(s.check_search().unwrap());
         assert!(search_matches(&s.read()).unwrap());
         s.write().execute_batch("delete from messages_fts where id = '4'; insert into messages_fts (rowid, text, chat_jid, id) values (6, 'sobra', 'a@s.whatsapp.net', 'sobra');").unwrap();

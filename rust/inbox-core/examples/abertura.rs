@@ -33,7 +33,7 @@ fn generate(path: &str) -> anyhow::Result<()> {
         for i in 0..MESSAGES {
             let (c, turn) = (i % CHATS, i / CHATS);
             let raw = format!("{{\"ficticio\":\"{}\"}}", "x".repeat(300 + (i % 5) as usize * 150));
-            message.execute(params![jid(c), format!("FICTICIA{i}"), jid(c), (turn + c) % 3 == 0, now - c * 60_000 - (MESSAGES / CHATS - turn) * 1_500_000, text(turn * 13 + c), raw])?;
+            message.execute(params![jid(c), format!("FICTICIA{i}"), jid(c), (turn + c) % 3 == 0, now - c * 60_000 - (MESSAGES / CHATS - turn) * 1_500_000, format!("{}{}", text(turn * 13 + c), if i % 50 == 7 { " Congonhas" } else { "" }), raw])?;
         }
         let mut ai = db.prepare("insert into ai_usage (at, provider, kind, chat_jid, model, input_tokens, output_tokens, cost_usd) values (?, 'jev', 'classificar', ?, 'ficticio', ?, 40, ?)")?;
         for i in 0..AI_CALLS {
@@ -65,7 +65,8 @@ fn measure(path: &str) -> anyhow::Result<()> {
     step("total de não lidas", || store.unread_total())?;
     step("abrir conversa (80)", || store.list_messages(&jid(0), None, 80))?;
     step("abrir outra conversa", || store.list_messages(&jid(300), None, 80))?;
-    step("buscar", || store.search("aeroporto", 50))?;
+    step("buscar palavra em 2% das mensagens", || store.search("congonhas", 50))?;
+    step("buscar palavra em 1/3 ou mais", || store.search("aeroporto", 50))?;
     step("lista após 1 mudança", || {
         let db = store.write();
         db.execute("update chats set unread = unread + 1 where jid = ?", [jid(1)])?;
