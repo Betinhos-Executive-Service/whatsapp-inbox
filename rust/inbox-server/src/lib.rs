@@ -123,6 +123,9 @@ fn random_token() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Folga entre o app abrir e a conferência do índice de busca.
+const SEARCH_CHECK_DELAY: Duration = Duration::from_secs(30);
+
 /// Abre o banco, escuta em 127.0.0.1 e devolve o servidor rodando em segundo plano (tarefas tokio).
 pub async fn start(config: Config) -> anyhow::Result<Running> {
     start_with(config, None).await
@@ -170,7 +173,19 @@ async fn start_with(config: Config, wa: Option<Arc<dyn inbox_core::wa::WaClient>
     state.lock.account_up(&state);
     host.bind(&state);
     // Eventos do WhatsApp, lembretes (a cada 30 s e já ao abrir) e a batida de 25 s do SSE.
-    let tasks = events::start(&state);
+    let mut tasks = events::start(&state);
+    // Conferência completa do índice de busca: lê o banco inteiro, então espera a tela abrir.
+    tasks.push(tokio::spawn({
+        let store = state.store.clone();
+        async move {
+            tokio::time::sleep(SEARCH_CHECK_DELAY).await;
+            match tokio::task::spawn_blocking(move || store.check_search()).await {
+                Ok(Ok(true)) => eprintln!("[busca] índice refeito: não batia com as mensagens"),
+                Ok(Err(e)) => eprintln!("[busca] não consegui conferir o índice: {e}"),
+                _ => {}
+            }
+        }
+    }));
     {
         let s = state.clone();
         tokio::spawn(async move { events::fire_reminders(&s).await });

@@ -239,6 +239,17 @@ impl Store {
         Ok(Self { path: path.to_string(), writer: Mutex::new(writer), readers, next: AtomicUsize::new(0), generation: AtomicU64::new(0), chats_cache: Mutex::new(None), json_cache: Mutex::new(HashMap::new()), ai_totals: Mutex::new(None), touched: Mutex::new(Touched::default()), versions: Mutex::new(Versions::default()), chat_json_cache: Mutex::new(HashMap::new()), keep_archived: AtomicBool::new(true) })
     }
 
+    /// Confere o índice de busca linha a linha e refaz se algo saiu do lugar. Lento: rodar fora da abertura.
+    /// Devolve se refez.
+    pub fn check_search(&self) -> Result<bool> {
+        if search_matches(&self.read())? {
+            return Ok(false);
+        }
+        // Pelo `write`: sobe a geração, e as buscas guardadas em `json_cache` com o índice errado saem.
+        rebuild_search(&self.write())?;
+        Ok(true)
+    }
+
     pub fn path(&self) -> &str {
         &self.path
     }
@@ -737,24 +748,41 @@ fn migrate_usage_providers(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Índice de busca: monta na primeira vez e refaz se não bater com as mensagens.
+/// Índice de busca ao abrir: monta na primeira vez e refaz se a contagem ou a última linha não bater com as
+/// mensagens (linha sobrando além da última faria a próxima mensagem falhar ao gravar). A conferência
+/// linha a linha lê o banco inteiro (segundos com o disco frio) e fica para depois, em `Store::check_search`.
 fn setup_search(conn: &Connection) -> Result<()> {
     conn.execute_batch(SEARCH_SCHEMA)?;
+    // `messages_fts_docsize` é a tabela do FTS5 com uma linha por texto indexado.
+    let same: bool = conn.query_row(
+        "select (select count(*) from messages) = (select count(*) from messages_fts_docsize)
+            and (select max(rowid) from messages) is (select max(id) from messages_fts_docsize)",
+        [],
+        |r| r.get(0),
+    )?;
+    if same { Ok(()) } else { rebuild_search(conn) }
+}
+
+/// Cada mensagem está no índice na linha certa?
+fn search_matches(conn: &Connection) -> Result<bool> {
     let (messages, indexed): (i64, i64) = conn.query_row(
         "select (select count(*) from messages) as messages,
                 (select count(*) from messages_fts f join messages m on m.rowid = f.rowid and m.id = f.id and m.chat_jid = f.chat_jid) as indexed",
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    if messages == indexed {
-        return Ok(());
-    }
-    conn.execute_batch(
-        "begin;
-      delete from messages_fts;
-      insert into messages_fts (rowid, text, chat_jid, id) select rowid, text, chat_jid, id from messages;
-      commit;",
+    Ok(messages == indexed)
+}
+
+/// Falhou no meio (disco cheio): a transação é desfeita ao soltar `tx`. Com `begin` solto ela ficaria aberta na
+/// conexão de escrita do app, e o que viesse depois se perderia ao fechar.
+fn rebuild_search(conn: &Connection) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "delete from messages_fts;
+      insert into messages_fts (rowid, text, chat_jid, id) select rowid, text, chat_jid, id from messages;",
     )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -1301,6 +1329,38 @@ mod cache_tests {
             self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (self.0 >> 33) % n
         }
+    }
+
+    /// Falta de linhas aparece na contagem e é refeita já ao abrir; linha trocada, com a contagem certa, só na
+    /// conferência completa que o servidor roda depois.
+    #[test]
+    fn indice_de_busca_volta_a_bater_com_as_mensagens() {
+        let (s, dir) = open("indice");
+        let path = s.path().to_string();
+        for i in 0..5 {
+            s.add_message(&msg("a@s.whatsapp.net", &i.to_string(), 1000 + i), true).unwrap();
+        }
+        assert!(!s.check_search().unwrap(), "índice íntegro não é refeito");
+        s.write().execute("delete from messages_fts where id = '2'", []).unwrap();
+        drop(s);
+
+        let s = Store::open(&path).unwrap();
+        assert!(search_matches(&s.read()).unwrap(), "linha que faltava volta ao abrir");
+        s.write().execute("update messages_fts set id = 'trocada' where id = '3'", []).unwrap();
+        drop(s);
+
+        let s = Store::open(&path).unwrap();
+        assert!(!search_matches(&s.read()).unwrap(), "a contagem sozinha não vê a linha trocada");
+        assert!(s.check_search().unwrap());
+        assert!(search_matches(&s.read()).unwrap());
+        s.write().execute_batch("delete from messages_fts where id = '4'; insert into messages_fts (rowid, text, chat_jid, id) values (6, 'sobra', 'a@s.whatsapp.net', 'sobra');").unwrap();
+        drop(s);
+
+        let s = Store::open(&path).unwrap();
+        assert!(search_matches(&s.read()).unwrap(), "linha sobrando no fim é vista ao abrir, com a contagem certa");
+        s.add_message(&msg("a@s.whatsapp.net", "5", 1005), true).unwrap();
+        drop(s);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Empates em `last_at`: o SQLite devolve pelo rowid crescente (índice `chats_last_at`), que é a chave do incremental.

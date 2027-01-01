@@ -588,6 +588,37 @@ jobs:
             release/latest.yml
           retention-days: 7
 
+  # Tempo de abertura: a última versão publicada contra a deste PR, no mesmo Windows, a frio e com um banco
+  # fictício de 93 mil mensagens. A publicada é otimizada por inteiro e a do PR não (perfil leve acima).
+  abertura:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador-tauri-windows
+          path: release
+      - name: Medir a abertura antes e depois
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download -R "${{ github.repository }}" -p 'WhatsApp-Inbox-Setup-*.exe' -D "$env:RUNNER_TEMP\publicada"
+          $antes = (Get-ChildItem "$env:RUNNER_TEMP\publicada\*.exe" | Select-Object -First 1).FullName
+          $depois = (Get-ChildItem release\WhatsApp-Inbox-Setup-*.exe | Select-Object -First 1).FullName
+          "Antes: $antes"; "Depois: $depois"
+          ./scripts/ci/mede-abertura.ps1 -Antes $antes -Depois $depois
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: prova-abertura
+          path: prova/
+          retention-days: 7
   linux:
     # ubuntu-24.04 (glibc 2.39): o AppImage leva as bibliotecas do runner; gerado no ubuntu-latest
     # (26.04, glibc 2.43) não abria no Ubuntu 24.04 / Mint 22. Igual ao release.yml.
