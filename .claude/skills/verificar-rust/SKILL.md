@@ -54,6 +54,9 @@ description: "Verifica a reescrita em Rust (rust/**: inbox-core, inbox-server, i
 - Conversas trancadas (mudou `chat_lock.rs`, rota, evento ou consulta que lê conversas ou mensagens): `cargo test -p inbox-core cache_tests`, `cargo test -p inbox-server chat_lock`, `cargo test -p inbox-ai trancada`. A marca fica em `locked_chats`, por JID, fora de `chats`: apagar a conversa ou zerar tudo não a tira. Consulta nova que atravessa conversas usa `NOT_LOCKED` (view `locked_jids`, com os LIDs) e entra no teste do `store.rs`; rota nova com o jid no caminho entra em `routes_of`, com o jid no corpo chama `Ctx::missing` e entra em `token_do_mcp_nao_distingue_trancada_de_inexistente`; ferramenta nova do MCP entra sozinha no teste que compara a trancada com um número sem conversa; evento novo sai por `AppState::broadcast`, com o jid em `jid`, `chatJid`, `chat` ou `message`.
 - Vídeo de conversa trancada: a imagem mostra quem é, então com a pasta fechada a chamada em curso vai para a tela sem `video` (`call_view`), `/api/calls/video` responde 409 e a conexão aberta fecha no quadro seguinte (`call_video_hidden`). Teste `chamada_de_trancada_so_mostra_o_video_com_a_pasta_aberta` (`cargo test -p inbox-server video`). Rota nova que mostre imagem ou som de chamada confere o mesmo.
 
+- Tempo do banco (mudou `store.rs` ou `schema.rs`): o check `banco / medir` do PR compara a base com o PR em disco frio (`scripts/ci/mede-banco.sh`, `inbox-core/examples/abertura.rs`). Leia a tabela no resumo do check: ele não reprova por tempo.
+- Índice de busca: `cargo test -p inbox-core indice_de_busca` (linha faltando ou sobrando no fim é vista ao abrir; no meio, na conferência de 30 s depois).
+
 ## Evidência obrigatória
 - Saída do `cargo test` e das duas paridades em `.verificacao/<data>-<branch>/`.
 

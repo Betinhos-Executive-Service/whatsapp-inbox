@@ -764,15 +764,17 @@ fn setup_search(conn: &Connection) -> Result<()> {
     if same { Ok(()) } else { rebuild_search(conn) }
 }
 
-/// Cada mensagem está no índice na linha certa?
+/// Cada mensagem está no índice na linha certa, sem linha sobrando? A que sobra no meio faria falhar a gravação
+/// de uma mensagem nova quando o número da linha voltasse a ser usado.
 fn search_matches(conn: &Connection) -> Result<bool> {
-    let (messages, indexed): (i64, i64) = conn.query_row(
+    let (messages, rows, indexed): (i64, i64, i64) = conn.query_row(
         "select (select count(*) from messages) as messages,
+                (select count(*) from messages_fts_docsize) as rows_indexed,
                 (select count(*) from messages_fts f join messages m on m.rowid = f.rowid and m.id = f.id and m.chat_jid = f.chat_jid) as indexed",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    Ok(messages == indexed)
+    Ok(messages == indexed && messages == rows)
 }
 
 /// Falhou no meio (disco cheio): a transação é desfeita ao soltar `tx`. Com `begin` solto ela ficaria aberta na
@@ -1361,6 +1363,11 @@ mod cache_tests {
         let s = Store::open(&path).unwrap();
         assert!(search_matches(&s.read()).unwrap(), "linha sobrando no fim é vista ao abrir, com a contagem certa");
         s.add_message(&msg("a@s.whatsapp.net", "5", 1005), true).unwrap();
+
+        // Linha sobrando no meio: a mensagem saiu e a linha dela no índice ficou.
+        s.write().execute_batch("delete from messages where id = '1'; insert into messages_fts (rowid, text, chat_jid, id) values (2, 'sobra', 'a@s.whatsapp.net', '1');").unwrap();
+        assert!(s.check_search().unwrap(), "linha sobrando no meio sai na conferência");
+        assert!(search_matches(&s.read()).unwrap());
         drop(s);
         let _ = std::fs::remove_dir_all(dir);
     }

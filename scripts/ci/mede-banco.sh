@@ -9,7 +9,7 @@ mkdir -p "$dir"
 cp "$dir/antes.db" "$dir/depois.db"
 # Primeira abertura de cada versão cria índice ou coluna nova: fica fora da conta.
 "$before" mede "$dir/antes.db" > /dev/null
-"$after" mede "$dir/depois.db" | sed 's/^/1ª abertura após atualizar\t/' | head -1 >&2
+"$after" mede "$dir/depois.db" | sed -n '1s/^/1ª abertura após atualizar\t/p' >&2
 for ((i = 0; i < rounds; i++)); do
   for v in antes depois; do
     sync
