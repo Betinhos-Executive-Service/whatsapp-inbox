@@ -394,7 +394,6 @@ jobs:
             $titulo = $partes[1]
             "Diálogo do app: $titulo"
             if ($titulo -ne 'Salvar como') { $erros += "O diálogo aberto foi '$titulo', não 'Salvar como'." }
-            New-Item -ItemType Directory -Force prova | Out-Null
             $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $img = New-Object System.Drawing.Bitmap($tela.Width, $tela.Height)
             [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
