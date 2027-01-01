@@ -1,0 +1,167 @@
+# CI (Windows): tempo do clique até as conversas na tela, a frio e a quente, do nativo ao lado do app publicado,
+# na mesma máquina e com o mesmo banco fictício. Grava prova\tempos.md, prova\tempos.csv e as fotos.
+param(
+  [Parameter(Mandatory)] [string] $Publicado,
+  [Parameter(Mandatory)] [string] $Nativo,
+  [string] $Pr215 = '',
+  [int] $Frias = 10,
+  [int] $Quentes = 5,
+  [int] $MetaMs = 1300
+)
+$ErrorActionPreference = 'Stop'
+$env:WA_DISABLED = '1'
+$env:INBOX_DEVTOOLS_PORT = '9222'
+$raiz = Join-Path $env:RUNNER_TEMP 'nativo'
+New-Item -ItemType Directory -Force $raiz, prova, "$env:RUNNER_TEMP\fotos" | Out-Null
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Path "$PSScriptRoot\Olho.cs"
+
+function Foto($arquivo) {
+  $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $img = New-Object System.Drawing.Bitmap($tela.Width, $tela.Height)
+  [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
+  $img.Save("$PWD\prova\$arquivo.png", [System.Drawing.Imaging.ImageFormat]::Png)
+}
+function Abre($exe) {
+  $info = New-Object System.Diagnostics.ProcessStartInfo $exe
+  $info.UseShellExecute = $false
+  $inicio = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  @{ Inicio = $inicio; Proc = [System.Diagnostics.Process]::Start($info) }
+}
+# Fecha só o processo que este script abriu e os filhos dele, pelo PID.
+function Encerra($proc) {
+  taskkill /PID $proc.Id /T /F | Out-Null
+  $proc.WaitForExit()
+  for ($i = 0; $i -lt 60; $i++) {
+    if (-not (Get-NetTCPConnection -State Listen -LocalPort 9222 -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 400; return }
+    Start-Sleep -Milliseconds 250
+  }
+  throw 'O WebView2 da abertura anterior não fechou.'
+}
+function EsperaArquivo($arquivo, $contem, $prazo) {
+  $ate = (Get-Date).AddSeconds($prazo)
+  while ((Get-Date) -lt $ate) {
+    if ((Test-Path $arquivo) -and (Get-Content -Raw $arquivo) -match $contem) { return }
+    Start-Sleep -Milliseconds 50
+  }
+  throw "Não apareceu '$contem' em $arquivo."
+}
+
+# Fotos de perfil inventadas: doze cores lisas em 640 px, o tamanho que o WhatsApp entrega.
+for ($i = 0; $i -lt 12; $i++) {
+  $img = New-Object System.Drawing.Bitmap(640, 640)
+  $g = [System.Drawing.Graphics]::FromImage($img)
+  $g.Clear([System.Drawing.Color]::FromArgb(60 + $i * 12, 200 - $i * 10, 90 + ($i * 37) % 130))
+  $g.FillEllipse([System.Drawing.Brushes]::White, 200, 140, 240, 240)
+  $img.Save("$env:RUNNER_TEMP\fotos\$i.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+}
+
+$versoes = [ordered]@{ publicado = $null }
+if ($Pr215) { $versoes['abertura-rapida'] = $null }
+foreach ($v in @($versoes.Keys)) {
+  $inst = if ($v -eq 'publicado') { $Publicado } else { $Pr215 }
+  $p = Start-Process -PassThru $inst -ArgumentList '/S'; $p.WaitForExit()
+  if ($p.ExitCode -ne 0) { throw "Instalador $inst terminou com código $($p.ExitCode)." }
+  Copy-Item -Recurse "$env:LOCALAPPDATA\WhatsApp Inbox" "$raiz\$v"
+  $versoes[$v] = "$raiz\$v\WhatsApp Inbox.exe"
+}
+New-Item -ItemType Directory -Force "$raiz\nativo" | Out-Null
+Copy-Item $Nativo "$raiz\nativo\inbox-nativo.exe"
+$versoes['nativo'] = "$raiz\nativo\inbox-nativo.exe"
+
+# O app publicado cria o banco; o script enche; cada versão usa uma cópia.
+$base = "$raiz\dados-publicado"
+$env:INBOX_USER_DATA = $base
+$a = Abre $versoes.publicado
+$ate = (Get-Date).AddSeconds(60)
+while (-not (Test-Path "$base\data\inbox.db")) { if ((Get-Date) -gt $ate) { throw 'O app publicado não criou o banco.' }; Start-Sleep -Milliseconds 200 }
+Start-Sleep -Seconds 6
+Encerra $a.Proc
+Copy-Item -Recurse $base "$raiz\dados-vazio"
+node native/ci/banco.mjs "$base\data"
+if ($LASTEXITCODE -ne 0) { throw 'Falha ao montar o banco fictício.' }
+function Aponta-Contas($pasta) {
+  Get-ChildItem $pasta -Filter *.json | ForEach-Object {
+    $t = [IO.File]::ReadAllText($_.FullName)
+    if ($t.Contains('dados-publicado')) { [IO.File]::WriteAllText($_.FullName, $t.Replace('dados-publicado', (Split-Path -Leaf $pasta))) }
+  }
+}
+foreach ($v in @($versoes.Keys) -ne 'publicado') { Copy-Item -Recurse $base "$raiz\dados-$v"; Aponta-Contas "$raiz\dados-$v" }
+Aponta-Contas "$raiz\dados-vazio"
+
+$linhas = @()
+$total = $Frias + $Quentes
+# A rodada 0 só aquece e tira as fotos.
+for ($r = 0; $r -le $total; $r++) {
+  $tipo = if ($r -eq 0) { 'aquece' } elseif ($r -le $Frias) { 'fria' } else { 'quente' }
+  foreach ($v in $versoes.Keys) {
+    $env:INBOX_USER_DATA = "$raiz\dados-$v"
+    $log = "$raiz\fases.txt"; $env:NATIVO_LOG = $log
+    Remove-Item $log -ErrorAction SilentlyContinue
+    [Olho]::Aponta(2, 2)
+    if ($tipo -ne 'quente') { $frio = [Olho]::Esfria(); if ($frio -ne 0) { throw "Não consegui esvaziar o cache de arquivos (código $frio)." } }
+    $a = Abre $versoes[$v]
+    $olho = [Olho]::new($a.Proc.Id, $a.Inicio)
+    $interna = ''
+    try {
+      if ($v -eq 'nativo') {
+        EsperaArquivo $log 'quadro com a lista' 60
+        $interna = ((Get-Content $log | Where-Object { $_ -like 'quadro com a lista*' }) -split "`t")[1]
+      } else {
+        $interna = [long](node native/ci/lista-webview.mjs) - $a.Inicio
+        if ($LASTEXITCODE -ne 0) { throw 'A lista não apareceu na página.' }
+      }
+      Start-Sleep -Milliseconds 1500
+      $olho.Para()
+    } catch { Foto "erro-$v"; throw }
+    $texto = $olho.Pronta(80, 340); $tudo = $olho.Pronta(8, 340)
+    if ($r -eq 0) { Foto "lista-$v" }
+    if ($texto -lt 0) { Foto "erro-$v"; throw "O olho não achou a lista em '$v'." }
+    if ($v -eq 'nativo') { Copy-Item $log "prova\fases-$r-$tipo.txt" }
+    $linhas += [pscustomobject]@{ rodada = $r; tipo = $tipo; versao = $v; janela = $olho.JanelaMs; conversas = $texto; fotos = $tudo; interna = $interna; capturas = $olho.Capturas }
+    "$tipo $r, ${v}: janela $($olho.JanelaMs), conversas $texto, com fotos $tudo, marca interna $interna ms ($($olho.Capturas) quadros diferentes)"
+    Encerra $a.Proc
+  }
+}
+$linhas | Export-Csv prova\tempos.csv -NoTypeInformation
+function Resumo($v, $tipo, $campo) {
+  $s = @($linhas | Where-Object { $_.versao -eq $v -and $_.tipo -eq $tipo } | ForEach-Object { [double]$_.$campo } | Sort-Object)
+  $m = if ($s.Count % 2) { $s[($s.Count - 1) / 2] } else { ($s[$s.Count / 2 - 1] + $s[$s.Count / 2]) / 2 }
+  "{0:N0} / {1:N0}" -f $m, $s[-1]
+}
+$md = @("Milissegundos do clique até aparecer na tela, mediana / pior caso. $Frias aberturas a frio e $Quentes a quente, 600 conversas e 93 mil mensagens fictícias.", '',
+  '| Versão | Abertura | Janela | Conversas | Com as fotos |', '|---|---|---|---|---|')
+foreach ($tipo in 'fria', 'quente') { foreach ($v in $versoes.Keys) { $md += "| $v | $tipo | $(Resumo $v $tipo janela) | **$(Resumo $v $tipo conversas)** | $(Resumo $v $tipo fotos) |" } }
+$frias = @($linhas | Where-Object { $_.versao -eq 'nativo' -and $_.tipo -eq 'fria' } | ForEach-Object conversas | Sort-Object)
+$mediana = ($frias[[int][Math]::Floor(($frias.Count - 1) / 2)] + $frias[[int][Math]::Floor($frias.Count / 2)]) / 2
+$md += '', "Meta do nativo (mediana a frio até $MetaMs ms): **$(if ($mediana -le $MetaMs) { 'atingida' } else { 'não atingida' })** ($mediana ms)."
+$video = (Get-CimInstance Win32_VideoController | ForEach-Object Name) -join ', '
+$md += "Máquina: $env:NUMBER_OF_PROCESSORS núcleos, vídeo $video. Esvaziar o cache de arquivos não reproduz a primeira abertura depois de ligar o PC."
+$md | Tee-Object prova\tempos.md
+
+# Cenas do nativo: rolagem, conversa aberta e os estados de borda.
+function Cena($nome, $dados, [scriptblock] $faz) {
+  $env:INBOX_USER_DATA = $dados; $env:NATIVO_LOG = "$raiz\cena.txt"
+  Remove-Item $env:NATIVO_LOG -ErrorAction SilentlyContinue
+  $a = Abre $versoes.nativo
+  EsperaArquivo $env:NATIVO_LOG 'quadro com a lista' 60
+  Start-Sleep -Milliseconds 800
+  try { & $faz } finally { Foto $nome; Encerra $a.Proc }
+}
+$env:NATIVO_PROVA_ROLAGEM = '1'
+Cena 'rolagem' "$raiz\dados-nativo" { EsperaArquivo $env:NATIVO_LOG 'fim' 60; Get-Content $env:NATIVO_LOG | Where-Object { $_ -like 'rolagem*' } | Tee-Object -Append prova\tempos.md }
+Remove-Item Env:NATIVO_PROVA_ROLAGEM
+$j = $olho.Janela; $x = $j[0] + 200; $y = $j[1] + 32 + 56
+Cena 'conversa' "$raiz\dados-nativo" { [Olho]::Clica($x, $y + 30); Start-Sleep -Milliseconds 900 }
+Cena 'conversa-grupo-rolada' "$raiz\dados-nativo" { [Olho]::Clica($x, $y + 270); Start-Sleep -Milliseconds 600; [Olho]::Aponta($j[2] - 200, $y + 200); [Olho]::Roda(20); [Olho]::Aponta($x, $y + 200); [Olho]::Roda(-15); Start-Sleep -Milliseconds 600 }
+Cena 'vazio' "$raiz\dados-vazio" {}
+New-Item -ItemType Directory -Force "$raiz\dados-ausente" | Out-Null
+Cena 'ausente' "$raiz\dados-ausente" {}
+Copy-Item -Recurse "$raiz\dados-nativo" "$raiz\dados-ocupado"
+Get-ChildItem "$raiz\dados-ocupado" -Filter accounts.json | Remove-Item
+$dono = Start-Process -PassThru -NoNewWindow node -ArgumentList '-e', "`"const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1]);d.exec('pragma locking_mode=exclusive;begin exclusive;update chats set unread=unread');setTimeout(()=>d.exec('rollback'),60000)`"", "`"$raiz\dados-ocupado\data\inbox.db`""
+Start-Sleep -Seconds 2
+Cena 'ocupado' "$raiz\dados-ocupado" {}
+taskkill /PID $dono.Id /T /F | Out-Null
+if ($env:GITHUB_STEP_SUMMARY) { Get-Content prova\tempos.md | Add-Content $env:GITHUB_STEP_SUMMARY }
+exit 0

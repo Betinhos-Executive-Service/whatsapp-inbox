@@ -1,0 +1,25 @@
+# Protótipo nativo (sem WebView) do WhatsApp Inbox. Workspace próprio: não entra no app publicado.
+[package]
+name = "inbox-nativo"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+gpui = { package = "gpui-pre", version = "=0.3.11", default-features = false }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.11" }
+inbox-core = { path = "../rust/inbox-core" }
+rusqlite = { version = "0.37", features = ["bundled", "functions"] }
+serde_json = "1"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+panic = "abort"
+strip = true

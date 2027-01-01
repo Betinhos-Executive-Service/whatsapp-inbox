@@ -1,0 +1,78 @@
+# Protótipo nativo (pasta native/): testes, executável otimizado e tempo de abertura ao lado do app publicado.
+name: nativo
+on:
+  pull_request:
+    paths: ["native/**", ".github/workflows/nativo.yml"]
+  workflow_dispatch:
+concurrency:
+  group: nativo-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  testes:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          shared-key: nativo-testes
+          cache-on-failure: true
+      - run: cargo test --locked
+        working-directory: native
+  executavel:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          shared-key: nativo-release
+          cache-on-failure: true
+      - run: cargo build --release --locked
+        working-directory: native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inbox-nativo-windows
+          path: native/target/release/inbox-nativo.exe
+          retention-days: 7
+  medir:
+    needs: executavel
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: inbox-nativo-windows
+          path: nativo-exe
+      - name: Medir ao lado do publicado
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download -R "${{ github.repository }}" -p 'WhatsApp-Inbox-Setup-*.exe' -D "$env:RUNNER_TEMP\publicada"
+          $publicado = (Get-ChildItem "$env:RUNNER_TEMP\publicada\*.exe" | Select-Object -First 1).FullName
+          # A versão da abertura rápida entra na comparação enquanto o instalador dela existir.
+          $pr215 = ''
+          $run = gh run list -R "${{ github.repository }}" -b claude/abertura-rapida -w tauri.yml -s success -L 1 --json databaseId --jq '.[0].databaseId'
+          if ($run) {
+            gh run download $run -R "${{ github.repository }}" -n instalador-tauri-windows -D "$env:RUNNER_TEMP\pr215"
+            $pr215 = (Get-ChildItem "$env:RUNNER_TEMP\pr215" -Recurse -Filter *.exe | Select-Object -First 1).FullName
+          }
+          ./native/ci/mede.ps1 -Publicado $publicado -Nativo "$PWD\nativo-exe\inbox-nativo.exe" -Pr215 "$pr215"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: prova-nativo
+          path: prova/
+          retention-days: 7
