@@ -132,8 +132,8 @@ function Resumo($v, $tipo, $campo) {
 $md = @("Milissegundos do clique até aparecer na tela, mediana / pior caso. $Frias aberturas a frio e $Quentes a quente, 600 conversas e 93 mil mensagens fictícias.", '',
   '| Versão | Abertura | Janela | Conversas | Com as fotos |', '|---|---|---|---|---|')
 foreach ($tipo in 'fria', 'quente') { foreach ($v in $versoes.Keys) { $md += "| $v | $tipo | $(Resumo $v $tipo janela) | **$(Resumo $v $tipo conversas)** | $(Resumo $v $tipo fotos) |" } }
-$frias = @($linhas | Where-Object { $_.versao -eq 'nativo' -and $_.tipo -eq 'fria' } | ForEach-Object conversas | Sort-Object)
-$mediana = ($frias[[int][Math]::Floor(($frias.Count - 1) / 2)] + $frias[[int][Math]::Floor($frias.Count / 2)]) / 2
+$doNativo = @($linhas | Where-Object { $_.versao -eq 'nativo' -and $_.tipo -eq 'fria' } | ForEach-Object conversas | Sort-Object)
+$mediana = ($doNativo[[int][Math]::Floor(($doNativo.Count - 1) / 2)] + $doNativo[[int][Math]::Floor($doNativo.Count / 2)]) / 2
 $md += '', "Meta do nativo (mediana a frio até $MetaMs ms): **$(if ($mediana -le $MetaMs) { 'atingida' } else { 'não atingida' })** ($mediana ms)."
 $video = (Get-CimInstance Win32_VideoController | ForEach-Object Name) -join ', '
 $md += "Máquina: $env:NUMBER_OF_PROCESSORS núcleos, vídeo $video. Esvaziar o cache de arquivos não reproduz a primeira abertura depois de ligar o PC."

@@ -492,8 +492,8 @@ fn main() {
         if let Err(e) = cx.text_system().add_fonts(fontes.map(Cow::Borrowed).to_vec()) {
             fases::marca(&format!("fonte não carregou: {e}"));
         }
-        let tela = cx.primary_display().map(|d| d.bounds().size).unwrap_or(size(px(1280.), px(800.)));
-        let janela = Bounds::centered(None, size(px(1200.).min(tela.width), px(800.).min(tela.height - px(48.))), cx);
+        let tela = cx.primary_display().map(|d| d.visible_bounds().size).unwrap_or(size(px(1280.), px(800.)));
+        let janela = Bounds::centered(None, size(px(1200.).min(tela.width - px(16.)), px(800.).min(tela.height - px(40.))), cx);
         let aberta = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(janela)),
