@@ -9,7 +9,6 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
-  actions: read
 jobs:
   testes:
     runs-on: windows-latest

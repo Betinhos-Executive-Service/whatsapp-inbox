@@ -2361,6 +2361,7 @@ dependencies = [
  "chrono",
  "gpui-pre",
  "gpui-pre-platform",
+ "image",
  "inbox-core",
  "rusqlite",
  "serde_json",

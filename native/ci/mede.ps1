@@ -1,9 +1,9 @@
 # CI (Windows): tempo do clique até as conversas na tela, a frio e a quente, do nativo ao lado do app publicado,
-# na mesma máquina e com o mesmo banco fictício. Grava prova\tempos.md, prova\tempos.csv e as fotos.
+# na mesma máquina e com o mesmo banco fictício. Passar da meta não reprova: o resultado sai na tabela. Grava prova\tempos.md, prova\tempos.csv e as fotos.
 param(
   [Parameter(Mandatory)] [string] $Publicado,
   [Parameter(Mandatory)] [string] $Nativo,
-  [string] $Anterior = '',
+  [Parameter(Mandatory)] [string] $Anterior,
   [int] $Frias = 10,
   [int] $Quentes = 5,
   [int] $MetaMs = 1300
@@ -47,17 +47,21 @@ function EsperaArquivo($arquivo, $contem, $prazo) {
   throw "Não apareceu '$contem' em $arquivo."
 }
 
-# Fotos de perfil inventadas: doze cores lisas em 640 px, o tamanho que o WhatsApp entrega.
+# Fotos de perfil inventadas: doze, em 640 px, o tamanho que o WhatsApp entrega, com detalhe para custar a abrir como uma foto.
+$sorte = New-Object Random 1
 for ($i = 0; $i -lt 12; $i++) {
   $img = New-Object System.Drawing.Bitmap(640, 640)
   $g = [System.Drawing.Graphics]::FromImage($img)
   $g.Clear([System.Drawing.Color]::FromArgb(60 + $i * 12, 200 - $i * 10, 90 + ($i * 37) % 130))
+  for ($k = 0; $k -lt 400; $k++) {
+    $pincel = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(50, $sorte.Next(256), $sorte.Next(256), $sorte.Next(256)))
+    $g.FillEllipse($pincel, $sorte.Next(-40, 640), $sorte.Next(-40, 640), $sorte.Next(4, 90), $sorte.Next(4, 90))
+  }
   $g.FillEllipse([System.Drawing.Brushes]::White, 200, 140, 240, 240)
   $img.Save("$env:RUNNER_TEMP\fotos\$i.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
 }
 
-$versoes = [ordered]@{ publicado = $null }
-if ($Anterior) { $versoes['v0.0.216'] = $null }
+$versoes = [ordered]@{ publicado = $null; 'v0.0.216' = $null }
 foreach ($v in @($versoes.Keys)) {
   $inst = if ($v -eq 'publicado') { $Publicado } else { $Anterior }
   $p = Start-Process -PassThru $inst -ArgumentList '/S'; $p.WaitForExit()
@@ -113,7 +117,7 @@ for ($r = 0; $r -le $total; $r++) {
         EsperaArquivo $log 'quadro com a lista' 60
         $interna = ((Get-Content $log | Where-Object { $_ -like 'quadro com a lista*' }) -split "`t")[1]
       } else {
-        $interna = [long](node native/ci/lista-webview.mjs) - $a.Inicio
+        $interna = [long](node scripts/ci/abertura-lista.mjs) - $a.Inicio
         if ($LASTEXITCODE -ne 0) { throw 'A lista não apareceu na página.' }
       }
       Start-Sleep -Milliseconds 1500
@@ -129,21 +133,23 @@ for ($r = 0; $r -le $total; $r++) {
   }
 }
 $linhas | Export-Csv prova\tempos.csv -NoTypeInformation
+function Mediana($valores) {
+  $s = @($valores | Sort-Object)
+  ($s[[int][Math]::Floor(($s.Count - 1) / 2)] + $s[[int][Math]::Floor($s.Count / 2)]) / 2
+}
 function Resumo($v, $tipo, $campo) {
   $s = @($linhas | Where-Object { $_.versao -eq $v -and $_.tipo -eq $tipo } | ForEach-Object { [double]$_.$campo } | Sort-Object)
-  $m = if ($s.Count % 2) { $s[($s.Count - 1) / 2] } else { ($s[$s.Count / 2 - 1] + $s[$s.Count / 2]) / 2 }
-  "{0:N0} / {1:N0}" -f $m, $s[-1]
+  "{0:N0} / {1:N0}" -f (Mediana $s), $s[-1]
 }
 $md = @("Milissegundos do clique até aparecer na tela, mediana / pior caso. $Frias aberturas a frio e $Quentes a quente, 600 conversas e 93 mil mensagens fictícias.", '',
   '| Versão | Abertura | Janela | Conversas | Com as fotos |', '|---|---|---|---|---|')
 foreach ($tipo in 'fria', 'quente') { foreach ($v in $versoes.Keys) { $md += "| $v | $tipo | $(Resumo $v $tipo janela) | **$(Resumo $v $tipo conversas)** | $(Resumo $v $tipo fotos) |" } }
-$doNativo = @($linhas | Where-Object { $_.versao -eq 'nativo' -and $_.tipo -eq 'fria' } | ForEach-Object conversas | Sort-Object)
-$mediana = ($doNativo[[int][Math]::Floor(($doNativo.Count - 1) / 2)] + $doNativo[[int][Math]::Floor($doNativo.Count / 2)]) / 2
+$mediana = Mediana ($linhas | Where-Object { $_.versao -eq 'nativo' -and $_.tipo -eq 'fria' } | ForEach-Object conversas)
 $md += '', "Meta do nativo (mediana a frio até $MetaMs ms): **$(if ($mediana -le $MetaMs) { 'atingida' } else { 'não atingida' })** ($mediana ms)."
 $video = (Get-CimInstance Win32_VideoController | ForEach-Object Name) -join ', '
 $md += "Máquina: $env:NUMBER_OF_PROCESSORS núcleos, vídeo $video. Esvaziar o cache de arquivos não reproduz a primeira abertura depois de ligar o PC."
 $d = @($linhas | Where-Object tipo -eq 'fria' | ForEach-Object { [double]$_.disco } | Sort-Object)
-$md += "Disco: 16 MB de controle lidos em $($d[[int][Math]::Floor($d.Count / 2)]) ms na mediana e $($d[-1]) ms no pior caso."
+$md += "Disco: 16 MB de controle lidos em $(Mediana $d) ms na mediana e $($d[-1]) ms no pior caso."
 $md | Tee-Object prova\tempos.md
 
 # Cenas do nativo: rolagem, conversa aberta e os estados de borda.

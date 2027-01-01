@@ -13,8 +13,9 @@ async-channel = "2"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 gpui = { package = "gpui-pre", version = "=0.3.11", default-features = false }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.11" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 inbox-core = { path = "../rust/inbox-core" }
-rusqlite = { version = "0.37", features = ["bundled", "functions"] }
+rusqlite = "0.37"
 serde_json = "1"
 
 [profile.release]

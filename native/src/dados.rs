@@ -1,6 +1,7 @@
 //! Leitura do `inbox.db` do app atual, sempre em modo somente leitura.
 use anyhow::Result;
-use inbox_core::{schema::CHAT_BASE_SELECT, store::to_chat};
+use inbox_core::schema::{CHAT_BASE_SELECT, MESSAGE_COLUMNS, NOT_LOCKED};
+use inbox_core::store::{decorate, person_name, query_rows, to_chat};
 use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,12 @@ impl From<rusqlite::Error> for Falha {
             Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Falha::Ocupado,
             _ => Falha::Outra(e.to_string()),
         }
+    }
+}
+
+impl From<anyhow::Error> for Falha {
+    fn from(e: anyhow::Error) -> Self {
+        e.downcast::<rusqlite::Error>().map_or_else(|e| Falha::Outra(e.to_string()), Falha::from)
     }
 }
 
@@ -90,7 +97,7 @@ pub fn conversas(usuario: &Path, pasta: &Path) -> Result<Vec<Conversa>, Falha> {
     let mut saida = Vec::new();
     for chat in linhas {
         let c = chat?;
-        let texto = uma_linha(c.last_text.as_deref().unwrap_or_default());
+        let texto = uma_linha(&c.last_text.unwrap_or_default().chars().take(200).collect::<String>());
         saida.push(Conversa {
             foto: fotos.get(&c.jid).map(|f| dir_fotos.join(f)),
             resumo: if c.last_from_me && !texto.is_empty() { format!("Você: {texto}") } else { texto },
@@ -109,31 +116,22 @@ pub const MENSAGENS: i64 = 200;
 /// Últimas mensagens da conversa, da mais antiga para a mais nova.
 pub fn mensagens(pasta: &Path, jid: &str) -> Result<Vec<Mensagem>, Falha> {
     let conn = abre(pasta)?;
-    let mut stmt = conn.prepare(
-        "select m.from_me, m.at, m.text, m.kind, m.deleted_at is not null, coalesce(c.saved_name, c.push_name, m.participant)
-         from messages m left join contacts c on c.jid = m.participant
-         where m.chat_jid = ?1 and not exists (select 1 from locked_jids k where k.jid = m.chat_jid)
-         order by m.at desc, m.rowid desc limit ?2",
+    let linhas = query_rows(
+        &conn,
+        &format!("select {MESSAGE_COLUMNS} from messages where chat_jid = ? and {NOT_LOCKED} order by at desc, rowid desc limit ?"),
+        params![jid, MENSAGENS],
     )?;
     let grupo = jid.ends_with("@g.us");
-    let mut saida = stmt
-        .query_map(params![jid, MENSAGENS], |r| {
-            let (minha, texto, tipo, apagada): (bool, String, String, bool) = (r.get(0)?, r.get(2)?, r.get(3)?, r.get(4)?);
-            let autor: Option<String> = r.get(5)?;
-            Ok(Mensagem {
-                minha,
-                em: r.get(1)?,
-                descreve: apagada || tipo != "text",
-                texto: match (apagada, texto.is_empty()) {
-                    (true, _) => "Mensagem apagada".into(),
-                    (_, true) => format!("[{tipo}]"),
-                    _ => texto,
-                },
-                autor: autor.filter(|_| grupo && !minha).map(|a| a.split('@').next().unwrap_or_default().to_string()),
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    saida.reverse();
+    let mut saida = Vec::new();
+    for m in decorate(&conn, jid, linhas)?.into_iter().rev() {
+        saida.push(Mensagem {
+            minha: m.from_me,
+            em: m.at,
+            descreve: m.kind != "text",
+            texto: if m.text.is_empty() { format!("[{}]", m.kind) } else { m.text },
+            autor: m.sender.filter(|_| grupo && !m.from_me).map(|s| person_name(&conn, &s)).transpose()?,
+        });
+    }
     Ok(saida)
 }
 

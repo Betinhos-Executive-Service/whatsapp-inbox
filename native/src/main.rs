@@ -8,13 +8,14 @@ mod fases;
 use chrono::{DateTime, FixedOffset};
 use dados::{Conversa, Falha, Mensagem};
 use gpui::{
-    AnyElement, App, Bounds, Context, FocusHandle, FontWeight, KeyDownEvent, ListAlignment, ListState, ObjectFit, Role, ScrollStrategy,
+    AnyElement, App, Asset, Bounds, Context, FocusHandle, FontWeight, ImageCacheError, KeyDownEvent, ListAlignment, ListState, ObjectFit, RenderImage, Role, ScrollStrategy,
     SharedString, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, img, list, point, prelude::*, px,
     rgb, size, text, uniform_list,
 };
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Mesmos valores de `ui/design-tokens.css`.
@@ -33,27 +34,17 @@ mod cor {
 const ALTURA_LINHA: f32 = 60.;
 
 type Leitura = Result<Vec<Conversa>, Falha>;
-
-enum Lista {
-    Abrindo,
-    Pronta(Rc<Vec<Conversa>>),
-    Falhou(Falha),
-}
-
-enum Painel {
-    Nenhuma,
-    Abrindo,
-    Pronto(Rc<Vec<Mensagem>>),
-    Falhou(Falha),
-}
+/// `None` enquanto lê.
+type Carga<T> = Option<Result<Rc<Vec<T>>, Falha>>;
 
 struct Inbox {
     pasta: PathBuf,
-    lista: Lista,
+    lista: Carga<Conversa>,
     rolagem: UniformListScrollHandle,
     foco: FocusHandle,
     aberta: Option<usize>,
-    painel: Painel,
+    /// Mensagens da conversa `aberta`.
+    painel: Carga<Mensagem>,
     mensagens: ListState,
     marcou: bool,
 }
@@ -64,11 +55,11 @@ impl Inbox {
         window.focus(&foco, cx);
         let mut this = Self {
             pasta,
-            lista: Lista::Abrindo,
+            lista: None,
             rolagem: UniformListScrollHandle::new(),
             foco,
             aberta: None,
-            painel: Painel::Nenhuma,
+            painel: None,
             mensagens: ListState::new(0, ListAlignment::Bottom, px(400.)),
             marcou: false,
         };
@@ -92,26 +83,20 @@ impl Inbox {
     }
 
     fn recebe(&mut self, leitura: Leitura) {
-        self.lista = match leitura {
-            Ok(conversas) => Lista::Pronta(Rc::new(conversas)),
-            Err(falha) => Lista::Falhou(falha),
-        };
+        self.lista = Some(leitura.map(Rc::new));
     }
 
     fn conversas(&self) -> Option<&Rc<Vec<Conversa>>> {
-        match &self.lista {
-            Lista::Pronta(c) => Some(c),
-            _ => None,
-        }
+        self.lista.as_ref()?.as_ref().ok()
     }
 
     fn abre(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(jid) = self.conversas().and_then(|c| c.get(ix)).map(|c| c.jid.clone()) else { return };
-        if self.aberta == Some(ix) && !matches!(self.painel, Painel::Falhou(_)) {
+        if self.aberta == Some(ix) && !matches!(self.painel, Some(Err(_))) {
             return;
         }
         self.aberta = Some(ix);
-        self.painel = Painel::Abrindo;
+        self.painel = None;
         cx.notify();
         let pasta = self.pasta.clone();
         let leitura = cx.background_executor().spawn(async move { dados::mensagens(&pasta, &jid) });
@@ -122,13 +107,10 @@ impl Inbox {
                 if this.aberta != Some(ix) {
                     return;
                 }
-                this.painel = match resultado {
-                    Ok(m) => {
-                        this.mensagens.reset(m.len());
-                        Painel::Pronto(Rc::new(m))
-                    }
-                    Err(falha) => Painel::Falhou(falha),
-                };
+                if let Ok(m) = &resultado {
+                    this.mensagens.reset(m.len());
+                }
+                this.painel = Some(resultado.map(Rc::new));
                 cx.notify();
             });
         })
@@ -227,10 +209,10 @@ impl Inbox {
 
     fn painel_lista(&self, cx: &mut Context<Self>) -> AnyElement {
         match &self.lista {
-            Lista::Abrindo => aviso("Abrindo as conversas…", ""),
-            Lista::Falhou(f) => aviso_de_falha(f),
-            Lista::Pronta(c) if c.is_empty() => aviso("Nenhuma conversa", "As conversas aparecem aqui depois que o WhatsApp Inbox sincronizar."),
-            Lista::Pronta(c) => {
+            None => aviso("Abrindo as conversas…", ""),
+            Some(Err(f)) => aviso_de_falha(f),
+            Some(Ok(c)) if c.is_empty() => aviso("Nenhuma conversa", "As conversas aparecem aqui depois que o WhatsApp Inbox sincronizar."),
+            Some(Ok(c)) => {
                 let conversas = c.clone();
                 uniform_list(
                     "conversas",
@@ -253,11 +235,11 @@ impl Inbox {
         };
         let grupo = conversa.jid.ends_with("@g.us");
         let corpo = match &self.painel {
-            Painel::Nenhuma | Painel::Abrindo => div().into_any_element(),
-            Painel::Falhou(Falha::Ocupado) => aviso("O banco está em uso", "Clique na conversa para tentar de novo."),
-            Painel::Falhou(f) => aviso_de_falha(f),
-            Painel::Pronto(m) if m.is_empty() => aviso("Nenhuma mensagem nesta conversa", ""),
-            Painel::Pronto(m) => {
+            None => div().into_any_element(),
+            Some(Err(Falha::Ocupado)) => aviso("O banco está em uso", "Clique na conversa para tentar de novo."),
+            Some(Err(f)) => aviso_de_falha(f),
+            Some(Ok(m)) if m.is_empty() => aviso("Nenhuma mensagem nesta conversa", ""),
+            Some(Ok(m)) => {
                 let mensagens = m.clone();
                 let agora = agora_ms();
                 list(self.mensagens.clone(), move |ix, _, _| {
@@ -296,7 +278,7 @@ impl Inbox {
 
 impl Render for Inbox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.marcou && !matches!(self.lista, Lista::Abrindo) {
+        if !self.marcou && self.lista.is_some() {
             self.marcou = true;
             fases::marca("lista pronta para desenhar");
             let rola = std::env::var_os("NATIVO_PROVA_ROLAGEM").is_some();
@@ -349,6 +331,26 @@ fn cabecalho() -> gpui::Div {
     div().flex_shrink_0().h(px(56.)).px(px(16.)).flex().items_center().gap(px(12.)).bg(rgb(cor::SUPERFICIE)).border_b_1().border_color(rgb(cor::LINHA))
 }
 
+/// Foto de perfil já no tamanho do avatar (40 px em tela de até 200%). A original tem 640 px e ficaria inteira
+/// na memória, 1,6 MB por conversa, enquanto o app estivesse aberto.
+enum FotoDoAvatar {}
+
+impl Asset for FotoDoAvatar {
+    type Source = PathBuf;
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    fn load(arquivo: PathBuf, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+        async move {
+            let mut foto = image::load_from_memory(&std::fs::read(arquivo)?)?.thumbnail(80, 80).into_rgba8();
+            // O GPUI desenha em BGRA.
+            for pixel in foto.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+            }
+            Ok(Arc::new(RenderImage::new(vec![image::Frame::new(foto)])))
+        }
+    }
+}
+
 fn avatar(c: &Conversa) -> AnyElement {
     let iniciais = SharedString::from(dados::iniciais(&c.nome));
     let sem_foto = move || {
@@ -365,8 +367,8 @@ fn avatar(c: &Conversa) -> AnyElement {
             .child(iniciais.clone())
             .into_any_element()
     };
-    match &c.foto {
-        Some(foto) => img(foto.clone()).size(px(40.)).flex_shrink_0().rounded_full().object_fit(ObjectFit::Cover).with_fallback(sem_foto).into_any_element(),
+    match c.foto.clone() {
+        Some(foto) => img(move |window: &mut Window, cx: &mut App| window.use_asset::<FotoDoAvatar>(&foto, cx)).size(px(40.)).flex_shrink_0().rounded_full().object_fit(ObjectFit::Cover).with_fallback(sem_foto).into_any_element(),
         None => sem_foto(),
     }
 }
@@ -423,10 +425,10 @@ fn aviso_de_falha(f: &Falha) -> AnyElement {
     }
 }
 
-/// Rola a lista 400 quadros, 48 px por vez, indo e voltando, e anota o intervalo entre quadros.
+/// Rola as 600 conversas até o fim e volta, em 400 quadros de 180 px, e anota o intervalo entre quadros.
 fn prova_rolagem(window: &mut Window, alca: UniformListScrollHandle, antes: Instant, mut quadros: Vec<f64>) {
     let base = alca.0.borrow().base_handle.clone();
-    let passo = if quadros.len() < 200 { -48. } else { 48. };
+    let passo = if quadros.len() < 200 { -180. } else { 180. };
     base.set_offset(point(px(0.), base.offset().y + px(passo)));
     window.refresh();
     window.on_next_frame(move |window, _| {
