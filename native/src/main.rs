@@ -9,7 +9,7 @@ use chrono::{DateTime, FixedOffset};
 use dados::{Conversa, Falha, Mensagem};
 use gpui::{
     AnyElement, App, Asset, Bounds, Context, FocusHandle, FontWeight, ImageCacheError, KeyDownEvent, ListAlignment, ListState, ObjectFit, RenderImage, Role, ScrollStrategy,
-    SharedString, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, img, list, point, prelude::*, px,
+    SharedString, Task, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, img, list, point, prelude::*, px,
     rgb, size, text, uniform_list,
 };
 use std::borrow::Cow;
@@ -45,6 +45,8 @@ struct Inbox {
     aberta: Option<usize>,
     /// Mensagens da conversa `aberta`.
     painel: Carga<Mensagem>,
+    /// Trocar de conversa cancela a leitura anterior: o resultado dela não chega ao painel.
+    _leitura: Option<Task<()>>,
     mensagens: ListState,
     marcou: bool,
 }
@@ -60,6 +62,7 @@ impl Inbox {
             foco,
             aberta: None,
             painel: None,
+            _leitura: None,
             mensagens: ListState::new(0, ListAlignment::Bottom, px(400.)),
             marcou: false,
         };
@@ -100,21 +103,16 @@ impl Inbox {
         cx.notify();
         let pasta = self.pasta.clone();
         let leitura = cx.background_executor().spawn(async move { dados::mensagens(&pasta, &jid) });
-        cx.spawn(async move |this, cx| {
+        self._leitura = Some(cx.spawn(async move |this, cx| {
             let resultado = leitura.await;
             let _ = this.update(cx, |this, cx| {
-                // Outra conversa foi aberta enquanto esta era lida.
-                if this.aberta != Some(ix) {
-                    return;
-                }
                 if let Ok(m) = &resultado {
                     this.mensagens.reset(m.len());
                 }
                 this.painel = Some(resultado.map(Rc::new));
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn tecla(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -130,15 +128,19 @@ impl Inbox {
             _ => return,
         };
         self.rolagem.scroll_to_item(ix, ScrollStrategy::Center);
+        // Na conversa já aberta, `abre` não faz nada, e a rolagem só aparece com um quadro novo.
+        cx.notify();
         self.abre(ix, cx);
     }
 
     fn linha(&self, ix: usize, c: &Conversa, total: usize, agora: i64, cx: &mut Context<Self>) -> AnyElement {
         let atual = self.aberta == Some(ix);
-        let nova = c.nao_lidas > 0;
+        let nova = c.nao_lidas > 0 || c.marcada_nao_lida;
         let quando = hora_da_lista(c.em, agora);
         let rotulo = match c.nao_lidas {
+            0 if c.marcada_nao_lida => format!("{}, marcada como não lida, {quando}, {}", c.nome, c.resumo),
             0 => format!("{}, {quando}, {}", c.nome, c.resumo),
+            1 => format!("{}, 1 não lida, {quando}, {}", c.nome, c.resumo),
             n => format!("{}, {n} não lidas, {quando}, {}", c.nome, c.resumo),
         };
         div()
@@ -189,7 +191,8 @@ impl Inbox {
                             .items_center()
                             .gap(px(8.))
                             .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(rgb(cor::TEXTO_2)).child(c.resumo.clone()))
-                            .when(nova, |d| {
+                            .when(nova && c.nao_lidas == 0, |d| d.child(div().flex_shrink_0().size(px(12.)).rounded_full().bg(rgb(cor::ACAO))))
+                            .when(c.nao_lidas > 0, |d| {
                                 d.child(
                                     div()
                                         .flex_shrink_0()

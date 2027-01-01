@@ -157,9 +157,11 @@ function Cena($nome, $dados, [scriptblock] $faz) {
   $env:INBOX_USER_DATA = $dados; $env:NATIVO_LOG = "$raiz\cena.txt"
   Remove-Item $env:NATIVO_LOG -ErrorAction SilentlyContinue
   $a = Abre $versoes.nativo
-  EsperaArquivo $env:NATIVO_LOG 'quadro com a lista' 60
-  Start-Sleep -Milliseconds 800
-  try { & $faz } finally { Foto $nome; Encerra $a.Proc }
+  try {
+    EsperaArquivo $env:NATIVO_LOG 'quadro com a lista' 60
+    Start-Sleep -Milliseconds 800
+    & $faz
+  } finally { Foto $nome; Encerra $a.Proc }
 }
 $env:NATIVO_PROVA_ROLAGEM = '1'
 Cena 'rolagem' "$raiz\dados-nativo" { EsperaArquivo $env:NATIVO_LOG 'fim' 60; Get-Content $env:NATIVO_LOG | Where-Object { $_ -like 'rolagem*' } | Tee-Object -Append prova\tempos.md }

@@ -13,6 +13,7 @@ pub struct Conversa {
     pub resumo: String,
     pub em: i64,
     pub nao_lidas: i64,
+    pub marcada_nao_lida: bool,
     pub fixada: bool,
     pub foto: Option<PathBuf>,
 }
@@ -105,6 +106,7 @@ pub fn conversas(usuario: &Path, pasta: &Path) -> Result<Vec<Conversa>, Falha> {
             jid: c.jid,
             em: c.last_at,
             nao_lidas: c.unread,
+            marcada_nao_lida: c.marked_unread,
             fixada: c.pinned_at.is_some(),
         });
     }
