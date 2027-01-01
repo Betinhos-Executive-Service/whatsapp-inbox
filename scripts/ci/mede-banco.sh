@@ -3,6 +3,7 @@
 # Uso: mede-banco.sh <binário antes> <binário depois> <pasta de trabalho> [rodadas]
 set -euo pipefail
 before=$1 after=$2 dir=$3 rounds=${4:-15}
+declare -A bin=([antes]=$before [depois]=$after)
 mkdir -p "$dir"
 "$before" gera "$dir/antes.db"
 cp "$dir/antes.db" "$dir/depois.db"
@@ -13,8 +14,7 @@ for ((i = 0; i < rounds; i++)); do
   for v in antes depois; do
     sync
     echo 3 | sudo tee /proc/sys/vm/drop_caches > /dev/null
-    bin=$before; [ "$v" = depois ] && bin=$after
-    "$bin" mede "$dir/$v.db" | sed "s/^/$v\t/"
+    "${bin[$v]}" mede "$dir/$v.db" | sed "s/^/$v\t/"
   done
 done > "$dir/tempos.tsv"
 python3 - "$dir/tempos.tsv" <<'PY'

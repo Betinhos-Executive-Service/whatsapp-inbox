@@ -36,5 +36,6 @@ jobs:
           cp depois/rust/inbox-core/examples/abertura.rs antes/rust/inbox-core/examples/
           for v in antes depois; do (cd $v/rust && cargo build --release -p inbox-core --example abertura); done
       - name: Medir
+        shell: bash # com pipefail: falha da medição não some atrás do tee
         run: |
           bash depois/scripts/ci/mede-banco.sh antes/rust/target/release/examples/abertura depois/rust/target/release/examples/abertura "$RUNNER_TEMP/banco" | tee -a "$GITHUB_STEP_SUMMARY"

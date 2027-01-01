@@ -454,29 +454,25 @@ impl Store {
     }
 
     fn ai_totals(&self, conn: &Connection) -> Result<Arc<HashMap<String, AiUsageTotals>>> {
-        // A assinatura também varre o índice: só vale a pena quando há um total guardado para comparar.
-        if let Some((saved, map)) = self.ai_totals.lock().unwrap().as_ref() {
-            let sig: (i64, i64, i64) = conn
-                .prepare_cached("select count(*), coalesce(max(rowid), 0), coalesce(sum(rowid), 0) from ai_usage")?
-                .query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-            if *saved == sig {
+        // Assinatura e soma leem o mesmo índice, que tem todas as colunas: a tabela nunca sai do disco.
+        let sig: (i64, i64, i64) = conn
+            .prepare_cached("select count(*), coalesce(max(rowid), 0), coalesce(sum(rowid), 0) from ai_usage indexed by ai_usage_chat_totals")?
+            .query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        if let Some((s, map)) = self.ai_totals.lock().unwrap().as_ref() {
+            if *s == sig {
                 return Ok(map.clone());
             }
         }
-        // O índice `ai_usage_chat_totals` tem todas as colunas: soma e assinatura saem dele, sem ler a tabela.
+        // Soma na ordem do índice, a mesma da subconsulta do `CHAT_SELECT`: o total em ponto flutuante não muda.
         let mut stmt = conn.prepare_cached(
-            "select chat_jid, count(*), coalesce(sum(input_tokens + output_tokens), 0), coalesce(sum(cost_usd), 0), max(rowid), sum(rowid)
-               from ai_usage group by chat_jid",
+            "select chat_jid, count(*), coalesce(sum(input_tokens + output_tokens), 0), coalesce(sum(cost_usd), 0)
+               from ai_usage indexed by ai_usage_chat_totals where chat_jid is not null group by chat_jid",
         )?;
-        let mut rows = stmt.query([])?;
-        let (mut sig, mut map) = ((0, 0, 0), HashMap::new());
-        while let Some(r) = rows.next()? {
-            let calls: i64 = r.get(1)?;
-            sig = (sig.0 + calls, sig.1.max(r.get(4)?), sig.2 + r.get::<_, i64>(5)?);
-            if let Some(jid) = opt_str(r, 0)? {
-                map.insert(jid, AiUsageTotals { calls, tokens: opt_i64(r, 2)?.unwrap_or(0), cost_usd: opt_f64(r, 3)?.unwrap_or(0.0) });
-            }
-        }
+        let map: HashMap<String, AiUsageTotals> = stmt
+            .query_map([], |r| {
+                Ok((r.get(0)?, AiUsageTotals { calls: opt_i64(r, 1)?.unwrap_or(0), tokens: opt_i64(r, 2)?.unwrap_or(0), cost_usd: opt_f64(r, 3)?.unwrap_or(0.0) }))
+            })?
+            .collect::<Result<_, _>>()?;
         let map = Arc::new(map);
         *self.ai_totals.lock().unwrap() = Some((sig, map.clone()));
         Ok(map)
