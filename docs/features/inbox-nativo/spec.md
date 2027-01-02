@@ -9,14 +9,14 @@ Uma linha por cenário. O ID nunca muda nem é reaproveitado; cenário que sai v
 
 | ID | Cenário (ação → resultado) | Estado | Prova |
 |---|---|---|---|
-| C1 | abrir o nativo do zero com 600 conversas → lista por horário na tela em até 1,3 s (mediana) | pendente | — |
+| C1 | abrir o nativo do zero com 600 conversas → lista por horário na tela em até 1,3 s (mediana) | passou (CI, 02/01/2027, #224 em 2b6ff0b) | `nativo.yml`, `prova/tempos.md`: 261 ms na mediana de 10 aberturas a frio, 293 ms no pior caso |
 | C2 | abrir o nativo com o app atual aberto (ou o contrário) → aviso "O Inbox já está aberto" e o segundo não conecta | passou (CI, 01/01/2027, #221 em 092f052) | `nativo.yml` (job `medir`: `prova/c2-primeiro.txt`, `c2-segundo.txt`, fotos `dominio` e `ja-aberto`) e `tauri.yml` (passos "App aberto segura a pasta" e "Segundo Inbox avisa e não abre") |
-| C3 | olhar a janela → lista à esquerda por horário com foto, nome, prévia, hora e contador; conversa à direita; no acabamento do protótipo aprovado, claro e escuro pelo sistema (conceito) | pendente | — |
-| C4 | chega mensagem em outra conversa → só aquela linha sobe e ganha contador; nada mais se mexe (conceito) | pendente | — |
+| C3 | olhar a janela → lista à esquerda por horário com foto, nome, prévia, hora e contador; conversa à direita; no acabamento do protótipo aprovado, claro e escuro pelo sistema (conceito) | passou (CI, 02/01/2027, #224 em 2b6ff0b) | `nativo.yml`, fotos `conversa` (claro), `escuro`, `aguardando`, `vazio`; `tempos.md`, linha C3 |
+| C4 | chega mensagem em outra conversa → só aquela linha sobe e ganha contador; nada mais se mexe (conceito) | passou (CI, 02/01/2027, #224 em 2b6ff0b) | `nativo.yml`, fotos `mensagem-antes`, `mensagem-depois` e `mensagem-rolada`, comparadas ponto a ponto; `tempos.md`, linhas C3 e C4 |
 | C5 | clicar numa conversa → mensagens com separador de dia, divisor de não lidas e fim da conversa à vista; rolar para cima carrega as anteriores | pendente | — |
 | C6 | ficar com a conversa aberta e a janela em foco → marcada como lida aqui e no celular | pendente | — |
 | C7 | receber foto, documento e tipos ainda não cobertos → foto com miniatura que amplia, documento que abre no app padrão, o resto como linha-resumo (sem sumir) | pendente | — |
-| C8 | digitar na busca → conversas filtradas por nome ou telefone | pendente | — |
+| C8 | digitar na busca → conversas filtradas por nome ou telefone | passou (CI, 02/01/2027, #224 em 2b6ff0b) | `nativo.yml`, fotos `busca-nome` ("assuncao" acha "Assunção"), `busca-telefone`, `busca-sem-resultado` |
 | C9 | escrever e apertar Enter → a mensagem aparece na hora com estado de envio e depois as marcas de entrega; Shift+Enter quebra a linha | pendente | — |
 | C10 | envio falha ou passa de 95 s → "Reenviar" e "Descartar" na mensagem | pendente | — |
 | C11 | escrever, trocar de conversa e voltar → o rascunho continua lá e a lista mostra "Rascunho:" | pendente | — |
