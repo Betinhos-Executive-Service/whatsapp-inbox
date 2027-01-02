@@ -4,15 +4,16 @@
 - Pronto quando: o CI mostra mediana e pior caso do protótipo ao lado do app publicado, na mesma máquina e com 600 conversas fictícias, com fotos da lista e de uma conversa com acentos e emoji; depois, conferência no PC do Renan com o ok dele. Acima de 1,3 s: "não atingiu" e onde o tempo foi
 - Fora do escopo: conectar ao WhatsApp, enviar mensagem, telas definitivas, PR #215, publicar versão, RenanDock
 - Nível: 2 (reescrita de interface, decisão de tecnologia)
-- Etapa: 2 de 7 Protótipo
-- Próximo passo: ler a medição do CI com o controle de disco · sozinho
+- Etapa: 3 de 7 Spec e plano
+- Próximo passo: card do contrato novo (plano: estrutura do código, UI repensada, spec da 1ª fatia) · com o Renan
+- Inventário: `inventario.md` nesta pasta
 - Branch e PR: claude/inbox-nativo · #216; banco: claude/backend-rapido · #217
 - Protótipo: pasta `native/`, GPUI puro, somente leitura
 - Conceito: conceito da tela atual
 - Direção: sistema denso, tokens de `ui/design-tokens.css`, linha de 60 px
 - Go: pendente
 - PROD: ainda não
-- Atualizado: 01/01/2027 20:37
+- Atualizado: 02/01/2027 00:30
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -23,6 +24,9 @@
 | 01/01/2027 | `native/` com workspace próprio | não dispara o CI pesado nem entra no app publicado | Claude |
 | 01/01/2027 | Medir pela tela capturada, igual para todas as versões | marca interna favoreceria um dos lados | Claude |
 | 01/01/2027 | Não abrir dados de app com senha | o protótipo não tem a tela de senha | Claude |
+| 01/01/2027 | "Resolve, planejar": refazer o app por partes | nativo 235 ms contra 1.138 ms do instalado, no PC dele | Renan |
+| 01/01/2027 | O plano inclui repensar a estrutura do código e a UI, não só portar as telas | "ja vamos entao repensar a estrutura do codigo e a UI" | Renan |
+| 02/01/2027 | Um único dono da pasta de dados por vez, com trava de arquivo; o nativo chama o domínio no mesmo processo, sem HTTP (proposta, vale com o Go) | dois apps na mesma sessão derrubam a conexão um do outro | Claude |
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenários (IDs da spec) | Modelo | Feita |
@@ -76,5 +80,6 @@ Sete aberturas até a lista na tela: 1844 (primeira), 1094, 966, 1065, 1004, 151
 
 ## Pendências e fora de escopo
 - O CI do nativo não roda quando só `rust/inbox-core` muda: o protótipo pode deixar de compilar sem aviso. Separar os testes num workflow próprio se ele virar produto.
-- Inventário de telas, spec e migração em fatias: só depois do "Isso resolve?".
+- Contrato da medição cumprido em 01/01/2027; o contrato do plano (etapa 3) espera a confirmação em card.
+- 1ª abertura depois de ligar o PC: sem medida.
 - GPUI puro é otimista: o app final precisa de campo de texto, áudio e imagens, que pesam na abertura.
