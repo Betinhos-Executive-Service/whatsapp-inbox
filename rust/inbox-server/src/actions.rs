@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::future::Future;
 
 use inbox_core::Store;
-use inbox_core::inputs::{ChatLabels, QuickReplyIn};
+use inbox_core::inputs::{ChatLabels, ChatPatch, QuickReplyIn};
 use inbox_core::js::{js_trim, now_ms};
 use inbox_core::types::{Chat, QuickReply};
-use inbox_core::wa::{ContactCard, OutgoingFile, Place, SendOptions, WA_STARTING_ERROR};
+use inbox_core::wa::{ContactCard, OutgoingFile, Place, SendOptions, TypingState, WA_STARTING_ERROR};
 use regex::Regex;
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
@@ -16,7 +16,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::app::{Shared, data_media_dir};
 use crate::export::ExportFile;
 use crate::http::HttpError;
-use crate::routes::Ctx;
+use crate::chat_lock::Quem;
 use crate::media::{Loaded, NO_MEDIA, cache_media};
 use crate::schemas::OpenChat;
 
@@ -171,31 +171,112 @@ pub async fn open_target(app: &Shared, target: OpenChat) -> R<String> {
     }
 }
 
+pub fn no_chat() -> HttpError {
+    HttpError::new(404, "Conversa não encontrada.")
+}
+
+/// Conversa trancada não existe para quem não pode vê-la: toda ação sobre uma conversa passa por aqui antes.
+/// Com `needs_chat`, a que não existe responde igual também para a tela, antes de baixar ou perguntar qualquer
+/// coisa ao WhatsApp.
+pub fn chat_guard(app: &Shared, quem: Quem, jid: &str, needs_chat: bool) -> R<()> {
+    if app.missing(quem, jid)? || (needs_chat && !app.store.has_chat(jid)?) {
+        return Err(no_chat());
+    }
+    Ok(())
+}
+
+/// A mensagem respondida tem de estar salva, numa conversa que quem pede vê.
+pub fn quoted_saved(app: &Shared, quem: Quem, chat: &str, id: &str) -> R<()> {
+    if app.hides(quem, chat)? || app.store.message_key(chat, id)?.is_none() {
+        return Err(HttpError::new(404, "A mensagem respondida não está mais salva."));
+    }
+    Ok(())
+}
+
+/// "Digitando…" para o contato, só com a preferência ligada e o WhatsApp no ar; sem isso não faz nada.
+pub async fn typing(app: &Shared, jid: &str, composing: bool) -> R<()> {
+    let send_typing = crate::prefs::read(&app.store).get("sendTyping").is_some_and(|v| v.as_bool().unwrap_or(false));
+    if send_typing && app.wa.enabled() {
+        app.wa.typing(jid, if composing { TypingState::Composing } else { TypingState::Paused }).await?;
+    }
+    Ok(())
+}
+
+/// Muda a conversa (etiquetas, adiar, arquivar, silenciar, fixar, lida ou não lida, nota): valida, grava, manda
+/// para o WhatsApp o que ele também guarda e avisa a tela. Devolve a conversa como ficou.
+pub async fn update_chat(app: &Shared, jid: &str, mut patch: ChatPatch, note: Option<Option<String>>) -> R<Option<Chat>> {
+    let known: Vec<String> = app.store.list_labels()?.into_iter().map(|l| l.name).collect();
+    if let Some(Some(l)) = &patch.label {
+        if !known.contains(l) {
+            return Err(HttpError::new(400, "Etiqueta não cadastrada."));
+        }
+    }
+    if patch.extra_labels.as_ref().is_some_and(|l| l.iter().any(|x| !known.contains(x))) {
+        return Err(HttpError::new(400, "Etiqueta não cadastrada."));
+    }
+    if let Some(Some(until)) = patch.snoozed_until {
+        if until <= now_ms() {
+            return Err(HttpError::new(400, "Escolha um horário no futuro para adiar."));
+        }
+    }
+    // "Marcar como lida" zera as não lidas e manda os recibos, como abrir a conversa.
+    if patch.marked_unread == Some(false) {
+        mark_read(app, jid).await?;
+    }
+    let (archived, muted, pinned, unread) = (patch.archived, patch.muted_until, patch.pinned, patch.marked_unread);
+    let labels_changed = patch.label.is_some() || patch.extra_labels.is_some();
+    patch.marked_unread = (unread == Some(true)).then_some(true);
+    let before = app.store.get_chat(jid)?;
+    let after = app.store.update_chat(jid, &patch, None)?;
+    if let (Some(b), Some(a), true) = (&before, &after, labels_changed) {
+        let (add, remove) = label_diff(app, b, a)?;
+        if !add.is_empty() || !remove.is_empty() {
+            sync_labels(app, jid, add, remove);
+        }
+    }
+    if let Some(n) = &note {
+        app.store.set_note(jid, n.as_deref())?;
+    }
+    if let Some(a) = archived {
+        sync_archive(app, jid, a);
+    }
+    if let Some(until) = muted {
+        sync_mute(app, jid, until);
+    }
+    if let Some(p) = pinned {
+        sync_pin(app, jid, p);
+    }
+    if unread == Some(true) {
+        sync_unread(app, jid, true);
+    }
+    let chat = app.store.get_chat(jid)?;
+    app.broadcast("chat", &chat);
+    Ok(chat)
+}
+
 /// O número achado no WhatsApp; o de conversa trancada que quem pede não vê conta como não achado.
-pub(crate) fn visible(ctx: &Ctx, found: Option<String>) -> R<Option<String>> {
+pub(crate) fn visible(app: &Shared, quem: Quem, found: Option<String>) -> R<Option<String>> {
     Ok(match found {
-        Some(jid) if !ctx.hides(&jid)? => Some(jid),
+        Some(jid) if !app.hides(quem, &jid)? => Some(jid),
         _ => None,
     })
 }
 
-pub async fn check_contact(ctx: &Ctx, phone: &str) -> R<Value> {
-    let app = &ctx.app;
+pub async fn check_contact(app: &Shared, quem: Quem, phone: &str) -> R<Value> {
     connected(app)?;
-    let Some(jid) = visible(ctx, app.wa.check_number(&phone_digits(phone)?).await?)? else { return Ok(json!({ "jid": null, "savedName": null })) };
+    let Some(jid) = visible(app, quem, app.wa.check_number(&phone_digits(phone)?).await?)? else { return Ok(json!({ "jid": null, "savedName": null })) };
     let saved = app.store.saved_name(&jid)?;
     Ok(json!({ "jid": jid, "savedName": saved }))
 }
 
 /// WhatsApp primeiro: se a conta recusar, nada muda aqui.
-pub async fn save_contact(ctx: &Ctx, phone: &str, first_name: &str, last_name: Option<&str>) -> R<Value> {
-    let app = &ctx.app;
+pub async fn save_contact(app: &Shared, quem: Quem, phone: &str, first_name: &str, last_name: Option<&str>) -> R<Value> {
     let digits = phone_digits(phone)?;
     let first = js_trim(first_name).to_string();
     let last = last_name.map(|l| js_trim(l).to_string()).unwrap_or_default();
     let full = [first.clone(), last].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
     connected(app)?;
-    let Some(jid) = visible(ctx, app.wa.check_number(&digits).await?)? else { return Err(no_whatsapp()) };
+    let Some(jid) = visible(app, quem, app.wa.check_number(&digits).await?)? else { return Err(no_whatsapp()) };
     app.wa.sync_contact(&jid, &full, &first).await?;
     app.store.set_names(&jid, &inbox_core::inputs::NamesIn { saved: Some(full.clone()), push: None })?;
     if let Some(chat) = chat_of(app, &jid)? {

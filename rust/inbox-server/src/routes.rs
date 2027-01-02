@@ -10,7 +10,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use inbox_core::inputs::{MediaFilter, MediaGroup, PendingDraftIn, PendingDraftMedia};
 use inbox_core::js::{js_trim, now_ms};
-use inbox_core::wa::{OutgoingFile, Place, TypingState};
+use inbox_core::wa::{OutgoingFile, Place};
 use regex::Regex;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -198,9 +198,7 @@ async fn ai(ctx: &Ctx, name: &'static str, jid: Option<&str>, id: Option<&str>, 
     crate::ai::handle(&ctx.app, ai_call(name, jid, id, body, ctx)).await
 }
 
-pub fn no_chat() -> HttpError {
-    HttpError::new(404, "Conversa não encontrada.")
-}
+pub use crate::actions::no_chat;
 
 fn state_json(app: &Shared) -> ApiResult {
     json(&app.public_state())
@@ -241,8 +239,8 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
         // Nestas, a conversa que não existe responde como a trancada também para a tela, antes de baixar ou perguntar qualquer coisa ao WhatsApp.
         let needs_chat = matches!(*kind, "media" | "transcribe" | "translations" | "chat-language");
         // A foto trancada responde como a de quem não tem foto, na própria rota; `contacts/check` não leva jid.
-        if *kind != "photo" && path != "/api/contacts/check" && (ctx.missing(&target)? || (needs_chat && !app.store.has_chat(&target)?)) {
-            return Err(no_chat());
+        if *kind != "photo" && path != "/api/contacts/check" {
+            actions::chat_guard(&app, ctx.quem(), &target, needs_chat)?;
         }
     }
     if let ["api", "locked", rest @ ..] = segs.as_slice() {
@@ -323,14 +321,14 @@ pub async fn handle(ctx: &mut Ctx) -> ApiResult {
     if path == "/api/contacts" && post {
         let v = ctx.body().await?;
         let c = sc::contact(&v)?;
-        return json(&actions::save_contact(ctx, &c.phone, &c.first_name, c.last_name.as_deref()).await?);
+        return json(&actions::save_contact(&app, ctx.quem(), &c.phone, &c.first_name, c.last_name.as_deref()).await?);
     }
     if path == "/api/contacts/check" && get {
         let phone = ctx.q("phone").map(|p| js_trim(p).to_string()).unwrap_or_default();
         if phone.is_empty() {
             return Err(HttpError::new(400, "Informe o número."));
         }
-        return json(&actions::check_contact(ctx, &phone).await?);
+        return json(&actions::check_contact(&app, ctx.quem(), &phone).await?);
     }
     if let ["api", "contacts", x] = segs.as_slice() {
         if !x.is_empty() && m == "DELETE" {
@@ -715,52 +713,8 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
         }
         ("", "PATCH") => {
             let v = ctx.body().await?;
-            let sc::PatchIn { mut patch, note } = sc::chat_patch(&v)?;
-            let known: Vec<String> = app.store.list_labels()?.into_iter().map(|l| l.name).collect();
-            if let Some(Some(l)) = &patch.label {
-                if !known.contains(l) {
-                    return Err(HttpError::new(400, "Etiqueta não cadastrada."));
-                }
-            }
-            if patch.extra_labels.as_ref().is_some_and(|l| l.iter().any(|x| !known.contains(x))) {
-                return Err(HttpError::new(400, "Etiqueta não cadastrada."));
-            }
-            if let Some(Some(until)) = patch.snoozed_until {
-                if until <= now_ms() {
-                    return Err(HttpError::new(400, "Escolha um horário no futuro para adiar."));
-                }
-            }
-            // "Marcar como lida" zera as não lidas e manda os recibos, como abrir a conversa.
-            if patch.marked_unread == Some(false) {
-                actions::mark_read(&app, jid).await?;
-            }
-            let (archived, muted, pinned, unread) = (patch.archived, patch.muted_until, patch.pinned, patch.marked_unread);
-            let labels_changed = patch.label.is_some() || patch.extra_labels.is_some();
-            patch.marked_unread = (unread == Some(true)).then_some(true);
-            let before = app.store.get_chat(jid)?;
-            let after = app.store.update_chat(jid, &patch, None)?;
-            if let (Some(b), Some(a), true) = (&before, &after, labels_changed) {
-                let (add, remove) = actions::label_diff(&app, b, a)?;
-                if !add.is_empty() || !remove.is_empty() {
-                    actions::sync_labels(&app, jid, add, remove);
-                }
-            }
-            if let Some(n) = &note {
-                app.store.set_note(jid, n.as_deref())?;
-            }
-            if let Some(a) = archived {
-                actions::sync_archive(&app, jid, a);
-            }
-            if let Some(until) = muted {
-                actions::sync_mute(&app, jid, until);
-            }
-            if let Some(p) = pinned {
-                actions::sync_pin(&app, jid, p);
-            }
-            if unread == Some(true) {
-                actions::sync_unread(&app, jid, true);
-            }
-            changed_chat_json(&app, jid)
+            let sc::PatchIn { patch, note } = sc::chat_patch(&v)?;
+            json(&actions::update_chat(&app, jid, patch, note).await?)
         }
         ("/search", "GET") => {
             let (jid, q) = (jid.to_string(), slice16(ctx.q("q").unwrap_or(""), 200));
@@ -835,9 +789,7 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
             let v = ctx.body().await?;
             let s = sc::send(&v)?;
             if let Some(q) = &s.quoted_id {
-                if ctx.hides(s.quoted_chat.as_deref().unwrap_or(jid))? || app.store.message_key(s.quoted_chat.as_deref().unwrap_or(jid), q)?.is_none() {
-                    return Err(HttpError::new(404, "A mensagem respondida não está mais salva."));
-                }
+                actions::quoted_saved(&app, ctx.quem(), s.quoted_chat.as_deref().unwrap_or(jid), q)?;
             }
             actions::send_text(&app, jid, &s.text, s.quoted_id.as_deref(), s.quoted_chat.as_deref(), s.mentions, s.mention_all, s.id).await?;
             chat_json(&app, jid)
@@ -1048,10 +1000,7 @@ async fn chat_route(ctx: &mut Ctx, jid: &str, action: &str) -> R<Option<Response
         ("/typing", "POST") => {
             let v = ctx.body().await?;
             let state = sc::typing(&v)?;
-            let send_typing = crate::prefs::read(&app.store).get("sendTyping").is_some_and(|v| v.as_bool().unwrap_or(false));
-            if send_typing && app.wa.enabled() {
-                app.wa.typing(jid, if state == "composing" { TypingState::Composing } else { TypingState::Paused }).await?;
-            }
+            actions::typing(&app, jid, state == "composing").await?;
             json(&json!({ "ok": true }))
         }
         ("/react", "POST") => {

@@ -205,25 +205,50 @@ impl AppState {
     }
 }
 
+/// Quem pede uma ação. O MCP nunca vê conversa trancada; a tela (a página ou a janela nativa), só com a pasta aberta.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Quem {
+    Tela,
+    Mcp,
+}
+
+impl AppState {
+    /// Quem pede não vê conversa trancada: é o MCP ou a pasta está fechada.
+    pub fn locked_hidden(&self, quem: Quem) -> bool {
+        quem == Quem::Mcp || !self.folder_open()
+    }
+
+    /// Esta conversa não existe para quem pede?
+    pub fn hides(&self, quem: Quem, jid: &str) -> R<bool> {
+        Ok(self.locked_hidden(quem) && self.store.is_locked(jid)?)
+    }
+
+    /// Como `hides`, e para o MCP também a conversa que não existe: recusadas no mesmo ponto, as duas respondem igual.
+    pub fn missing(&self, quem: Quem, jid: &str) -> R<bool> {
+        Ok(self.hides(quem, jid)? || (quem == Quem::Mcp && !self.store.has_chat(jid)?))
+    }
+}
+
 impl Ctx {
     /// O MCP é o único que manda o token (`http.rs::guard` recusa token errado); a interface nunca manda.
     pub fn from_mcp(&self) -> bool {
         self.headers.contains_key("x-inbox-token")
     }
 
-    /// Quem pede não vê conversa trancada: é o MCP ou a pasta está fechada.
+    pub fn quem(&self) -> Quem {
+        if self.from_mcp() { Quem::Mcp } else { Quem::Tela }
+    }
+
     pub fn locked_hidden(&self) -> bool {
-        self.from_mcp() || !self.app.folder_open()
+        self.app.locked_hidden(self.quem())
     }
 
-    /// Esta conversa não existe para quem pede?
     pub fn hides(&self, jid: &str) -> R<bool> {
-        Ok(self.locked_hidden() && self.app.store.is_locked(jid)?)
+        self.app.hides(self.quem(), jid)
     }
 
-    /// Como `hides`, e para o MCP também a conversa que não existe: recusadas no mesmo ponto, as duas respondem igual.
     pub fn missing(&self, jid: &str) -> R<bool> {
-        Ok(self.hides(jid)? || (self.from_mcp() && !self.app.store.has_chat(jid)?))
+        self.app.missing(self.quem(), jid)
     }
 }
 

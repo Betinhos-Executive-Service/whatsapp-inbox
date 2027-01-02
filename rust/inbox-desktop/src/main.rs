@@ -24,7 +24,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use accounts::{Account, MAX_ACCOUNTS, Registry};
+use inbox_core::trava::{self, FalhaDeTrava, TravaDePasta};
 use inbox_server::chat_lock::{self, ChatLock};
+use inbox_server::evento::Evento;
 use inbox_server::lock::{self, AppLock};
 use inbox_server::{Config, Running, app::Shared};
 use serde_json::{Value, json};
@@ -73,6 +75,8 @@ struct Ctx {
     dist: PathBuf,
     hidden: bool,
     wa_disabled: bool,
+    /// Trava da pasta de dados, solta quando o processo termina.
+    _pasta: Option<TravaDePasta>,
     registry: Mutex<Registry>,
     /// Bloqueio por senha: um só para a janela inteira, com o arquivo na pasta do app (fora das contas).
     lock: Arc<AppLock>,
@@ -645,7 +649,7 @@ async fn start_instance(app: AppHandle, account: Account) {
                 use tokio::sync::broadcast::error::RecvError;
                 loop {
                     match rx.recv().await {
-                        Ok(raw) => handle_event(&app2, &id2, &raw),
+                        Ok(e) => handle_event(&app2, &id2, &e.evento),
                         // Entre os eventos perdidos pode estar o bloqueio: confere o trilho e a bandeja.
                         Err(RecvError::Lagged(_)) => {
                             layout(&app2);
@@ -696,17 +700,8 @@ fn count_unread_while_locked(app: &AppHandle, id: &str) {
 
 // ---- eventos do servidor (o que o Electron recebia pelos callbacks de `startApp`)
 
-fn handle_event(app: &AppHandle, id: &str, raw: &str) {
-    let mut name = "";
-    let mut data = "";
-    for line in raw.lines() {
-        if let Some(v) = line.strip_prefix("event: ") {
-            name = v;
-        } else if let Some(v) = line.strip_prefix("data: ") {
-            data = v;
-        }
-    }
-    let Ok(v) = serde_json::from_str::<Value>(data) else { return };
+fn handle_event(app: &AppHandle, id: &str, evento: &Evento) {
+    let (name, v) = (evento.nome(), evento.dado());
     let c = ctx(app);
     // O que muda se a flutuante do vídeo deve existir. O que tira a imagem de vista a fecha sem esperar.
     match name {
@@ -719,7 +714,7 @@ fn handle_event(app: &AppHandle, id: &str, raw: &str) {
     }
     match name {
         "message" => notify(app, id, &v["chat"], &v["message"]),
-        "call" => on_call(app, id, &v),
+        "call" => on_call(app, id, v),
         "lock" => {
             layout(app);
             push_rail(app);
@@ -1958,6 +1953,33 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
     // Pasta de dados igual à do Electron (userData = <config>/WhatsApp Inbox): quem atualiza mantém contas e conversas.
     let user_data = std::env::var("INBOX_USER_DATA").map(PathBuf::from).or_else(|_| app.path().config_dir().map(|d| d.join(PRODUCT)))?;
     std::fs::create_dir_all(&user_data)?;
+    // A pasta é de um app por vez (este ou o nativo): dois conectados com a mesma sessão se derrubam. Quem chega
+    // depois avisa e sai, antes de abrir banco, servidor ou WhatsApp.
+    let mut tentativa = TravaDePasta::tenta(&user_data);
+    // O app que se reinicia sozinho abre o novo antes de o antigo soltar a pasta: espera até 2 s antes de avisar.
+    for _ in 0..20 {
+        if !matches!(tentativa, Err(FalhaDeTrava::JaAberto)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        tentativa = TravaDePasta::tenta(&user_data);
+    }
+    let pasta = match tentativa {
+        Ok(trava) => Some(trava),
+        Err(FalhaDeTrava::JaAberto) => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                app.dialog().message(format!("{}.\n\n{}", trava::JA_ABERTO, trava::JA_ABERTO_DETALHE)).title(PRODUCT).kind(MessageDialogKind::Warning).blocking_show();
+                app.exit(0);
+            });
+            return Ok(());
+        }
+        // Sem conseguir criar o arquivo de trava o app abre como sempre abriu.
+        Err(e) => {
+            eprintln!("{e}");
+            None
+        }
+    };
     let registry = accounts::load(&user_data).map_err(|e| anyhow::anyhow!("Não foi possível ler as contas. {e}"))?;
     let hidden = std::env::args().any(|a| a == "--hidden");
     let lock = AppLock::open(user_data.join(lock::FILE), platform::sleep_aware_clock());
@@ -1966,6 +1988,7 @@ fn setup(app: &AppHandle) -> anyhow::Result<()> {
         dist: find_dist(app),
         hidden,
         wa_disabled: std::env::var("WA_DISABLED").as_deref() == Ok("1"),
+        _pasta: pasta,
         registry: Mutex::new(registry.clone()),
         lock,
         chat_lock: ChatLock::open(user_data.join(chat_lock::FILE), platform::sleep_aware_clock()),
@@ -2087,6 +2110,10 @@ fn main() {
     let builder = tauri::Builder::default()
         // Instância única: abrir de novo (ou por um link) traz a janela existente para a frente.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // Sem contexto, este processo só está mostrando "O Inbox já está aberto" e vai sair.
+            if app.try_state::<Arc<Ctx>>().is_none() {
+                return;
+            }
             if let Some(link) = walink::from_argv(&argv) {
                 let c = ctx(app);
                 let mut early = c.early_link.lock().unwrap();

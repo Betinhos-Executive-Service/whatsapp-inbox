@@ -1,12 +1,15 @@
-//! Protótipo nativo do WhatsApp Inbox: lê o banco do app atual (só leitura), desenha a lista e uma
-//! conversa sem WebView e mede a abertura. Não conecta ao WhatsApp nem envia nada.
+//! Protótipo nativo do WhatsApp Inbox: lê o banco do app atual, desenha a lista e uma conversa sem WebView e mede
+//! a abertura. Depois do primeiro quadro sobe o domínio no mesmo processo (`dominio`), se a pasta não estiver em
+//! uso por outro Inbox. Não conecta ao WhatsApp nem envia nada.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod dados;
+mod dominio;
 mod fases;
 
 use chrono::{DateTime, FixedOffset};
 use dados::{Conversa, Falha, Mensagem};
+use inbox_core::trava::{self, FalhaDeTrava, TravaDePasta};
 use gpui::{
     AnyElement, App, Asset, Bounds, Context, FocusHandle, FontWeight, ImageCacheError, KeyDownEvent, ListAlignment, ListState, ObjectFit, RenderImage, Role, ScrollStrategy,
     SharedString, Task, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions, div, img, list, point, prelude::*, px,
@@ -16,6 +19,7 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Mesmos valores de `ui/design-tokens.css`.
@@ -49,10 +53,12 @@ struct Inbox {
     _leitura: Option<Task<()>>,
     mensagens: ListState,
     marcou: bool,
+    /// Avisa quem sobe o domínio que o primeiro quadro com a lista já saiu.
+    desenhou: mpsc::Sender<()>,
 }
 
 impl Inbox {
-    fn new(pasta: PathBuf, leituras: async_channel::Receiver<Leitura>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(pasta: PathBuf, leituras: async_channel::Receiver<Leitura>, desenhou: mpsc::Sender<()>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let foco = cx.focus_handle();
         window.focus(&foco, cx);
         let mut this = Self {
@@ -65,6 +71,7 @@ impl Inbox {
             _leitura: None,
             mensagens: ListState::new(0, ListAlignment::Bottom, px(400.)),
             marcou: false,
+            desenhou,
         };
         // O banco é lido em paralelo com a abertura da janela e costuma terminar antes dela.
         if let Ok(leitura) = leituras.try_recv() {
@@ -86,7 +93,10 @@ impl Inbox {
     }
 
     fn recebe(&mut self, leitura: Leitura) {
+        let aberta = self.aberta.and_then(|ix| self.conversas()?.get(ix)).map(|c| c.jid.clone());
         self.lista = Some(leitura.map(Rc::new));
+        // A lista muda de ordem com o app aberto: a conversa aberta continua a mesma, onde ela estiver agora.
+        self.aberta = aberta.and_then(|jid| self.conversas()?.iter().position(|c| c.jid == jid));
     }
 
     fn conversas(&self) -> Option<&Rc<Vec<Conversa>>> {
@@ -286,15 +296,18 @@ impl Render for Inbox {
             fases::marca("lista pronta para desenhar");
             let rola = std::env::var_os("NATIVO_PROVA_ROLAGEM").is_some();
             let alca = self.rolagem.clone();
+            let desenhou = self.desenhou.clone();
             window.on_next_frame(move |window, _| {
                 fases::marca("quadro com a lista");
                 fases::grava();
+                let _ = desenhou.send(());
                 if rola {
                     prova_rolagem(window, alca, Instant::now(), Vec::new());
                 }
             });
         }
         let total = self.conversas().map(|c| c.len());
+        let ja_aberto = matches!(self.lista, Some(Err(Falha::JaAberto)));
         div()
             .id("inbox")
             .role(Role::Application)
@@ -309,7 +322,10 @@ impl Render for Inbox {
             .line_height(px(19.))
             .text_color(rgb(cor::TEXTO))
             .bg(rgb(cor::FUNDO))
-            .child(
+            // Com outro Inbox aberto, a janela inteira é o aviso: nada é lido nem conectado.
+            .when(ja_aberto, |d| d.child(aviso(trava::JA_ABERTO, trava::JA_ABERTO_DETALHE)))
+            .when(!ja_aberto, |d| {
+                d.child(
                 div()
                     .w(px(360.))
                     .flex_shrink_0()
@@ -325,8 +341,9 @@ impl Render for Inbox {
                             .children(total.map(|n| div().text_color(rgb(cor::TEXTO_2)).child(n.to_string()))),
                     )
                     .child(div().id("lista").role(Role::ListBox).aria_label("Conversas").flex_1().min_h_0().child(self.painel_lista(cx))),
-            )
-            .child(div().flex_1().min_w_0().h_full().child(self.painel_conversa()))
+                )
+                .child(div().flex_1().min_w_0().h_full().child(self.painel_conversa()))
+            })
     }
 }
 
@@ -421,6 +438,7 @@ fn aviso(titulo: &str, detalhe: &str) -> AnyElement {
 
 fn aviso_de_falha(f: &Falha) -> AnyElement {
     match f {
+        Falha::JaAberto => aviso(trava::JA_ABERTO, trava::JA_ABERTO_DETALHE),
         Falha::Ausente => aviso("Nenhum dado neste computador", "Abra o WhatsApp Inbox uma vez para criar as conversas."),
         Falha::Ocupado => aviso("O banco está em uso", "Tentando de novo a cada segundo…"),
         Falha::ComSenha => aviso("O app está protegido por senha", "Este protótipo não abre dados protegidos."),
@@ -503,16 +521,42 @@ fn main() {
     let usuario = dados::pasta_do_usuario();
     let pasta = dados::pasta_da_conta(&usuario);
     let (envia, leituras) = async_channel::unbounded();
+    let (desenhou, primeiro_quadro) = mpsc::channel();
     std::thread::spawn({
         let pasta = pasta.clone();
-        move || loop {
-            let leitura = dados::conversas(&usuario, &pasta);
-            fases::marca("banco lido");
-            let tenta_de_novo = matches!(leitura, Err(Falha::Ocupado));
-            if envia.send_blocking(leitura).is_err() || !tenta_de_novo {
-                break;
+        move || {
+            // Um Inbox por pasta: quem chega depois avisa e não lê, não escreve nem conecta.
+            let trava = match TravaDePasta::tenta(&usuario) {
+                Ok(t) => Some(t),
+                Err(FalhaDeTrava::JaAberto) => {
+                    fases::marca("já aberto");
+                    let _ = envia.send_blocking(Err(Falha::JaAberto));
+                    return;
+                }
+                // Pasta ausente ou sem permissão: segue só lendo, sem domínio.
+                Err(FalhaDeTrava::Arquivo(_)) => None,
+            };
+            loop {
+                let leitura = dados::conversas(&usuario, &pasta);
+                fases::marca("banco lido");
+                let (leu, tenta_de_novo) = (leitura.is_ok(), matches!(leitura, Err(Falha::Ocupado)));
+                if envia.send_blocking(leitura).is_err() {
+                    return;
+                }
+                if leu {
+                    break;
+                }
+                if !tenta_de_novo {
+                    // A trava fica com o processo até a janela fechar.
+                    std::mem::forget(trava);
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(1));
             }
-            std::thread::sleep(Duration::from_secs(1));
+            // O domínio espera o primeiro quadro: a abertura não paga por ele.
+            if let (Some(_trava), Ok(())) = (trava, primeiro_quadro.recv()) {
+                dominio::roda(&usuario, &pasta, &envia);
+            }
         }
     });
     let app = gpui_platform::application();
@@ -539,7 +583,7 @@ fn main() {
             },
             |window, cx| {
                 fases::marca("janela criada");
-                cx.new(|cx| Inbox::new(pasta, leituras, window, cx))
+                cx.new(|cx| Inbox::new(pasta, leituras, desenhou, window, cx))
             },
         );
         if let Err(e) = aberta {

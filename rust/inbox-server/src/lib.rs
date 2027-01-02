@@ -17,6 +17,7 @@ mod calls;
 pub mod camera;
 pub mod chat_lock;
 mod dlog;
+pub mod evento;
 mod events;
 mod export;
 pub mod http;
@@ -103,8 +104,8 @@ pub struct Running {
 }
 
 impl Running {
-    /// Eventos ao vivo já no formato SSE (`event: x\ndata: {...}\n\n`), os mesmos de `/api/events`.
-    pub fn events(&self) -> broadcast::Receiver<Arc<str>> {
+    /// Eventos ao vivo, tipados, os mesmos de `/api/events` (`Emitido::sse` é o texto que sai lá).
+    pub fn events(&self) -> broadcast::Receiver<Arc<evento::Emitido>> {
         self.state.events.subscribe()
     }
 

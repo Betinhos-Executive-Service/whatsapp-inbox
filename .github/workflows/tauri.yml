@@ -534,6 +534,19 @@ jobs:
           if (-not $porta) { throw 'O DevTools do WebView2 não voltou na porta 9222 depois de reabrir o app.' }
           if ($dif) { throw 'A janela não voltou na mesma posição e tamanho.' }
           'Posição e tamanho da janela conferidos.'
+      - name: App aberto segura a pasta (spec do nativo, C2)
+        shell: pwsh
+        run: |
+          # O app deste PR está aberto: a trava da pasta (inbox.lock) tem de estar com ele. É ela que faz o nativo avisar.
+          $trava = "$env:APPDATA\WhatsApp Inbox\inbox.lock"
+          if (-not (Test-Path $trava)) { throw 'O app aberto não criou o inbox.lock.' }
+          $f = [IO.File]::Open($trava, 'Open', 'ReadWrite', 'ReadWrite')
+          $livre = $true
+          try { $f.Lock(0, 1); $f.Unlock(0, 1) } catch { $livre = $false } finally { $f.Close() }
+          if ($livre) { throw 'O app aberto não segura a trava da pasta.' }
+          # Cópia do app deste PR para o passo "Segundo Inbox avisa": o próximo passo instala uma versão antiga por cima.
+          Copy-Item -Recurse "$env:LOCALAPPDATA\WhatsApp Inbox" "$env:RUNNER_TEMP\app-do-pr"
+          'Trava da pasta conferida com o app aberto.'
       - name: Atualizar pelo botão do app (update:install-version)
         shell: pwsh
         run: |
@@ -574,6 +587,34 @@ jobs:
           if (-not $ok) { throw "Depois do botão, esperava a v$alvo instalada e o app reaberto; versão: $(& $versao)." }
           if ($semApp -gt 0 -and $comPopup -lt $semApp) { throw "O popup do instalador não ficou aberto com o app fechado ($comPopup de $semApp amostras)." }
           "Atualização pelo app conferida: v$alvo instalada e o app reabriu."
+      - name: Segundo Inbox avisa e não abre (spec do nativo, C2)
+        shell: pwsh
+        run: |
+          # Fecha o app do passo anterior: a instância única do Tauri atenderia a segunda abertura antes da trava.
+          Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.Id -Force }
+          Start-Sleep -Seconds 3
+          # Outro Inbox (aqui, este script) segura a pasta, como o nativo faz.
+          $pasta = Join-Path $env:RUNNER_TEMP 'pasta-em-uso'
+          New-Item -ItemType Directory -Force $pasta | Out-Null
+          $dono = [IO.File]::Open("$pasta\inbox.lock", 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+          $dono.Lock(0, [long]::MaxValue)
+          $env:INBOX_USER_DATA = $pasta
+          $p = Start-Process -PassThru "$env:RUNNER_TEMP\app-do-pr\WhatsApp Inbox.exe"
+          Start-Sleep -Seconds 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap($tela.Width, $tela.Height)
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
+          $img.Save("$PWD\prova\ja-aberto.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $p.Refresh()
+          $vivo = -not $p.HasExited
+          "Processo do segundo app: $(if ($vivo) { "aberto, janela '$($p.MainWindowTitle)'" } else { "saiu com código $($p.ExitCode)" })."
+          "Na pasta: $((Get-ChildItem $pasta -Force | ForEach-Object Name) -join ', ')"
+          if ($vivo) { Stop-Process -Id $p.Id -Force }
+          $dono.Close()
+          if (-not $vivo) { throw 'O segundo app fechou sem mostrar o aviso.' }
+          if ((Test-Path "$pasta\data") -or (Test-Path "$pasta\accounts.json")) { throw 'O segundo app criou dados com a pasta em uso.' }
+          'Segundo app: aviso na tela, sem banco nem contas.'
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:

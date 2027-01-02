@@ -236,7 +236,7 @@ mod http {
         // Bloqueou na conta A: a B fica bloqueada e a página dela é avisada.
         assert_eq!(post(&a, "/api/lock/lock", json!({})).await.1["locked"], true);
         assert_eq!(call(&b, "GET", "/api/lock", Value::Null, false).await.1["locked"], true);
-        let told = async { while !events.recv().await.unwrap().contains("\"locked\":true") {} };
+        let told = async { while !events.recv().await.unwrap().sse().contains("\"locked\":true") {} };
         tokio::time::timeout(std::time::Duration::from_secs(5), told).await.expect("evento lock na outra conta");
 
         // MCP (com o token) continua lendo, e nada do que sai tem senha ou verificador.
