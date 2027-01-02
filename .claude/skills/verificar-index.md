@@ -5,3 +5,4 @@
 - verificar-notificacoes-windows | desktop/main.ts | Windows: IconUri/DisplayName do AUMID das notificações e memória do ShellExperienceHost com um toast
 - verificar-rust | rust/**, bench/** | workspace Rust: testes, paridade de leitura e escrita com o Node (bench/parity*.mjs) e benchmark
 - verificar-instalador-tauri | installer/tauri-hooks.nsh, rust/inbox-desktop/tauri.conf.json, scripts/tauri.mjs, scripts/upload-assets.mjs, scripts/release.mjs, .github/workflows/tauri.yml, .github/workflows/release.yml | CI: instalador NSIS com a migração Electron → Tauri no Windows, AppImage e latest*.yml
+- verificar-codeql | .github/workflows/codeql.yml, .github/workflows/codeql-rust.yml | CI: análise de segurança do CodeQL, envio do resultado e Rust só quando muda
