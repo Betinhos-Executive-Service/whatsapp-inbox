@@ -164,7 +164,7 @@ impl Inbox {
     }
 
     fn linha(&self, ix: usize, c: &Conversa, total: usize, agora: i64, tema: Tema, cx: &mut Context<Self>) -> AnyElement {
-        let atual = self.aberta.as_deref() == Some(c.jid.as_str());
+        let atual = self.jid_aberto() == Some(c.jid.as_str());
         let nova = c.nao_lidas > 0 || c.marcada_nao_lida;
         let quando = hora_da_lista(c.em, agora);
         let novidade = match c.nao_lidas {

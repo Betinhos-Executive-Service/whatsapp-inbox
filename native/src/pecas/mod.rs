@@ -13,6 +13,10 @@ pub struct Icones;
 impl AssetSource for Icones {
     fn load(&self, nome: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let svg: &'static [u8] = match nome {
+            "check" => include_bytes!("../../icones/check.svg"),
+            "check-check" => include_bytes!("../../icones/check-check.svg"),
+            "chevron-down" => include_bytes!("../../icones/chevron-down.svg"),
+            "clock" => include_bytes!("../../icones/clock.svg"),
             "pin" => include_bytes!("../../icones/pin.svg"),
             "search" => include_bytes!("../../icones/search.svg"),
             "x" => include_bytes!("../../icones/x.svg"),

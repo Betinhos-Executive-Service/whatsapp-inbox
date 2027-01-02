@@ -31,12 +31,14 @@ for (let c = 0; c < +chats; c++) {
   copyFileSync(`${process.env.RUNNER_TEMP}/fotos/${c % 12}.jpg`, `${dir}/photos/${file}`);
   photo.run(jid(c), file, now);
 }
-const message = db.prepare("insert into messages (chat_jid, id, raw_jid, from_me, at, text, kind, participant) values (?, ?, ?, ?, ?, ?, 'text', ?)");
+const message = db.prepare("insert into messages (chat_jid, id, raw_jid, from_me, at, text, kind, participant, ack) values (?, ?, ?, ?, ?, ?, 'text', ?, ?)");
 for (let i = 0; i < +messages; i++) {
   const c = i % +chats;
   const turn = Math.floor(i / +chats);
   const mine = (turn + c) % 3 === 0 ? 1 : 0;
-  message.run(jid(c), `FICTICIA${i}`, jid(c), mine, last(c) - turn * 1500000, text(turn * 13 + c), group(c) && !mine ? `55110000${String(turn % 7).padStart(5, "0")}@s.whatsapp.net` : null);
+  // Nas últimas minhas aparece cada estado de entrega; as antigas já foram lidas.
+  const ack = mine ? (turn < 12 ? 1 + Math.floor(turn / 3) : 4) : null;
+  message.run(jid(c), `FICTICIA${i}`, jid(c), mine, last(c) - turn * 1500000, text(turn * 13 + c), group(c) && !mine ? `55110000${String(turn % 7).padStart(5, "0")}@s.whatsapp.net` : null, ack);
 }
 db.exec("commit");
 console.log(db.prepare("select (select count(*) from messages) as mensagens, (select count(*) from chats) as conversas, (select count(*) from photos where file is not null) as fotos").get());

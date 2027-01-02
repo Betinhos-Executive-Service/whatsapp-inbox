@@ -105,6 +105,8 @@ mod tests {
                 ("hora na linha aberta", t.texto_3, t.superficie),
                 ("hora com o ponteiro em cima", t.texto_3, t.realce),
                 ("hora com não lida", t.acao, t.realce),
+                ("divisor de não lidas", t.acao, t.superficie),
+                ("entrega lida", t.acao, t.minha),
                 ("contador", t.sobre_acao, t.acao),
             ];
             for (par, frente, fundo) in pares {

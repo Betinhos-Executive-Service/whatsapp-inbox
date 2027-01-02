@@ -13,6 +13,8 @@ public class Olho {
   [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int modo);
   [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr h);
   [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr h, int[] bi, uint u, out IntPtr bits, IntPtr s, uint o);
   [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr h, IntPtr o);
@@ -28,6 +30,9 @@ public class Olho {
     return NtSetSystemInformation(80, ref solta, 4);
   }
   public static void Clica(int x, int y) { SetCursorPos(x, y); Thread.Sleep(60); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  // Minimiza a janela em uso e a devolve, para restaurar depois.
+  public static IntPtr Minimiza() { IntPtr h = GetForegroundWindow(); ShowWindow(h, 6); return h; }
+  public static void Restaura(IntPtr h) { ShowWindow(h, 9); }
   public static void Aponta(int x, int y) { SetCursorPos(x, y); }
   public static void Roda(int cliques) { for (int i = 0; i < Math.Abs(cliques); i++) { mouse_event(0x800, 0, 0, cliques < 0 ? -120 : 120, IntPtr.Zero); Thread.Sleep(15); } }
 

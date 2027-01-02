@@ -1,10 +1,11 @@
 //! Leitura do `inbox.db` do app atual, sempre em modo somente leitura.
+use crate::modelo::conversa::{Entrega, Mensagem, Pagina};
 use crate::modelo::lista::{Status, normaliza, so_digitos};
 use anyhow::Result;
 use inbox_core::schema::{CHAT_BASE_SELECT, MESSAGE_COLUMNS, NOT_LOCKED};
 use inbox_core::store::{decorate, person_name, query_rows, to_chat};
 use inbox_core::types::Chat;
-use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, ToSql, params};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -25,15 +26,6 @@ pub struct Conversa {
     pub procura: String,
     /// Telefone só com dígitos, para a busca.
     pub digitos: String,
-}
-
-pub struct Mensagem {
-    pub minha: bool,
-    pub em: i64,
-    pub texto: String,
-    /// Mídia, apagada: texto que descreve, e não o que a pessoa escreveu.
-    pub descreve: bool,
-    pub autor: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -143,20 +135,40 @@ fn monta(pasta: &Path, c: Chat, foto: Option<String>) -> Conversa {
     }
 }
 
-pub const MENSAGENS: i64 = 200;
+pub const PAGINA: i64 = 80;
 
-/// Últimas mensagens da conversa, da mais antiga para a mais nova.
-pub fn mensagens(pasta: &Path, jid: &str) -> Result<Vec<Mensagem>, Falha> {
+/// Que parte da conversa ler.
+#[derive(Clone)]
+pub enum Trecho {
+    Ultimas(i64),
+    /// Uma página antes da mensagem `id`.
+    Antes { em: i64, id: String },
+    Desde(i64),
+}
+
+pub fn mensagens(pasta: &Path, jid: &str, trecho: &Trecho) -> Result<Pagina, Falha> {
     let conn = abre(pasta)?;
-    let linhas = query_rows(
-        &conn,
-        &format!("select {MESSAGE_COLUMNS} from messages where chat_jid = ? and {NOT_LOCKED} order by at desc, rowid desc limit ?"),
-        params![jid, MENSAGENS],
-    )?;
+    let consulta = |filtro: &str, valores: &[&dyn ToSql]| {
+        let sql = format!("select {MESSAGE_COLUMNS} from messages where chat_jid = ?1 and {NOT_LOCKED} {filtro} order by at desc, rowid desc limit ?2");
+        query_rows(&conn, &sql, valores)
+    };
+    let (linhas, limite) = match trecho {
+        Trecho::Ultimas(quantas) => (consulta("", params![jid, quantas])?, *quantas),
+        Trecho::Antes { em, id } => {
+            let filtro = "and at <= ?3 and (at < ?3 or rowid < (select rowid from messages where chat_jid = ?1 and id = ?4))";
+            (consulta(filtro, params![jid, PAGINA, em, id])?, PAGINA)
+        }
+        // Limite negativo: sem limite.
+        Trecho::Desde(em) => (consulta("and at >= ?3", params![jid, -1, em])?, -1),
+    };
+    let tem_mais = linhas.len() as i64 == limite;
     let grupo = jid.ends_with("@g.us");
-    let mut saida = Vec::new();
+    let mut mensagens = Vec::new();
     for m in decorate(&conn, jid, linhas)?.into_iter().rev() {
-        saida.push(Mensagem {
+        mensagens.push(Mensagem {
+            id: m.id,
+            sistema: m.kind == "system",
+            entrega: m.ack.filter(|_| m.from_me && !m.deleted).and_then(Entrega::do_banco),
             minha: m.from_me,
             em: m.at,
             descreve: m.kind != "text",
@@ -164,7 +176,7 @@ pub fn mensagens(pasta: &Path, jid: &str) -> Result<Vec<Mensagem>, Falha> {
             autor: m.sender.filter(|_| grupo && !m.from_me).map(|s| person_name(&conn, &s)).transpose()?,
         });
     }
-    Ok(saida)
+    Ok(Pagina { mensagens, tem_mais })
 }
 
 fn uma_linha(s: &str) -> String {
@@ -257,9 +269,35 @@ mod tests {
         assert_eq!(uma("3@s.whatsapp.net").unwrap().fixada_em, Some(1));
         assert!(uma("4@s.whatsapp.net").is_none(), "arquivada");
         assert!(uma("5@s.whatsapp.net").is_none(), "trancada");
-        let textos = |jid| mensagens(&p, jid).unwrap().into_iter().map(|m| m.texto).collect::<Vec<_>>();
+        let textos = |jid| mensagens(&p, jid, &Trecho::Ultimas(PAGINA)).unwrap().mensagens.into_iter().map(|m| m.texto).collect::<Vec<_>>();
         assert_eq!(textos("1@s.whatsapp.net"), ["primeira", "segunda"]);
         assert!(textos("5@s.whatsapp.net").is_empty());
+    }
+
+    #[test]
+    fn conversa_lida_por_trechos() {
+        let jid = "1@s.whatsapp.net";
+        // As três primeiras têm a mesma hora: quem desempata é a ordem de gravação.
+        let p = com_banco(
+            "trechos",
+            &format!(
+                "insert into chats (jid, last_at) values ('{jid}', 200);
+                 with recursive n(i) as (select 1 union all select i + 1 from n where i < 200)
+                 insert into messages (chat_jid, id, raw_jid, from_me, at, text, kind, ack) select '{jid}', 'm' || i, '{jid}', i % 2, max(i, 3), 't', 'text', 4 from n;"
+            ),
+        );
+        let le = |trecho| {
+            let p = mensagens(&p, jid, &trecho).unwrap();
+            (p.mensagens.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), p.tem_mais)
+        };
+        let ids = |de: i64, ate: i64| (de..=ate).map(|i| format!("m{i}")).collect::<Vec<_>>();
+        assert_eq!(le(Trecho::Ultimas(80)), (ids(121, 200), true));
+        assert_eq!(le(Trecho::Antes { em: 121, id: "m121".into() }), (ids(41, 120), true));
+        assert_eq!(le(Trecho::Antes { em: 41, id: "m41".into() }), (ids(1, 40), false));
+        assert_eq!(le(Trecho::Antes { em: 3, id: "m3".into() }), (ids(1, 2), false));
+        assert_eq!(le(Trecho::Desde(199)), (ids(199, 200), false));
+        let duas = mensagens(&p, jid, &Trecho::Desde(199)).unwrap().mensagens;
+        assert_eq!((duas[0].entrega, duas[1].entrega), (Some(Entrega::Lida), None), "só as minhas têm entrega");
     }
 
     #[test]
