@@ -10,6 +10,7 @@ const base = `http://127.0.0.1:${port}`;
 const env = { ...process.env, PORT: String(port), WA_DISABLED: "1" };
 
 const rssMb = (pid) => {
+  if (process.platform !== "linux") return { rss: 0, peak: 0 };
   const status = readFileSync(`/proc/${pid}/status`, "utf8");
   const kb = (key) => Number(status.match(new RegExp(`${key}:\\s+(\\d+)`))?.[1] ?? 0);
   return { rss: kb("VmRSS") / 1024, peak: kb("VmHWM") / 1024 };

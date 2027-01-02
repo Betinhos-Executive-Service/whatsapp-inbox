@@ -1,0 +1,44 @@
+# TEMPORÁRIO, só nesta branch: compara a velocidade do servidor com LTO "fat" e "thin", na mesma máquina.
+# Banco fictício, WA_DISABLED=1, nada é publicado. "fat2" é o mesmo binário do fat: a diferença entre os dois é o ruído.
+name: medir-lto-uso
+
+on:
+  push:
+    branches: [claude/medir-lto-thin]
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+        amostra: [1, 2]
+    name: uso ${{ matrix.os }} ${{ matrix.amostra }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      TZ: America/Sao_Paulo
+      WA_DISABLED: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - if: ${{ runner.os == 'Linux' }}
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compilar as duas versões
+        run: |
+          for v in fat thin; do
+            (cd rust && CARGO_PROFILE_RELEASE_LTO=$v CARGO_TARGET_DIR=$PWD/../alvo-$v cargo build --locked --release -p inbox-server --bin inbox-server)
+            (cd rust && CARGO_PROFILE_RELEASE_LTO=$v CARGO_TARGET_DIR=$PWD/../alvo-$v cargo build --locked --release -p inbox-core --example abertura)
+          done
+          ls -l alvo-*/release/inbox-server* alvo-*/release/examples/abertura*
+      - name: Medir
+        run: node bench/compara-lto.mjs
