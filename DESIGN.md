@@ -100,3 +100,6 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Só a conversa que recebeu mensagem se mexe. Com a lista rolada, o que está à vista fica parado.
 - A busca vale para o filtro ligado; sem resultado, o aviso diz em qual outro filtro há. Ctrl+F vai para a busca, Enter abre a primeira conversa e Esc limpa.
 - Bolha de até 74% da largura, raio 14 com o canto de 4 do lado de quem falou: recebida no recuo, própria em azul suave. Dia em pílula no centro.
+- Conversa com não lidas abre na faixa azul suave "N mensagens não lidas", que fica até a pessoa sair da conversa; sem não lidas, abre no fim.
+- Entrega ao lado da hora, só nas minhas: relógio enviando, um traço enviada, dois entregue, dois em azul lida.
+- Longe do fim aparece a seta redonda de 40 px no canto, com o contador do que chegou; quem está lendo mais acima nunca é levado ao fim sozinho. Perto do fim (120 px), a mensagem nova rola a conversa e entra em 220 ms.

@@ -5,9 +5,9 @@
 - Fora do escopo: construir (depois do Go), conectar ao WhatsApp real, publicar versão, mexer no app atual, as outras fatias (grupos, chamadas, IA, configurações)
 - Nível: 2 (reescrita de interface, decisão de tecnologia)
 - Etapa: 4 de 7 Construir
-- Próximo passo: ok do Renan, em card, para o merge da 6a (#224: o merge publica versão); depois a 6b (conversa ao vivo: C5 e C6), em PR próprio · sozinho
+- Próximo passo: registrar a prova de C5 e C6 no CI da 6b e pedir o ok do Renan, em card, para o merge (publica versão); depois as tarefas 7 e 8 · sozinho
 - Inventário, estrutura e spec: `inventario.md`, `estrutura.md` e `spec.md` nesta pasta
-- Branch e PR: claude/inbox-nativo · #216 (mergeado na `main` em 01/01/2027, v0.0.221); tarefa 5: claude/nativo-base · #221 (mergeado na `main` em 01/01/2027, v0.0.223); tarefa 6a: claude/nativo-casca · #224 (base `main`); banco: claude/backend-rapido · #217
+- Branch e PR: claude/inbox-nativo · #216 (mergeado na `main` em 01/01/2027, v0.0.221); tarefa 5: claude/nativo-base · #221 (mergeado na `main` em 01/01/2027, v0.0.223); tarefa 6a: claude/nativo-casca · #224 (mergeado na `main` em 02/01/2027); tarefa 6b: claude/nativo-conversa (base `main`); banco: claude/backend-rapido · #217
 - Protótipo: pasta `native/`, GPUI puro, somente leitura
 - Conceito: Calma por padrão · a tela é o app de mensagem que ele já conhece: lista por horário, conversa ao lado, e só a conversa que recebeu mensagem chama
 - Direção: cena: Renan no PC, app aberto o dia todo, claro e escuro pelo sistema · cor contida: grafite neutro, azul de ação do projeto, bolha própria em azul suave · densidade: linha de 60 px com foto · assinatura: faixa de áudio de barras grossas e redondas · Manrope, filtro de status em pílulas, campo de mensagem em pílula
@@ -40,7 +40,7 @@
 | 3 | Medir e otimizar banco e backend, em PR próprio | | | Opus | sim, #217 na v0.0.218 |
 | 4 | Conferir no PC do Renan, com ok | 2 | | Opus | sim, na mesma régua (b2d2325); falta a 1ª abertura depois de ligar o PC |
 | 5 | Base: trava de pasta nos dois apps, regras de `routes.rs` para `actions`, eventos tipados, nativo sobe o domínio no mesmo processo | | C2, C16 | Opus | sim, #221 mergeado, 24 de 24 checks verdes em 092f052 (C2 provado nos dois apps; abertura do nativo a frio 347 ms de mediana, com o domínio junto) |
-| 6 | Casca: `tema.rs`, `modelo/`, lista e conversa no acabamento aprovado, ao vivo (skill `design-ui`) | 5 | C1, C3, C4, C5, C6, C8 | Sonnet | em andamento, em duas fatias: 6a lista ao vivo (C1, C3, C4, C8), provada no CI (#224, 261 ms a frio), espera o ok do merge; e 6b conversa ao vivo (C5, C6) |
+| 6 | Casca: `tema.rs`, `modelo/`, lista e conversa no acabamento aprovado, ao vivo (skill `design-ui`) | 5 | C1, C3, C4, C5, C6, C8 | Sonnet | em andamento, em duas fatias: 6a lista ao vivo (C1, C3, C4, C8), provada no CI e mergeada (#224, 261 ms a frio); e 6b conversa ao vivo (C5, C6), em PR próprio, com a prova no CI em curso |
 | 7 | Tipos de mensagem da fatia: foto, documento, linha-resumo (`design-ui`) | 6 | C7 | Sonnet | |
 | 8 | Campo de texto: enviar, envio otimista, reenviar, rascunho (`design-ui`); decide GPUI ou plano B | 6 | C9, C10, C11 | Opus | |
 | 9 | Áudio: tocar e gravar em Ogg/Opus (`design-ui` na faixa e no gravador) | 8 | C12, C13 | Opus | |
