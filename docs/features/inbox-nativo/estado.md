@@ -5,9 +5,9 @@
 - Fora do escopo: construir (depois do Go), conectar ao WhatsApp real, publicar versão, mexer no app atual, as outras fatias (grupos, chamadas, IA, configurações)
 - Nível: 2 (reescrita de interface, decisão de tecnologia)
 - Etapa: 4 de 7 Construir
-- Próximo passo: ok do Renan para o merge da tarefa 5 (#221, empilhado sobre o #216, CI verde); depois a tarefa 6 (casca), em PR próprio · sozinho
+- Próximo passo: ok do Renan, em card, para o merge da tarefa 5 (#221, base `main`: o merge publica versão); depois a tarefa 6 (casca), em PR próprio · sozinho
 - Inventário, estrutura e spec: `inventario.md`, `estrutura.md` e `spec.md` nesta pasta
-- Branch e PR: claude/inbox-nativo · #216; tarefa 5: claude/nativo-base · #221 (empilhado sobre o #216); banco: claude/backend-rapido · #217
+- Branch e PR: claude/inbox-nativo · #216 (mergeado na `main` em 01/01/2027, v0.0.221); tarefa 5: claude/nativo-base · #221 (base `main`); banco: claude/backend-rapido · #217
 - Protótipo: pasta `native/`, GPUI puro, somente leitura
 - Conceito: Calma por padrão · a tela é o app de mensagem que ele já conhece: lista por horário, conversa ao lado, e só a conversa que recebeu mensagem chama
 - Direção: cena: Renan no PC, app aberto o dia todo, claro e escuro pelo sistema · cor contida: grafite neutro, azul de ação do projeto, bolha própria em azul suave · densidade: linha de 60 px com foto · assinatura: faixa de áudio de barras grossas e redondas · Manrope, filtro de status em pílulas, campo de mensagem em pílula
@@ -94,7 +94,7 @@ Sete aberturas até a lista na tela: 1844 (primeira), 1094, 966, 1065, 1004, 151
 ## Pendências e fora de escopo
 - Tarefa 5: o nativo sobe o domínio com o WhatsApp desligado (`wa_disabled` fixo em `native/src/dominio.rs`); quem liga é a tarefa 11, com card próprio.
 - Tarefa 5: o app atual espera até 2 s pela pasta antes de avisar "O Inbox já está aberto", porque ao se reiniciar sozinho ele abre o novo antes de o antigo soltar a trava.
-- Tarefa 5: o `pr.yml` (testes de `tests/`) só roda com base `main`; no PR empilhado valem `rust.yml`, `tauri.yml` e `nativo.yml`, e o `pr.yml` roda no #216 quando a tarefa entrar nele.
+- Tarefa 5: o #221 nasceu empilhado sobre o #216; com o #216 mergeado, a base passou para a `main` em 01/01/2027 e o `pr.yml` (testes de `tests/`) passou a rodar nele.
 - Contrato da medição cumprido em 01/01/2027; o contrato do plano (etapa 3) espera a confirmação em card.
 - 1ª abertura depois de ligar o PC: sem medida.
 - GPUI puro é otimista: o app final precisa de campo de texto, áudio e imagens, que pesam na abertura.
