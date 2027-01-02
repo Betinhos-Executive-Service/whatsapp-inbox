@@ -178,5 +178,28 @@ $dono = Start-Process -PassThru -NoNewWindow node -ArgumentList '-e', "`"const {
 Start-Sleep -Seconds 2
 Cena 'ocupado' "$raiz\dados-ocupado" {}
 taskkill /PID $dono.Id /T /F | Out-Null
+
+# C2, um Inbox por pasta: o primeiro sobe o domínio e fixa a segunda conversa por ele; o segundo só avisa.
+Copy-Item -Recurse $base "$raiz\dados-trava"; Aponta-Contas "$raiz\dados-trava"
+$env:INBOX_USER_DATA = "$raiz\dados-trava"
+$env:NATIVO_PROVA_DOMINIO = '1'
+$env:NATIVO_LOG = "$raiz\primeiro.txt"
+$primeiro = Abre $versoes.nativo
+try {
+  try { EsperaArquivo "$raiz\primeiro.txt" 'ação pelo domínio: ok' 60; Start-Sleep -Milliseconds 800 } finally { Foto 'dominio'; Copy-Item "$raiz\primeiro.txt" prova\c2-primeiro.txt -ErrorAction SilentlyContinue }
+  Remove-Item Env:NATIVO_PROVA_DOMINIO
+  $env:NATIVO_LOG = "$raiz\segundo.txt"
+  $segundo = Abre $versoes.nativo
+  try {
+    EsperaArquivo "$raiz\segundo.txt" 'quadro com a lista' 60
+    Start-Sleep -Milliseconds 1500
+    $fases = Get-Content -Raw "$raiz\segundo.txt"
+    if ($fases -notmatch 'já aberto') { throw 'O segundo nativo não avisou que o Inbox já está aberto.' }
+    if ($fases -match 'banco lido|domínio') { throw 'O segundo nativo leu o banco ou subiu o domínio com a pasta em uso.' }
+  } finally { Foto 'ja-aberto'; Copy-Item "$raiz\segundo.txt" prova\c2-segundo.txt -ErrorAction SilentlyContinue; Encerra $segundo.Proc }
+} finally { Encerra $primeiro.Proc }
+# Fechado o primeiro, a pasta fica livre: o próximo abre e sobe o domínio.
+Cena 'depois-de-fechar' "$raiz\dados-trava" { EsperaArquivo $env:NATIVO_LOG 'domínio no ar' 60 }
+'C2: o primeiro nativo subiu o domínio e fixou uma conversa por ele; o segundo avisou "O Inbox já está aberto" sem ler o banco; fechado o primeiro, o seguinte abriu normalmente.' | Tee-Object -Append prova\tempos.md
 if ($env:GITHUB_STEP_SUMMARY) { Get-Content prova\tempos.md | Add-Content $env:GITHUB_STEP_SUMMARY }
 exit 0

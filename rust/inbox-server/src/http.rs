@@ -15,7 +15,8 @@ use serde::Serialize;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
-use crate::app::{LOCKED_MARK, Shared};
+use crate::app::Shared;
+use crate::evento::Evento;
 use crate::routes::{self, Ctx};
 
 #[derive(Debug)]
@@ -135,7 +136,14 @@ pub fn events(app: &Shared, only_lock: bool, mcp: bool) -> Response {
     let first = state + &lock_event();
     let stream = tokio_stream::once(Ok::<Bytes, Infallible>(Bytes::from(first)))
         // Página lenta que perdeu eventos: um deles pode ter sido o bloqueio, então o estado dele vai de novo.
-        .chain(rx.map(move |m| m.unwrap_or_else(|_| lock_event().into())).filter(move |s| (!only_lock || s.starts_with("event: lock\n")) && !(mcp && s.starts_with(LOCKED_MARK))).map(|s| Ok(Bytes::from_owner(SseChunk(s)))));
+        .chain(
+            rx.map(move |m| match m {
+                Ok(e) => (matches!(e.evento, Evento::Bloqueio(_)), e.trancada, e.sse().clone()),
+                Err(_) => (true, false, lock_event().into()),
+            })
+            .filter(move |(lock, trancada, _)| (!only_lock || *lock) && !(mcp && *trancada))
+            .map(|(_, _, s)| Ok(Bytes::from_owner(SseChunk(s)))),
+        );
     let mut res = Response::new(Body::from_stream(stream));
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));

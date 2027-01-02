@@ -1,8 +1,9 @@
 # Protótipo nativo (pasta native/): testes, executável otimizado e tempo de abertura ao lado do app publicado.
+# O nativo compila o domínio do app atual (inbox-server e o que ele usa): mudança lá também roda aqui.
 name: nativo
 on:
   pull_request:
-    paths: ["native/**", ".github/workflows/nativo.yml"]
+    paths: ["native/**", "rust/inbox-core/**", "rust/inbox-server/**", "rust/inbox-wa/**", "rust/inbox-ai/**", "rust/inbox-audio/**", "rust/Cargo.toml", ".github/workflows/nativo.yml"]
   workflow_dispatch:
 concurrency:
   group: nativo-${{ github.ref }}

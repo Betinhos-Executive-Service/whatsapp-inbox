@@ -29,6 +29,8 @@ pub struct Mensagem {
 
 #[derive(Debug, PartialEq)]
 pub enum Falha {
+    /// Outro Inbox (o app atual ou outro nativo) segura a pasta.
+    JaAberto,
     Ausente,
     Ocupado,
     ComSenha,

@@ -12,6 +12,7 @@ use tokio::sync::broadcast;
 
 use crate::ai::McpSetup;
 use crate::dlog::DeliveryLog;
+use crate::evento::{Emitido, Evento};
 use crate::media::MediaStore;
 use crate::photos::Photos;
 use crate::prefs;
@@ -43,8 +44,8 @@ pub struct AppState {
     pub conn_log: PathBuf,
     pub media: MediaStore,
     pub photos: Arc<Photos>,
-    /// Eventos já serializados no formato SSE (`event: x\ndata: {...}\n\n`).
-    pub events: broadcast::Sender<Arc<str>>,
+    /// Eventos ao vivo, tipados; cada um leva também o próprio texto em SSE (`Emitido::sse`).
+    pub events: broadcast::Sender<Arc<Emitido>>,
     /// Câmera do aparelho (prévia e chamada); `None` num servidor sem câmera.
     pub camera: Option<Arc<crate::camera::Preview>>,
     /// Bloqueio por senha, o mesmo em todas as contas do app.
@@ -57,8 +58,7 @@ pub struct AppState {
 
 pub type Shared = Arc<AppState>;
 
-/// Comentário do SSE: a página e o desktop o ignoram.
-pub const LOCKED_MARK: &str = ": trancada\n";
+pub use crate::evento::LOCKED_MARK;
 
 /// Cliente do WhatsApp: o `inbox-wa` (sessão em `data_dir/wa-rust`); com WA_DISABLED=1, `DisabledWa`
 /// (as ações falham com o aviso de "iniciando").
@@ -82,14 +82,14 @@ impl AppState {
     /// marcado para `http::events` não o entregar ao MCP.
     pub fn broadcast(&self, event: &str, data: &impl Serialize) {
         let (Ok(value), Ok(body)) = (serde_json::to_value(data), serde_json::to_string(data)) else { return };
-        let mark = match self.about_locked(&value) {
-            _ if event == "locked-folder" => LOCKED_MARK,
-            false => "",
+        let trancada = match self.about_locked(&value) {
+            _ if event == "locked-folder" => true,
+            false => false,
             // O aviso de que ela saiu da vista é o único que passa com a pasta fechada.
-            true if event == "chat-hidden" || self.folder_open() => LOCKED_MARK,
+            true if event == "chat-hidden" || self.folder_open() => true,
             true => return,
         };
-        let _ = self.events.send(Arc::from(format!("{mark}event: {event}\ndata: {body}\n\n")));
+        let _ = self.events.send(Arc::new(Emitido::novo(Evento::de(event, value), trancada, &body)));
     }
 
     /// Estado como a tela recebe (`wa?.state ?? bootingState`; desligado com WA_DISABLED=1).

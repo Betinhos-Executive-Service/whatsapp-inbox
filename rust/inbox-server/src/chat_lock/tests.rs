@@ -256,7 +256,7 @@ async fn api_nao_entrega_trancada_sem_a_pasta_e_o_mcp_nunca() {
     assert_hidden(&s, true).await;
     // Salvar contato e conferir número: o da trancada conta como sem WhatsApp.
     let ctx = Ctx { app: app.clone(), method: Default::default(), path: String::new(), query: Vec::new(), headers: Default::default(), body: Default::default() };
-    let found = |jid: &str| crate::actions::visible(&ctx, Some(jid.into())).unwrap();
+    let found = |jid: &str| crate::actions::visible(&app, ctx.quem(), Some(jid.into())).unwrap();
     assert!(found(HIDDEN).is_none() && found(SHOWN).is_some());
 
     // Código errado: erro, espera e pasta fechada; a resposta não repete o que foi digitado.
@@ -433,7 +433,7 @@ async fn bloquear_o_app_fecha_a_pasta_e_cada_conta_tem_a_sua() {
     let (code, password) = (test_password(), test_password());
     let mut other = b.events();
     post(&a, "/api/locked/code", json!({ "code": code })).await;
-    assert!(other.try_recv().unwrap().starts_with("event: reload\n"), "a outra conta não soube do código");
+    assert!(other.try_recv().unwrap().sse().starts_with("event: reload\n"), "a outra conta não soube do código");
     lock.set_password(&String::new(), &password).unwrap();
     let open = async |s: &Running| post(s, "/api/locked/open", json!({ "code": code })).await.0;
 
@@ -484,11 +484,11 @@ async fn evento_de_trancada_so_sai_com_a_pasta_aberta_e_nunca_para_o_mcp() {
     send();
     app.broadcast("chat", &app.store.get_chat(SHOWN).unwrap());
     let first = desktop.try_recv().unwrap();
-    assert!(first.contains(SHOWN), "saiu evento de trancada com a pasta fechada");
+    assert!(first.sse().contains(SHOWN), "saiu evento de trancada com a pasta fechada");
     assert!(desktop.try_recv().is_err());
 
     assert_eq!(post(&s, "/api/locked/open", json!({ "code": code })).await.0, 200);
-    assert!(desktop.try_recv().unwrap().contains("event: locked-folder\n"));
+    assert!(desktop.try_recv().unwrap().sse().contains("event: locked-folder\n"));
     let mut mcp = crate::http::events(&app, false, true).into_body().into_data_stream();
     let mut next = async || String::from_utf8(tokio_stream::StreamExt::next(&mut mcp).await.unwrap().unwrap().to_vec()).unwrap();
     assert!(next().await.starts_with("event: state\n"));
@@ -505,7 +505,7 @@ async fn evento_de_trancada_so_sai_com_a_pasta_aberta_e_nunca_para_o_mcp() {
     // Trancar avisa a tela e o desktop com a pasta fechada, já com a marca gravada; o MCP só vê o `reload`, nem que a pasta fechou.
     post(&s, "/api/locked/close", json!({})).await;
     assert_eq!(post(&s, &format!("/api/chats/{}/lock", path_of(SHOWN)), json!({ "locked": true })).await.0, 200);
-    let sent: Vec<String> = std::iter::from_fn(|| desktop.try_recv().ok()).map(|e| e.to_string()).collect();
+    let sent: Vec<String> = std::iter::from_fn(|| desktop.try_recv().ok()).map(|e| e.sse().to_string()).collect();
     assert!(sent.len() == 3 && sent[1].contains("event: chat-hidden\n") && sent[1].contains(SHOWN) && sent[2].starts_with("event: reload\n"), "{sent:?}");
     assert!(next().await.starts_with("event: reload\n"), "o MCP soube da pasta ou de qual conversa foi trancada");
     assert!(!copy.exists(), "a cópia do documento ficou na pasta temporária");

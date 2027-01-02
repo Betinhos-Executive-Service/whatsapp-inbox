@@ -10,7 +10,7 @@ Uma linha por cenário. O ID nunca muda nem é reaproveitado; cenário que sai v
 | ID | Cenário (ação → resultado) | Estado | Prova |
 |---|---|---|---|
 | C1 | abrir o nativo do zero com 600 conversas → lista por horário na tela em até 1,3 s (mediana) | pendente | — |
-| C2 | abrir o nativo com o app atual aberto (ou o contrário) → aviso "O Inbox já está aberto" e o segundo não conecta | pendente | — |
+| C2 | abrir o nativo com o app atual aberto (ou o contrário) → aviso "O Inbox já está aberto" e o segundo não conecta | passou (CI, 01/01/2027, #221 em fa1de8e) | `nativo.yml` (job `medir`: `prova/c2-primeiro.txt`, `c2-segundo.txt`, fotos `dominio` e `ja-aberto`) e `tauri.yml` (passos "App aberto segura a pasta" e "Segundo Inbox avisa e não abre") |
 | C3 | olhar a janela → lista à esquerda por horário com foto, nome, prévia, hora e contador; conversa à direita; no acabamento do protótipo aprovado, claro e escuro pelo sistema (conceito) | pendente | — |
 | C4 | chega mensagem em outra conversa → só aquela linha sobe e ganha contador; nada mais se mexe (conceito) | pendente | — |
 | C5 | clicar numa conversa → mensagens com separador de dia, divisor de não lidas e fim da conversa à vista; rolar para cima carrega as anteriores | pendente | — |
@@ -24,7 +24,7 @@ Uma linha por cenário. O ID nunca muda nem é reaproveitado; cenário que sai v
 | C13 | gravar áudio → medidor enquanto grava, pausar, ouvir antes, descartar ou enviar; chega como nota de voz no celular do destinatário | pendente | — |
 | C14 | escolher, arrastar ou colar arquivos → bandeja com miniatura, legenda e remover; até 10 arquivos e 100 MB, com aviso acima disso | pendente | — |
 | C15 | enviar 1 imagem, várias imagens e 1 documento → imagem com miniatura, álbum e documento chegam certos no celular | pendente | — |
-| C16 | usar o app atual depois de usar o nativo → tudo o que foi lido e enviado está lá, e o app atual funciona como antes | pendente | — |
+| C16 | usar o app atual depois de usar o nativo → tudo o que foi lido e enviado está lá, e o app atual funciona como antes | parcial: "funciona como antes" passou (CI, 01/01/2027, #221 em fa1de8e); ler e enviar pelo nativo vêm nas tarefas 6 a 9 | `rust.yml`, `tauri.yml` e `pr.yml` (testes de `tests/`) do #221 |
 
 Estados: `pendente` · `em andamento` · `passou` · `passou (local)` · `falhou` · `não provado` · `retirado`.
 `passou` só com prova na superfície que ele usa (link do print, vídeo, PR ou saída). Código pronto sem essa prova é `em andamento`.

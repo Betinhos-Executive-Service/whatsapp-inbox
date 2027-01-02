@@ -8,6 +8,7 @@ pub mod schema;
 pub mod store;
 mod store_misc;
 mod store_write;
+pub mod trava;
 pub mod types;
 pub mod wa;
 
