@@ -28,6 +28,13 @@ pub struct Conversa {
     pub digitos: String,
 }
 
+impl Conversa {
+    /// Tem mensagem não lida ou foi marcada assim de propósito?
+    pub fn nao_lida(&self) -> bool {
+        self.nao_lidas > 0 || self.marcada_nao_lida
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Falha {
     /// Outro Inbox (o app atual ou outro nativo) segura a pasta.
@@ -163,8 +170,19 @@ pub fn mensagens(pasta: &Path, jid: &str, trecho: &Trecho) -> Result<Pagina, Fal
     };
     let tem_mais = linhas.len() as i64 == limite;
     let grupo = jid.ends_with("@g.us");
+    // Num grupo, poucas pessoas assinam quase tudo.
+    let mut nomes: HashMap<String, String> = HashMap::new();
     let mut mensagens = Vec::new();
     for m in decorate(&conn, jid, linhas)?.into_iter().rev() {
+        let autor = match m.sender.filter(|_| grupo && !m.from_me) {
+            Some(quem) if !nomes.contains_key(&quem) => {
+                let nome = person_name(&conn, &quem)?;
+                nomes.insert(quem, nome.clone());
+                Some(nome)
+            }
+            Some(quem) => nomes.get(&quem).cloned(),
+            None => None,
+        };
         mensagens.push(Mensagem {
             id: m.id,
             sistema: m.kind == "system",
@@ -173,7 +191,7 @@ pub fn mensagens(pasta: &Path, jid: &str, trecho: &Trecho) -> Result<Pagina, Fal
             em: m.at,
             descreve: m.kind != "text",
             texto: if m.text.is_empty() { format!("[{}]", m.kind) } else { m.text },
-            autor: m.sender.filter(|_| grupo && !m.from_me).map(|s| person_name(&conn, &s)).transpose()?,
+            autor,
         });
     }
     Ok(Pagina { mensagens, tem_mais })

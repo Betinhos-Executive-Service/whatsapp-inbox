@@ -121,7 +121,11 @@ impl Mensagens {
         if desde.is_none() {
             self.tem_mais = pagina.tem_mais;
         }
-        let (antigas, novas) = (&self.itens[base..], &pagina.mensagens);
+        let mut novas = pagina.mensagens;
+        // O corte da página pode cair entre mensagens do mesmo segundo: as de cima vêm com as anteriores.
+        let sobra = self.itens.get(base).and_then(|p| novas.iter().position(|m| m.id == p.id)).unwrap_or(0);
+        novas.drain(..sobra);
+        let antigas = &self.itens[base..];
         let menor = antigas.len().min(novas.len());
         let inicio = (0..menor).take_while(|&i| antigas[i].id == novas[i].id).count();
         let fim = (1..=menor - inicio).take_while(|&i| antigas[antigas.len() - i].id == novas[novas.len() - i].id).count();
@@ -133,10 +137,11 @@ impl Mensagens {
         let no_inicio = (0..inicio).filter(|&i| antigas[i] != novas[i]);
         let no_fim = (0..fim).filter(|&i| antigas[antigas_fim + i] != novas[novas_fim + i]).map(|i| novas_fim + i);
         let mudadas: Vec<usize> = no_inicio.chain(no_fim).chain(vizinha).map(|i| base + i).collect();
-        let mudaram = mudadas.iter().min().map_or(0..0, |&de| de..mudadas.iter().max().map_or(de, |&ate| ate + 1));
+        let mudaram = mudadas.iter().min().zip(mudadas.iter().max()).map_or(0..0, |(&de, &ate)| de..ate + 1);
 
         let conhecidas: HashSet<&str> = antigas.iter().map(|m| m.id.as_str()).collect();
-        let chegaram: Vec<&Mensagem> = if fim == 0 { novas[inicio..].iter().filter(|m| !conhecidas.contains(m.id.as_str())).collect() } else { Vec::new() };
+        // No fim é só o que vem depois da última já conhecida; uma atrasada no mesmo lote fica no meio.
+        let chegaram = &novas[novas.iter().rposition(|m| conhecidas.contains(m.id.as_str())).map_or(0, |i| i + 1)..];
         let troca = Troca {
             saem: base + inicio..base + antigas_fim,
             entram: novas_fim - inicio,
@@ -144,7 +149,7 @@ impl Mensagens {
             recebidas: chegaram.iter().filter(|m| m.recebida()).count(),
             chegaram: chegaram.iter().map(|m| m.id.clone()).collect(),
         };
-        self.itens.splice(base.., pagina.mensagens);
+        self.itens.splice(base.., novas);
         troca
     }
 }
@@ -218,6 +223,24 @@ mod tests {
         let t = c.atualiza(Some(1), pagina(vec![m("a", 1), m("x", 3), m("c", 4)]));
         assert_eq!((t.saem, t.entram, t.mudaram), (1..1, 1, 2..3));
         assert!(t.chegaram.is_empty(), "atrasada não conta como nova no fim");
+    }
+
+    #[test]
+    fn atrasada_junto_com_nova_conta_so_a_do_fim() {
+        let mut c = aberta(&[("a", 1), ("c", 4)], 0);
+        let t = c.atualiza(Some(1), pagina(vec![m("a", 1), m("x", 3), m("c", 4), m("d", 5)]));
+        assert_eq!((t.saem, t.entram), (1..2, 3));
+        assert_eq!((t.chegaram, t.recebidas), (vec!["d".to_string()], 1));
+    }
+
+    #[test]
+    fn pagina_cortada_no_mesmo_segundo_nao_troca_tudo() {
+        let mut c = aberta(&[("b", 1), ("c", 2)], 0);
+        // "a" é do mesmo segundo da primeira carregada e ficou de fora da página.
+        let t = c.atualiza(Some(1), pagina(vec![m("a", 1), m("b", 1), m("c", 2), m("d", 3)]));
+        assert_eq!(t, Troca { saem: 2..2, entram: 1, mudaram: 0..0, chegaram: vec!["d".into()], recebidas: 1 });
+        assert_eq!(ids(&c), ["b", "c", "d"]);
+        assert!(c.tem_mais(), "a que ficou de fora vem com as anteriores");
     }
 
     #[test]

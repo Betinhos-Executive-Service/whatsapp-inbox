@@ -1,7 +1,7 @@
-//! Peças que mais de uma tela usa: foto, ícone e aviso.
+//! Peças que mais de uma tela usa: foto, ícone, contador e aviso.
 use crate::dados::{self, Conversa, Falha};
 use crate::tema::Tema;
-use gpui::{AnyElement, App, Asset, AssetSource, FontWeight, ImageCacheError, ObjectFit, RenderImage, SharedString, Svg, Window, div, img, prelude::*, px, rgb, svg, text};
+use gpui::{AnyElement, App, Asset, AssetSource, Div, FontWeight, ImageCacheError, ObjectFit, RenderImage, SharedString, Svg, Window, div, img, prelude::*, px, rgb, svg, text};
 use inbox_core::trava;
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -80,6 +80,24 @@ pub fn avatar(c: &Conversa, tamanho: f32, tema: Tema) -> AnyElement {
             .into_any_element(),
         None => sem_foto(),
     }
+}
+
+/// Quantas mensagens novas, sobre a cor de ação.
+pub fn contador(quantas: i64, tema: Tema) -> Div {
+    div()
+        .flex_shrink_0()
+        .h(px(18.))
+        .min_w(px(18.))
+        .px(px(5.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(rgb(tema.acao))
+        .text_color(rgb(tema.sobre_acao))
+        .text_size(px(11.))
+        .font_weight(FontWeight::BOLD)
+        .child(if quantas > 99 { "99+".to_string() } else { quantas.to_string() })
 }
 
 pub fn aviso(titulo: &str, detalhe: &str, tema: Tema) -> AnyElement {

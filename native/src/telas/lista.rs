@@ -3,7 +3,7 @@ use super::Inbox;
 use crate::dados::Conversa;
 use crate::modelo::hora::hora_da_lista;
 use crate::modelo::lista::Status;
-use crate::pecas::{avatar, aviso, aviso_de_falha, icone};
+use crate::pecas::{avatar, aviso, aviso_de_falha, contador, icone};
 use crate::tema::Tema;
 use gpui::{AnyElement, Context, Focusable, FontWeight, Role, SharedString, Window, div, prelude::*, px, rgb, transparent_black, uniform_list};
 use gpui_base::input::Input;
@@ -165,7 +165,7 @@ impl Inbox {
 
     fn linha(&self, ix: usize, c: &Conversa, total: usize, agora: i64, tema: Tema, cx: &mut Context<Self>) -> AnyElement {
         let atual = self.jid_aberto() == Some(c.jid.as_str());
-        let nova = c.nao_lidas > 0 || c.marcada_nao_lida;
+        let nova = c.nao_lida();
         let quando = hora_da_lista(c.em, agora);
         let novidade = match c.nao_lidas {
             0 if c.marcada_nao_lida => ", marcada como não lida".to_string(),
@@ -226,25 +226,7 @@ impl Inbox {
                                     .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(rgb(tema.texto_2)).child(c.resumo.clone()))
                                     .when(c.fixada_em.is_some(), |d| d.child(icone("pin", 12., tema.texto_3)))
                                     .when(c.marcada_nao_lida && c.nao_lidas == 0, |d| d.child(div().flex_shrink_0().size(px(10.)).rounded_full().bg(rgb(tema.acao))))
-                                    .when(c.nao_lidas > 0, |d| {
-                                        let quantas = if c.nao_lidas > 99 { "99+".to_string() } else { c.nao_lidas.to_string() };
-                                        d.child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .h(px(18.))
-                                                .min_w(px(18.))
-                                                .px(px(5.))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded_full()
-                                                .bg(rgb(tema.acao))
-                                                .text_color(rgb(tema.sobre_acao))
-                                                .text_size(px(11.))
-                                                .font_weight(FontWeight::BOLD)
-                                                .child(quantas),
-                                        )
-                                    }),
+                                    .when(c.nao_lidas > 0, |d| d.child(contador(c.nao_lidas, tema))),
                             ),
                     ),
             )

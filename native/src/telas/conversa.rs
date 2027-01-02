@@ -4,7 +4,7 @@ use crate::dados::{self, Falha, PAGINA, Trecho};
 use crate::modelo::Pedido;
 use crate::modelo::conversa::{Entrega, Mensagem, Mensagens, Pagina};
 use crate::modelo::hora::{dia, hora, no_mesmo_dia};
-use crate::pecas::{avatar, aviso, aviso_de_falha, icone};
+use crate::pecas::{avatar, aviso, aviso_de_falha, contador, icone};
 use crate::tema::Tema;
 use crate::{fases, prova};
 use gpui::{
@@ -52,7 +52,7 @@ impl Inbox {
             leitura: None,
             anteriores: None,
             mudou: false,
-            por_ler: conversa.nao_lidas > 0 || conversa.marcada_nao_lida,
+            por_ler: conversa.nao_lida(),
             chegaram: None,
             redesenha: false,
         });
@@ -70,7 +70,6 @@ impl Inbox {
         // Marcada como não lida com ela já aberta: foi de propósito, fica como está.
         aberta.por_ler = conversa.nao_lidas > 0 || (aberta.por_ler && conversa.marcada_nao_lida);
         self.le(cx);
-        self.marca_lida();
     }
 
     fn le(&mut self, cx: &mut Context<Self>) {
@@ -100,18 +99,28 @@ impl Inbox {
     }
 
     fn leu(&mut self, desde: Option<i64>, resultado: Result<Pagina, Falha>, cx: &mut Context<Self>) {
-        let no_fim = self.no_fim();
+        // Sem saber a distância do fim (ainda não desenhou, janela minimizada), a conversa fica onde está.
+        let no_fim = self.no_fim().unwrap_or(false);
         let Some(aberta) = &mut self.aberta else { return };
         aberta.leitura = None;
         aberta.redesenha = true;
+        let deu_certo = resultado.is_ok();
         match (&mut aberta.conteudo, resultado) {
             (Some(Ok(mensagens)), Ok(pagina)) => {
+                let topo = self.mensagens.logical_scroll_top();
+                let lendo = mensagens.itens().get(topo.item_ix).map(|m| m.id.clone());
                 let troca = mensagens.atualiza(desde, pagina);
+                let trocou_o_topo = troca.saem.contains(&topo.item_ix);
                 self.mensagens.splice(troca.saem, troca.entram);
                 self.mensagens.remeasure_items(troca.mudaram);
+                // A lista volta ao começo do trecho trocado; a que a pessoa lia pode continuar nele.
+                if trocou_o_topo && let Some(item_ix) = mensagens.itens().iter().position(|m| Some(&m.id) == lendo.as_ref()) {
+                    self.mensagens.scroll_to(ListOffset { item_ix, ..topo });
+                }
                 if !troca.chegaram.is_empty() {
                     if no_fim {
                         self.mensagens.scroll_to_end();
+                        mensagens.abaixo = 0;
                         aberta.chegaram = Some((Instant::now(), troca.chegaram));
                     } else {
                         mensagens.abaixo += troca.recebidas;
@@ -135,7 +144,10 @@ impl Inbox {
         if std::mem::take(&mut aberta.mudou) {
             self.le(cx);
         }
-        self.marca_lida();
+        // Leitura que falhou não pôs a mensagem nova na tela: ela continua por ler.
+        if deu_certo {
+            self.marca_lida();
+        }
         cx.notify();
     }
 
@@ -148,7 +160,7 @@ impl Inbox {
     }
 
     pub(super) fn rolou(&mut self, cx: &mut Context<Self>) {
-        let no_fim = self.no_fim();
+        let no_fim = self.no_fim().unwrap_or(false);
         if let Some(Aberta { conteudo: Some(Ok(mensagens)), .. }) = &mut self.aberta
             && no_fim
             && mensagens.abaixo > 0
@@ -204,12 +216,14 @@ impl Inbox {
         cx.notify();
     }
 
-    /// Antes do primeiro desenho não se sabe a altura das mensagens, e a resposta é sim: a seta não pisca ao abrir.
-    fn no_fim(&self) -> bool {
+    /// `None`: a mensagem do topo ainda não foi desenhada, e sem a altura dela não se sabe.
+    fn no_fim(&self) -> Option<bool> {
         let topo = self.mensagens.logical_scroll_top().item_ix;
-        topo >= self.mensagens.item_count()
-            || self.mensagens.bounds_for_item(topo).is_none()
-            || self.mensagens.max_offset_for_scrollbar().y + self.mensagens.scroll_px_offset_for_scrollbar().y < PERTO_DO_FIM
+        if topo >= self.mensagens.item_count() {
+            return Some(true);
+        }
+        self.mensagens.bounds_for_item(topo)?;
+        Some(self.mensagens.max_offset_for_scrollbar().y + self.mensagens.scroll_px_offset_for_scrollbar().y < PERTO_DO_FIM)
     }
 
     pub(super) fn painel_conversa(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -232,7 +246,8 @@ impl Inbox {
                 .relative()
                 .size_full()
                 .child(list(self.mensagens.clone(), cx.processor(move |this, ix: usize, _, _| this.item(ix, tema))).size_full().pb(px(12.)))
-                .when(!self.no_fim(), |d| d.child(self.seta(m.abaixo, tema, cx)))
+                // Sem saber, não mostra: a seta não pisca ao abrir.
+                .when(self.no_fim() == Some(false), |d| d.child(self.seta(m.abaixo, tema, cx)))
                 .into_any_element(),
         };
         div()
@@ -318,26 +333,7 @@ impl Inbox {
             .focus_visible(|s| s.border_color(rgb(tema.acao)))
             .on_click(cx.listener(|this, _, window, cx| this.vai_ao_fim(window, cx)))
             .child(icone("chevron-down", 20., tema.texto_2))
-            .when(abaixo > 0, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(-7.))
-                        .right(px(-3.))
-                        .min_w(px(18.))
-                        .h(px(18.))
-                        .px(px(5.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(rgb(tema.acao))
-                        .text_color(rgb(tema.sobre_acao))
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::BOLD)
-                        .child(abaixo.to_string()),
-                )
-            })
+            .when(abaixo > 0, |d| d.child(contador(abaixo as i64, tema).absolute().top(px(-7.)).right(px(-3.))))
             .into_any_element()
     }
 }
