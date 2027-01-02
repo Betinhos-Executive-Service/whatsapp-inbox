@@ -93,3 +93,10 @@ Decisões visuais registradas por tela. Tokens vêm de `ui/design-tokens.css` e 
 - Código: `FormModal`, sem confirmação de descarte. Errado: erro no campo e a espera no botão, como na tela de bloqueio.
 - Conversa trancada não mostra nenhum botão de IA (classificar, sugerir, traduzir, transcrever, resumo, perfil).
 - Avisos de trancar e destrancar não dizem o nome da conversa.
+
+## Inbox nativo (`native/`)
+- Protótipo aprovado: `docs/features/inbox-nativo/prototipo.html`. Cores em `native/src/tema.rs`: neutros em grafite e o azul do projeto só em ação, não lida e foco. O tema segue o sistema.
+- Lista de 360 px em fundo recuado: título, busca em pílula, filtro de status em pílulas (a ativa invertida) e linhas de 60 px com raio 10. A linha aberta ganha a superfície da conversa e um fio; não muda de cor.
+- Só a conversa que recebeu mensagem se mexe. Com a lista rolada, o que está à vista fica parado.
+- A busca vale para o filtro ligado; sem resultado, o aviso diz em qual outro filtro há. Ctrl+F vai para a busca, Enter abre a primeira conversa e Esc limpa.
+- Bolha de até 74% da largura, raio 14 com o canto de 4 do lado de quem falou: recebida no recuo, própria em azul suave. Dia em pílula no centro.

@@ -3,7 +3,7 @@
 name: nativo
 on:
   pull_request:
-    paths: ["native/**", "rust/inbox-core/**", "rust/inbox-server/**", "rust/inbox-wa/**", "rust/inbox-ai/**", "rust/inbox-audio/**", "rust/Cargo.toml", ".github/workflows/nativo.yml"]
+    paths: ["native/**", "rust/inbox-core/**", "rust/inbox-server/**", "rust/inbox-wa/**", "rust/inbox-ai/**", "rust/inbox-audio/**", "rust/Cargo.toml", "ui/design-tokens.css", ".github/workflows/nativo.yml"]
   workflow_dispatch:
 concurrency:
   group: nativo-${{ github.ref }}

@@ -16,15 +16,16 @@ const name = (c) => {
   if (c === 3) return "🎉🎂";
   return `${group(c) ? "Grupo" : first[c % first.length]} Fictício ${c}${c % 11 === 0 ? " 🚗" : ""}`;
 };
+const status = (c) => ({ 5: "aguardando", 6: "resolvida" })[c % 7] ?? "aberta";
 const now = Date.now();
 const last = (c) => now - c * 60000;
 db.exec("pragma synchronous = off"); // banco descartável: dispensa esperar o disco
 db.exec("begin");
-const chat = db.prepare("insert into chats (jid, saved_name, last_at, last_text, last_from_me, unread, pinned_at) values (?, ?, ?, ?, ?, ?, ?)");
+const chat = db.prepare("insert into chats (jid, saved_name, last_at, last_text, last_from_me, unread, pinned_at, status) values (?, ?, ?, ?, ?, ?, ?, ?)");
 const photo = db.prepare("insert into photos (jid, file, fetched_at) values (?, ?, ?)");
 mkdirSync(`${dir}/photos`, { recursive: true });
 for (let c = 0; c < +chats; c++) {
-  chat.run(jid(c), name(c), last(c), text(c), c % 3 === 0 ? 1 : 0, c % 5 === 1 ? c % 130 : 0, c === 0 ? now : null);
+  chat.run(jid(c), name(c), last(c), text(c), c % 3 === 0 ? 1 : 0, c % 5 === 1 ? c % 130 : 0, c === 0 ? now : null, status(c));
   if (c % 2 === 1) continue; // metade das contas fica sem foto
   const file = `${jid(c).replace(/[^a-zA-Z0-9]/g, "_")}.jpg`;
   copyFileSync(`${process.env.RUNNER_TEMP}/fotos/${c % 12}.jpg`, `${dir}/photos/${file}`);

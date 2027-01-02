@@ -1,15 +1,21 @@
 //! O domínio do Inbox (banco, regras e eventos do `inbox-server`) no mesmo processo da janela: o nativo chama
 //! `actions::*` direto e ouve os eventos tipados, sem HTTP no meio. Só sobe para quem segura a trava da pasta.
-use crate::{Leitura, dados, fases};
-use inbox_core::inputs::ChatPatch;
+use crate::modelo::Novidade;
+use crate::{dados, fases, prova};
 use inbox_server::evento::Evento;
-use inbox_server::{Config, actions, chat_lock, lock};
+use inbox_server::{Config, chat_lock, lock};
+use serde_json::Value;
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Duration;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
-/// Sobe o domínio e fica relendo a lista a cada mudança, até a janela fechar. Falha ao subir não derruba a janela:
+/// Acima disto, ler a lista inteira sai mais barato que ler conversa por conversa.
+const UMA_A_UMA: usize = 20;
+
+/// Sobe o domínio e passa à tela só a conversa que mudou, até a janela fechar. Falha ao subir não derruba a janela:
 /// o nativo continua só lendo.
-pub fn roda(usuario: &Path, pasta: &Path, envia: &async_channel::Sender<Leitura>) {
+pub fn roda(usuario: &Path, pasta: &Path, envia: &async_channel::Sender<Novidade>) {
     let tarefas = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
         Ok(t) => t,
         Err(e) => return falhou(&e.to_string()),
@@ -36,30 +42,39 @@ pub fn roda(usuario: &Path, pasta: &Path, envia: &async_channel::Sender<Leitura>
         let mut eventos = no_ar.events();
         fases::marca("domínio no ar");
         fases::grava();
-        let prova = if std::env::var_os("NATIVO_PROVA_DOMINIO").is_some() { fixa_a_segunda(&no_ar.state, usuario, pasta).await } else { None };
+        let fixada = if prova::pedida("NATIVO_PROVA_DOMINIO").is_some() { prova::fixa_uma(&no_ar.state, usuario, pasta).await } else { None };
+        if let Some(pedido) = prova::pedida("NATIVO_PROVA_MENSAGEM") {
+            tokio::spawn(prova::recebe_ficticias(no_ar.state.clone(), pedido.into()));
+        }
+        let mut mudou = Mudou::default();
         loop {
-            let mut provou = false;
-            let mut mudou = match eventos.recv().await {
-                Ok(e) => olha(&e.evento, prova.as_deref(), &mut provou),
-                Err(RecvError::Lagged(_)) => true,
-                Err(RecvError::Closed) => break,
-            };
+            // Sobrou algo para ler: a leitura anterior falhou e é tentada de novo mesmo sem evento.
+            let espera = if mudou.nada() { Duration::MAX } else { Duration::from_secs(1) };
+            match tokio::time::timeout(espera, eventos.recv()).await {
+                Err(_) => {}
+                Ok(Ok(e)) => mudou.anota(&e.evento),
+                Ok(Err(RecvError::Lagged(_))) => mudou.tudo = true,
+                Ok(Err(RecvError::Closed)) => break,
+            }
             // Uma rajada de eventos vira uma leitura só.
             loop {
                 match eventos.try_recv() {
-                    Ok(e) => mudou |= olha(&e.evento, prova.as_deref(), &mut provou),
-                    Err(TryRecvError::Lagged(_)) => mudou = true,
+                    Ok(e) => mudou.anota(&e.evento),
+                    Err(TryRecvError::Lagged(_)) => mudou.tudo = true,
                     Err(TryRecvError::Empty | TryRecvError::Closed) => break,
                 }
             }
-            if !mudou {
+            if mudou.nada() {
                 continue;
             }
-            let (u, p) = (usuario.to_path_buf(), pasta.to_path_buf());
-            // Leitura que falha (banco ocupado por um instante) não apaga a lista da tela: a próxima mudança relê.
-            if let Ok(Ok(lista)) = tokio::task::spawn_blocking(move || dados::conversas(&u, &p)).await {
-                if envia.send(Ok(lista)).await.is_err() {
-                    break;
+            let (u, p, m) = (usuario.to_path_buf(), pasta.to_path_buf(), mudou.clone());
+            // Leitura que falha (banco ocupado por um instante) não apaga a lista da tela.
+            let Ok(Ok(novidades)) = tokio::task::spawn_blocking(move || m.le(&u, &p)).await else { continue };
+            mudou = Mudou::default();
+            let provou = fixada.as_ref().is_some_and(|jid| novidades.iter().any(|n| mostra_fixada(n, jid)));
+            for n in novidades {
+                if envia.send(n).await.is_err() {
+                    return;
                 }
             }
             if provou {
@@ -70,28 +85,72 @@ pub fn roda(usuario: &Path, pasta: &Path, envia: &async_channel::Sender<Leitura>
     });
 }
 
+/// O que mudou desde a última leitura que deu certo.
+#[derive(Clone, Default)]
+struct Mudou {
+    tudo: bool,
+    jids: BTreeSet<String>,
+}
+
+impl Mudou {
+    fn nada(&self) -> bool {
+        !self.tudo && self.jids.is_empty()
+    }
+
+    fn anota(&mut self, evento: &Evento) {
+        let jid = match evento {
+            Evento::Conversa(c) => &c["jid"],
+            Evento::Mensagem(m) | Evento::Mudanca(m) | Evento::Remocao(m) => {
+                [&m["chat"]["jid"], &m["chatJid"], &m["message"]["chatJid"]].into_iter().find(|v| v.is_string()).unwrap_or(&Value::Null)
+            }
+            Evento::Recarga(_) | Evento::PastaTrancada(_) | Evento::ConversaOculta(_) | Evento::Lembrete(_) => &Value::Null,
+            _ => return,
+        };
+        match jid.as_str() {
+            Some(jid) => self.jids.extend([jid.to_string()]),
+            None => self.tudo = true,
+        }
+    }
+
+    fn le(&self, usuario: &Path, pasta: &Path) -> Result<Vec<Novidade>, dados::Falha> {
+        if self.tudo || self.jids.len() > UMA_A_UMA {
+            return Ok(vec![Novidade::Lista(Ok(dados::conversas(usuario, pasta)?))]);
+        }
+        dados::sem_senha(usuario)?;
+        self.jids.iter().map(|jid| Ok(Novidade::Conversa { jid: jid.clone(), conversa: dados::conversa(pasta, jid)? })).collect()
+    }
+}
+
+/// A leitura que vai para a tela já traz a conversa fixada?
+fn mostra_fixada(novidade: &Novidade, jid: &str) -> bool {
+    match novidade {
+        Novidade::Conversa { conversa: Some(c), .. } => c.jid == jid && c.fixada_em.is_some(),
+        Novidade::Lista(Ok(conversas)) => conversas.iter().any(|c| c.jid == jid && c.fixada_em.is_some()),
+        _ => false,
+    }
+}
+
 fn falhou(erro: &str) {
     fases::marca(&format!("domínio não subiu: {erro}"));
     fases::grava();
 }
 
-/// O evento muda a lista de conversas? `provou` vira verdadeiro quando é a conversa da prova.
-fn olha(evento: &Evento, prova: Option<&str>, provou: &mut bool) -> bool {
-    if let (Evento::Conversa(c), Some(jid)) = (evento, prova) {
-        *provou |= c["jid"] == jid && !c["pinnedAt"].is_null();
-    }
-    matches!(evento, Evento::Conversa(_) | Evento::Mensagem(_) | Evento::Mudanca(_) | Evento::Remocao(_) | Evento::Recarga(_))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
 
-/// Prova do CI: fixa a segunda conversa da lista pela mesma ação que o `PATCH` do app atual chama. Devolve o jid.
-async fn fixa_a_segunda(app: &inbox_server::app::Shared, usuario: &Path, pasta: &Path) -> Option<String> {
-    let jid = dados::conversas(usuario, pasta).ok()?.get(1)?.jid.clone();
-    match actions::update_chat(app, &jid, ChatPatch { pinned: Some(true), ..Default::default() }, None).await {
-        Ok(_) => Some(jid),
-        Err(e) => {
-            fases::marca(&format!("ação pelo domínio: falhou ({})", e.message));
-            fases::grava();
-            None
-        }
+    #[test]
+    fn evento_diz_qual_conversa_reler() {
+        let mut m = Mudou::default();
+        m.anota(&Evento::Presenca(json!({ "jid": "0" })));
+        assert!(m.nada());
+        m.anota(&Evento::Conversa(json!({ "jid": "1" })));
+        m.anota(&Evento::Mensagem(json!({ "message": { "chatJid": "2" }, "chat": { "jid": "2" } })));
+        m.anota(&Evento::Remocao(json!({ "chatJid": "3", "chat": null })));
+        assert_eq!(m.jids.iter().collect::<Vec<_>>(), ["1", "2", "3"]);
+        assert!(!m.tudo);
+        m.anota(&Evento::Recarga(Value::Null));
+        assert!(m.tudo);
     }
 }

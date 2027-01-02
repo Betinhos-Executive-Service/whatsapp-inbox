@@ -24,12 +24,13 @@ native/src/
   modelo/        estado da interface: conversas, conversa aberta, rascunhos, envios em curso
   telas/         lista, conversa, campo de mensagem, bandeja de anexos
   pecas/         foto, bolha, faixa de áudio, botão, pílula, menu
-  tema.rs        cores, tipo, espaço e raio, espelhados de `ui/design-tokens.css`, claro e escuro
+  prova.rs       provas que o CI pede por variável de ambiente; só valem com a pasta de dados trocada
+  tema.rs        cores do protótipo aprovado (`prototipo.html`), claro e escuro; a cor de ação é a de `ui/design-tokens.css`
 ```
 Regras:
 1. Um sentido só: evento do domínio → `modelo` → tela. Tela não lê banco nem chama o WhatsApp.
 2. Nada de banco, rede ou disco na thread da interface; leitura em segundo plano, resultado entra pelo `modelo`.
-3. `tema.rs` tem teste que compara os valores com `ui/design-tokens.css`: cor nova entra no CSS primeiro.
+3. `tema.rs` tem teste de contraste (4,5:1 em todo texto, nos dois temas) e compara a cor de ação com `ui/design-tokens.css`. Os neutros em grafite são só do nativo: cor nova entra em `tema.rs`, e o teste cobre o par.
 4. A abertura não pode piorar: o CI reprova mediana acima de 1,3 s com as 600 conversas fictícias (hoje 310 ms no CI, 235 ms no PC).
 5. `native/` continua com workspace próprio e dependências por caminho; o `nativo.yml` passa a rodar também quando `rust/inbox-core`, `inbox-server`, `inbox-wa`, `inbox-audio` ou `inbox-plataforma` mudam.
 

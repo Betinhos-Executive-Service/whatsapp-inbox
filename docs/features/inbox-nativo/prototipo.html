@@ -1,0 +1,55 @@
+<!doctype html><html lang="pt-BR"><head><meta name="viewport" content="width=device-width, initial-scale=1"><meta charset="utf-8"><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet"><style>
+:root{color-scheme:light dark;--sf:#fff;--sf2:#f5f6f8;--hv:#eceef2;--ln:#e3e6eb;--tx:#10151f;--t2:#5d6675;--t3:#8e96a3;--ac:#2159d2;--me:#dfe9ff;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--sf:#1a1c20;--sf2:#141619;--hv:#24272d;--ln:#2a2e35;--tx:#e8eaee;--t2:#9aa2ae;--t3:#6d7581;--ac:#8fb1ff;--me:#223459;--on:#0f1420}}
+*{box-sizing:border-box;margin:0}body{font:13px/1.45 Manrope,Inter,system-ui,sans-serif;color:var(--tx)}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;color:var(--t2)}
+button{font:inherit;cursor:default;border:1px solid var(--ln);background:var(--sf);color:var(--tx);border-radius:6px;padding:4px 10px}
+.win{border:1px solid var(--ln);border-radius:10px;overflow:hidden;background:var(--sf);height:500px;display:grid;grid-template-columns:272px 1fr}
+aside{border-right:1px solid var(--ln);background:var(--sf2);display:flex;flex-direction:column;min-width:0}
+.hd{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 8px}.hd b{font-size:16px;font-weight:700}
+.ic{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--t2)}.ic svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.s{margin:0 10px 8px;padding:6px 12px;border-radius:999px;background:var(--hv);color:var(--t3)}
+.chips{display:flex;gap:4px;padding:0 10px 8px}.chips span{padding:3px 10px;border-radius:999px;color:var(--t2);font-weight:500;font-size:12px;white-space:nowrap}.chips .on{background:var(--tx);color:var(--sf)}.chips i{font-style:normal;opacity:.65;margin-left:3px}
+.r{display:grid;grid-template-columns:38px 1fr auto;gap:0 10px;align-items:center;padding:0 10px;height:60px;margin:0 6px;border-radius:10px}
+.r.on{background:var(--sf);box-shadow:0 0 0 1px var(--ln)}
+.av{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:13px;grid-row:1/3;background:var(--hv);color:var(--t2)}
+.r b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;align-self:end}.r span{grid-column:2;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;align-self:start}
+.r em{font-style:normal;font-size:11px;color:var(--t3);align-self:end;font-variant-numeric:tabular-nums}.r u{text-decoration:none;justify-self:end;align-self:start;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--ac);color:var(--on);font-size:11px;font-weight:700;display:grid;place-items:center}
+.r.un em{color:var(--ac);font-weight:600}
+main{display:grid;grid-template-rows:auto 1fr auto;min-width:0}
+header{padding:9px 14px;border-bottom:1px solid var(--ln);display:flex;gap:10px;align-items:center}header .av{width:34px;height:34px}header b{font-size:14px;display:block;line-height:1.2}header small{color:var(--t2);font-size:12px}header .sp{margin-left:auto;display:flex;gap:2px}
+.pill{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--hv);color:var(--t2)}
+.msgs{padding:10px 16px;overflow:hidden;display:flex;flex-direction:column;justify-content:end;gap:3px}
+.day{align-self:center;font-size:11px;font-weight:600;color:var(--t2);background:var(--sf2);padding:2px 10px;border-radius:999px;margin:4px 0}
+.m{max-width:74%;padding:7px 11px 6px;border-radius:14px 14px 14px 4px;background:var(--sf2);width:fit-content}.m.me{align-self:end;background:var(--me);border-radius:14px 14px 4px 14px}
+.m time{font-size:10px;color:var(--t3);margin-left:8px;float:right;margin-top:5px}.m.me time{color:var(--t2)}
+.m.in{animation:in .22s ease-out}@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.au{display:flex;align-items:center;gap:10px;min-width:210px}.pl{width:30px;height:30px;border-radius:50%;background:var(--ac);display:grid;place-items:center;flex:none}.pl::after{content:"";border-left:9px solid var(--on);border-block:6px solid transparent;margin-left:3px}
+.bars{display:flex;align-items:center;gap:3px;height:26px;flex:1}.bars i{flex:1;max-width:4px;border-radius:2px;background:var(--t3)}.bars i.d{background:var(--ac)}
+.ty{display:flex;gap:4px;padding:10px 12px}.ty i{width:6px;height:6px;border-radius:50%;background:var(--t3);animation:b 1s infinite}.ty i:nth-child(2){animation-delay:.15s}.ty i:nth-child(3){animation-delay:.3s}@keyframes b{50%{opacity:.3;transform:translateY(-2px)}}
+footer{padding:8px 12px 12px;display:flex;gap:6px;align-items:center}.box{flex:1;height:36px;border-radius:999px;background:var(--sf2);border:1px solid var(--ln);padding:8px 14px;color:var(--t3)}
+@media(max-width:560px){.win{display:block;height:auto}aside{border-right:0;border-bottom:1px solid var(--ln);padding-bottom:6px}.r:nth-child(n+7){display:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<div class="top"><span>Lista por horário, conversa ao lado. Muda só o acabamento.</span><button id="again">Repetir</button></div>
+<div class="win" id="win"><aside>
+<div class="hd"><b>Conversas</b><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span></div>
+<div class="s">Buscar</div>
+<div class="chips"><span class="on">Abertas<i>4</i></span><span>Aguardando<i>6</i></span><span>Resolvidas</span></div>
+<div class="r on" id="r1"><div class="av">MD</div><b>Marina Duarte</b><em>14:02</em><span id="pv">Somos 3, com 4 malas.</span></div>
+<div class="r un"><div class="av">HA</div><b>Hotel Atlântico</b><em>13:10</em><span>Precisamos de duas vans no sábado</span><u>2</u></div>
+<div class="r un"><div class="av">PT</div><b>Paulo Teixeira</b><em>12:51</em><span>Pode mandar o voucher de amanhã?</span><u>1</u></div>
+<div class="r"><div class="av">RS</div><b>Agência Rota Sul</b><em>12:48</em><span>Você: recebido, obrigado</span></div>
+<div class="r"><div class="av">CM</div><b>Carlos (motorista)</b><em>ontem</em><span>Áudio · 0:14</span></div>
+<div class="r"><div class="av">RL</div><b>Renata Lopes</b><em>ontem</em><span>Obrigada, deu tudo certo</span></div>
+</aside><main>
+<header><div class="av">MD</div><div><b>Marina Duarte</b><small id="st">online</small></div><span class="pill">Cotação</span><div class="sp"><span class="ic"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></span><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></span></div></header>
+<div class="msgs" id="ms"><div class="day">Hoje</div>
+<div class="m">Boa tarde! Vocês fazem Guarulhos para Campinas?<time>13:54</time></div>
+<div class="m me">Fazemos sim. Para quando seria?<time>13:58 ✓✓</time></div>
+<div class="m"><div class="au"><span class="pl"></span><span class="bars"><i class="d" style="height:8px"></i><i class="d" style="height:16px"></i><i class="d" style="height:24px"></i><i class="d" style="height:12px"></i><i style="height:20px"></i><i style="height:26px"></i><i style="height:14px"></i><i style="height:8px"></i><i style="height:18px"></i><i style="height:22px"></i><i style="height:10px"></i><i style="height:16px"></i><i style="height:6px"></i><i style="height:12px"></i></span><small style="color:var(--t2);font-size:11px">0:09</small></div></div>
+<div class="m">Somos 3, com 4 malas.<time>14:02</time></div>
+</div>
+<footer><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><div class="box">Mensagem</div><span class="ic"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span></footer>
+</main></div>
+<script>const $=s=>document.querySelector(s),win=$('#win'),start=win.innerHTML;let ts=[];const at=(ms,f)=>ts.push(setTimeout(f,ms));function run(){at(1800,()=>{$('#st').textContent='digitando…';$('#ms').insertAdjacentHTML('beforeend','<div class="m in" id="ty"><div class="ty"><i></i><i></i><i></i></div></div>')});at(3600,()=>{$('#ty').remove();$('#st').textContent='online';$('#ms').insertAdjacentHTML('beforeend','<div class="m in">Consegue sexta às 14h?<time>14:03</time></div>');$('#pv').textContent='Consegue sexta às 14h?';$('#r1 em').textContent='14:03'})}$('#again').onclick=()=>{ts.forEach(clearTimeout);ts=[];win.innerHTML=start;run()};run()</script></body></html>
