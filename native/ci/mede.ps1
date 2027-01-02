@@ -186,9 +186,9 @@ Cena 'aguardando' "$raiz\dados-nativo" { [Olho]::Clica($j[0] + 160, $y - 25); St
 Copy-Item -Recurse $base "$raiz\dados-mensagem"; Aponta-Contas "$raiz\dados-mensagem"
 $env:NATIVO_PROVA_MENSAGEM = "$raiz\pedido.txt"
 $laLista = $j[0] + 10
-function Chega($c) {
+function Chega($c, $vez = 1) {
   [IO.File]::WriteAllText($env:NATIVO_PROVA_MENSAGEM, ('55110000{0:d5}@s.whatsapp.net' -f $c))
-  EsperaArquivo $env:NATIVO_LOG 'mensagem recebida 1: ok' 30
+  EsperaArquivo $env:NATIVO_LOG "mensagem recebida ${vez}: ok" 30
   Start-Sleep -Milliseconds 800
 }
 function Iguais($oque, $antes, $depois) {
@@ -215,8 +215,64 @@ Cena 'mensagem-rolada' "$raiz\dados-mensagem" {
   Chega 401
   Iguais 'C4, lista rolada' $antes ([Olho]::Recorte($laLista, $y, 330, 500))
 }
+# C5 e C6: a conversa aberta ao vivo.
+Copy-Item -Recurse $base "$raiz\dados-conversa"; Aponta-Contas "$raiz\dados-conversa"
+$env:NATIVO_PROVA_CONVERSA = '1'
+function NaoLidas($c) {
+  $n = node native/ci/nao-lidas.mjs "$raiz\dados-conversa\data" $c
+  if ($LASTEXITCODE -ne 0) { throw 'Não consegui ler o banco da prova.' }
+  [int]$n
+}
+function EsperaLida($oque, $c) {
+  for ($i = 0; $i -lt 20; $i++) { if ((NaoLidas $c) -eq 0) { return }; Start-Sleep -Milliseconds 250 }
+  throw "$oque`: a conversa $c continua com $(NaoLidas $c) não lidas."
+}
+# Miolo das mensagens, sem a seta do canto nem a borda da linha escolhida na lista (ela muda de lugar quando a conversa sobe).
+function Mensagens { [Olho]::Recorte($j[0] + 372, $j[1] + 100, 548, $j[3] - $j[1] - 120) }
+function NasMensagens($cliques) { [Olho]::Aponta($j[2] - 200, $y + 200); [Olho]::Roda($cliques); [Olho]::Aponta(2, 2); Start-Sleep -Milliseconds 800 }
+Cena 'conversa-nao-lidas' "$raiz\dados-conversa" {
+  EsperaArquivo $env:NATIVO_LOG 'domínio no ar' 60
+  if ((NaoLidas 11) -ne 11) { throw 'C6: a conversa 11 devia começar com 11 não lidas.' }
+  [Olho]::Clica($x, $y + 548); [Olho]::Aponta(2, 2); Start-Sleep -Milliseconds 900
+  EsperaLida 'C6, conversa aberta' 11
+}
+Cena 'conversa-anteriores' "$raiz\dados-conversa" {
+  [Olho]::Clica($x, $y + 30); Start-Sleep -Milliseconds 900
+  for ($i = 0; $i -lt 40 -and (Get-Content -Raw $env:NATIVO_LOG) -notmatch '155 mensagens na conversa'; $i++) { NasMensagens 20 }
+  EsperaArquivo $env:NATIVO_LOG '155 mensagens na conversa' 5
+  NasMensagens -10; $antes = Mensagens
+  NasMensagens 5; if ([Olho]::Diferentes($antes, (Mensagens)) -eq 0) { throw 'C5: a conversa não rolou.' }
+  NasMensagens -5; Iguais 'C5, conversa rolada e devolvida' $antes (Mensagens)
+  NasMensagens 200
+}
+Cena 'conversa-ao-vivo' "$raiz\dados-conversa" {
+  EsperaArquivo $env:NATIVO_LOG 'domínio no ar' 60
+  [Olho]::Clica($x, $y + 90); [Olho]::Aponta(2, 2); Start-Sleep -Milliseconds 900
+  EsperaLida 'C6, conversa aberta' 1
+  $antes = Mensagens
+  Chega 1
+  if ([Olho]::Diferentes($antes, (Mensagens)) -eq 0) { throw 'C5: a mensagem nova não apareceu na conversa aberta.' }
+  EsperaLida 'C6, mensagem nova com a janela em uso' 1
+  $janela = [Olho]::Minimiza(); Start-Sleep -Milliseconds 800
+  Chega 1 2
+  if ((NaoLidas 1) -ne 1) { throw 'C6: a mensagem foi marcada como lida com a janela fora de uso.' }
+  [Olho]::Restaura($janela); Start-Sleep -Milliseconds 800
+  EsperaLida 'C6, de volta à janela' 1
+}
+Cena 'conversa-no-fim' "$raiz\dados-conversa" {
+  EsperaArquivo $env:NATIVO_LOG 'domínio no ar' 60
+  [Olho]::Clica($x, $y + 210); Start-Sleep -Milliseconds 900
+  NasMensagens 20; $antes = Mensagens
+  Chega 3
+  Iguais 'C5, mensagem nova com a conversa rolada' $antes (Mensagens)
+  Foto 'conversa-nova-abaixo'
+  [Olho]::Clica($j[2] - 48, $j[3] - 44); [Olho]::Aponta(2, 2); Start-Sleep -Milliseconds 800
+  if ([Olho]::Diferentes($antes, (Mensagens)) -eq 0) { throw 'C5: a seta não levou ao fim da conversa.' }
+}
+Remove-Item Env:NATIVO_PROVA_CONVERSA
 Remove-Item Env:NATIVO_PROVA_MENSAGEM
 'C3: a mensagem numa conversa de baixo levou só a linha dela para o topo; as outras ficaram iguais, ponto a ponto. C4: com a lista rolada, nenhum ponto da lista mudou quando chegou mensagem em outra conversa.' | Tee-Object -Append prova\tempos.md
+'C5: rolar para cima trouxe as 155 mensagens da conversa; com ela rolada, mensagem nova não mexeu em nenhum ponto do que se lia, e a seta levou ao fim. C6: abrir a conversa zerou as não lidas no banco; mensagem nova com a janela em uso também foi marcada, com a janela minimizada não, e ao voltar sim.' | Tee-Object -Append prova\tempos.md
 
 Cena 'vazio' "$raiz\dados-vazio" {}
 New-Item -ItemType Directory -Force "$raiz\dados-ausente" | Out-Null

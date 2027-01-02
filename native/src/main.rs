@@ -53,6 +53,7 @@ fn main() {
     let usuario = dados::pasta_do_usuario();
     let pasta = dados::pasta_da_conta(&usuario);
     let (envia, leituras) = async_channel::unbounded();
+    let (pede, pedidos) = async_channel::unbounded();
     let (desenhou, primeiro_quadro) = mpsc::channel();
     std::thread::spawn({
         let pasta = pasta.clone();
@@ -87,7 +88,7 @@ fn main() {
             }
             // O domínio espera o primeiro quadro: a abertura não paga por ele.
             if let (Some(_trava), Ok(())) = (trava, primeiro_quadro.recv()) {
-                dominio::roda(&usuario, &pasta, &envia);
+                dominio::roda(&usuario, &pasta, &envia, pedidos);
             }
         }
     });
@@ -112,7 +113,7 @@ fn main() {
             },
             |window, cx| {
                 fases::marca("janela criada");
-                cx.new(|cx| Inbox::new(pasta, leituras, desenhou, window, cx))
+                cx.new(|cx| Inbox::new(pasta, leituras, pede, desenhou, window, cx))
             },
         );
         if let Err(e) = aberta {

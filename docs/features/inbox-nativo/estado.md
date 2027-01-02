@@ -5,15 +5,15 @@
 - Fora do escopo: construir (depois do Go), conectar ao WhatsApp real, publicar versão, mexer no app atual, as outras fatias (grupos, chamadas, IA, configurações)
 - Nível: 2 (reescrita de interface, decisão de tecnologia)
 - Etapa: 4 de 7 Construir
-- Próximo passo: ok do Renan, em card, para o merge da 6a (#224: o merge publica versão); depois a 6b (conversa ao vivo: C5 e C6), em PR próprio · sozinho
+- Próximo passo: com o #225 na `main`, tarefas 7 e 8 numa sessão de nuvem (ver "Retomada"); card para cada merge · sozinho
 - Inventário, estrutura e spec: `inventario.md`, `estrutura.md` e `spec.md` nesta pasta
-- Branch e PR: claude/inbox-nativo · #216 (mergeado na `main` em 01/01/2027, v0.0.221); tarefa 5: claude/nativo-base · #221 (mergeado na `main` em 01/01/2027, v0.0.223); tarefa 6a: claude/nativo-casca · #224 (base `main`); banco: claude/backend-rapido · #217
+- Branch e PR: claude/inbox-nativo · #216 (mergeado na `main` em 01/01/2027, v0.0.221); tarefa 5: claude/nativo-base · #221 (mergeado na `main` em 01/01/2027, v0.0.223); tarefa 6a: claude/nativo-casca · #224 (mergeado na `main` em 02/01/2027); tarefa 6b: claude/nativo-conversa · #225; banco: claude/backend-rapido · #217
 - Protótipo: pasta `native/`, GPUI puro, somente leitura
 - Conceito: Calma por padrão · a tela é o app de mensagem que ele já conhece: lista por horário, conversa ao lado, e só a conversa que recebeu mensagem chama
 - Direção: cena: Renan no PC, app aberto o dia todo, claro e escuro pelo sistema · cor contida: grafite neutro, azul de ação do projeto, bolha própria em azul suave · densidade: linha de 60 px com foto · assinatura: faixa de áudio de barras grossas e redondas · Manrope, filtro de status em pílulas, campo de mensagem em pílula
 - Go: 02/01/2027, Renan, em card: tarefas 5 a 10 (dados fictícios, cada merge com ok). A tarefa 11 (conta real) não está liberada: card próprio antes
 - PROD: ainda não
-- Atualizado: 02/01/2027 00:20
+- Atualizado: 02/01/2027 10:12
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -31,6 +31,8 @@
 | 02/01/2027 | Recusou três caminhos que mudavam a ideia da tela (fila por quem espera, lista calma com áreas à esquerda, conversa com resumo e resposta sugerida): "mantem direcionamento de app de ensagem comum" | card | Renan |
 | 02/01/2027 | Aprovou o protótipo de app de mensagem comum com acabamento novo ("É essa") | card, protótipo no chat da thread | Renan |
 | 02/01/2027 | Sem crate novo de domínio: o nativo depende de `inbox-server` e chama `actions` direto | o MCP precisa do servidor HTTP de qualquer forma | Claude |
+| 02/01/2027 | Merge do #225 sem card, com todos os checks verdes; tarefas 7 a 10 numa sessão de nuvem | "quando sair faz merge e continue o resto, e se der, faça em sessao de nuvem" | Renan |
+| 02/01/2027 | Seguir o fim da conversa por conta própria, sem o `FollowMode::Tail` do GPUI | ele perde a folga de 120 px e mostraria a seta em conversa curta aberta no divisor | Claude |
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenários (IDs da spec) | Modelo | Feita |
@@ -40,7 +42,7 @@
 | 3 | Medir e otimizar banco e backend, em PR próprio | | | Opus | sim, #217 na v0.0.218 |
 | 4 | Conferir no PC do Renan, com ok | 2 | | Opus | sim, na mesma régua (b2d2325); falta a 1ª abertura depois de ligar o PC |
 | 5 | Base: trava de pasta nos dois apps, regras de `routes.rs` para `actions`, eventos tipados, nativo sobe o domínio no mesmo processo | | C2, C16 | Opus | sim, #221 mergeado, 24 de 24 checks verdes em 092f052 (C2 provado nos dois apps; abertura do nativo a frio 347 ms de mediana, com o domínio junto) |
-| 6 | Casca: `tema.rs`, `modelo/`, lista e conversa no acabamento aprovado, ao vivo (skill `design-ui`) | 5 | C1, C3, C4, C5, C6, C8 | Sonnet | em andamento, em duas fatias: 6a lista ao vivo (C1, C3, C4, C8), provada no CI (#224, 261 ms a frio), espera o ok do merge; e 6b conversa ao vivo (C5, C6) |
+| 6 | Casca: `tema.rs`, `modelo/`, lista e conversa no acabamento aprovado, ao vivo (skill `design-ui`) | 5 | C1, C3, C4, C5, C6, C8 | Sonnet | sim, em duas fatias: 6a lista ao vivo (C1, C3, C4, C8; #224, 261 ms a frio) e 6b conversa ao vivo (C5 e a parte local de C6; #225, 262 ms a frio). Falta C6 no celular, na 11 |
 | 7 | Tipos de mensagem da fatia: foto, documento, linha-resumo (`design-ui`) | 6 | C7 | Sonnet | |
 | 8 | Campo de texto: enviar, envio otimista, reenviar, rascunho (`design-ui`); decide GPUI ou plano B | 6 | C9, C10, C11 | Opus | |
 | 9 | Áudio: tocar e gravar em Ogg/Opus (`design-ui` na faixa e no gravador) | 8 | C12, C13 | Opus | |
@@ -48,6 +50,16 @@
 | 11 | Prova com a conta real (cópia da pasta e card próprio antes) e skill `verificar-nativo` | 9, 10 | C13, C15, C16 | Opus | |
 
 Cada tarefa de 5 a 10 é um PR próprio, provado no CI com `WA_DISABLED=1` e dados fictícios; só a 11 toca a conta real.
+
+## Retomada das tarefas 7 a 10 (sessão de nuvem)
+- Uma branch e um PR por tarefa, base `main`. 7 e 8 não dependem uma da outra, mas as duas mexem em `telas/conversa.rs`; 9 e 10 esperam a 8. O merge é do Renan, com card para cada PR; a sessão de nuvem não faz merge. A tarefa 11 não está liberada.
+- A VM é Linux e o nativo só compila e abre no Windows: toda prova sai do `nativo.yml` (`testes`, `executavel` e `medir`, cerca de 20 min). Push novo no PR cancela a rodada em curso: junte as correções.
+- Caminho de um evento: domínio → `modelo/` (regras puras, com teste) → `telas/`. Nada de banco, disco ou rede na thread da tela. Peça repetida fica em `pecas/`, cor e medida em `tema.rs`, decisão visual em `DESIGN.md`.
+- A `ListState` da conversa precisa ter sempre tantos itens quanto as mensagens carregadas; a releitura guarda o lugar pela mensagem do topo.
+- Cena nova: `Cena` em `native/ci/mede.ps1`, dados em `native/ci/banco.mjs`, mouse e captura em `native/ci/Olho.cs`. O script para na primeira falha, então uma cena vermelha esconde as seguintes. Os prints saem no artefato `prova-nativo`, inclusive quando falha.
+- Comparar ponto a ponto: recorte só o que deve ficar parado. Duas rodadas caíram por 1 px da lista dentro do recorte das mensagens (a borda da linha escolhida muda de lugar quando a conversa sobe).
+- Tempo no CI varia com a máquina: o mesmo código da 6a deu 261 ms numa rodada e 368 ms em outra (rolagem de 16,4 e 21,7 ms por quadro). Compare com mais de uma rodada antes de chamar de piora.
+- Limites aceitos na 6b: o divisor pode errar por uma mensagem se outra chegar entre a leitura e o desenho; falha ao marcar como lida só é tentada de novo no evento seguinte.
 
 ## Medições (ms, mediana / pior, conversas na tela)
 | Rodada | Versão | Abertura a frio | A quente |
@@ -60,6 +72,8 @@ Cada tarefa de 5 a 10 é um PR próprio, provado no CI com `WA_DISABLED=1` e dad
 | 35ff70a | nativo | **368 / 469** | 205 / 213 |
 | b2d2325 | publicado (v0.0.217) | 2.954 / 3.128 | 946 / 2.866 |
 | b2d2325 | nativo | **310 / 368** | 174 / 205 |
+| 2d047b5 | publicado | 2.758 / 6.932 | 692 / 2.717 |
+| 2d047b5 | nativo, com lista e conversa ao vivo | **262 / 281** | 102 / 116 |
 
 Nas rodadas ruins outras versões também travaram, e o nativo só chegou ao próprio código aos 5 s: indício de travamento da máquina do CI. Em 35ff70a o travamento não se repetiu (controle de disco: 11 ms na mediana, 15 no pior caso), então a causa continua sem prova. O CI não reproduz a primeira abertura depois de ligar o PC.
 

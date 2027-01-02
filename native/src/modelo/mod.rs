@@ -1,4 +1,5 @@
 //! Estado da interface, sem tela nem banco: evento do domínio entra aqui e a tela desenha o que sair.
+pub mod conversa;
 pub mod hora;
 pub mod lista;
 
@@ -10,4 +11,9 @@ pub enum Novidade {
     Lista(Result<Vec<Conversa>, Falha>),
     /// Só uma conversa mudou; `None` quando ela saiu da lista (arquivada, trancada).
     Conversa { jid: String, conversa: Option<Conversa> },
+}
+
+/// O que a tela pede ao domínio.
+pub enum Pedido {
+    MarcaLida(String),
 }

@@ -1,9 +1,10 @@
 //! O domínio do Inbox (banco, regras e eventos do `inbox-server`) no mesmo processo da janela: o nativo chama
 //! `actions::*` direto e ouve os eventos tipados, sem HTTP no meio. Só sobe para quem segura a trava da pasta.
-use crate::modelo::Novidade;
+use crate::modelo::{Novidade, Pedido};
 use crate::{dados, fases, prova};
+use inbox_server::app::Shared;
 use inbox_server::evento::Evento;
-use inbox_server::{Config, chat_lock, lock};
+use inbox_server::{Config, actions, chat_lock, lock};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -15,7 +16,7 @@ const UMA_A_UMA: usize = 20;
 
 /// Sobe o domínio e passa à tela só a conversa que mudou, até a janela fechar. Falha ao subir não derruba a janela:
 /// o nativo continua só lendo.
-pub fn roda(usuario: &Path, pasta: &Path, envia: &async_channel::Sender<Novidade>) {
+pub fn roda(usuario: &Path, pasta: &Path, envia: &async_channel::Sender<Novidade>, pedidos: async_channel::Receiver<Pedido>) {
     let tarefas = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
         Ok(t) => t,
         Err(e) => return falhou(&e.to_string()),
@@ -42,6 +43,7 @@ pub fn roda(usuario: &Path, pasta: &Path, envia: &async_channel::Sender<Novidade
         let mut eventos = no_ar.events();
         fases::marca("domínio no ar");
         fases::grava();
+        tokio::spawn(atende(no_ar.state.clone(), pedidos));
         let fixada = if prova::pedida("NATIVO_PROVA_DOMINIO").is_some() { prova::fixa_uma(&no_ar.state, usuario, pasta).await } else { None };
         if let Some(pedido) = prova::pedida("NATIVO_PROVA_MENSAGEM") {
             tokio::spawn(prova::recebe_ficticias(no_ar.state.clone(), pedido.into()));
@@ -83,6 +85,19 @@ pub fn roda(usuario: &Path, pasta: &Path, envia: &async_channel::Sender<Novidade
             }
         }
     });
+}
+
+/// Faz o que a tela pede, na ordem. O resultado volta a ela como evento.
+async fn atende(app: Shared, pedidos: async_channel::Receiver<Pedido>) {
+    while let Ok(pedido) = pedidos.recv().await {
+        let resultado = match pedido {
+            Pedido::MarcaLida(jid) => actions::mark_read(&app, &jid).await,
+        };
+        if let Err(e) = resultado {
+            fases::marca(&format!("marcar como lida: falhou ({})", e.message));
+            fases::grava();
+        }
+    }
 }
 
 /// O que mudou desde a última leitura que deu certo.

@@ -2,21 +2,21 @@
 mod conversa;
 mod lista;
 
-use crate::dados::{self, Falha, Mensagem};
+use crate::dados::Falha;
 use crate::fases;
-use crate::modelo::Novidade;
 use crate::modelo::lista::{Lista, Status, deslocamento};
+use crate::modelo::{Novidade, Pedido};
 use crate::pecas::aviso_de_falha;
 use crate::prova;
 use crate::tema::Tema;
+use conversa::Aberta;
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, ListAlignment, ListState, Role, ScrollStrategy, Task, UniformListScrollHandle, Window, div, point,
+    Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, ListAlignment, ListState, Role, ScrollStrategy, UniformListScrollHandle, Window, div, point,
     prelude::*, px, rgb,
 };
 use gpui_base::input::{InputAccessibility, InputEvent, InputState};
 use inbox_core::js::now_ms;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::mpsc;
 
 /// `None` enquanto lê.
@@ -30,24 +30,31 @@ pub struct Inbox {
     busca: Entity<InputState>,
     rolagem: UniformListScrollHandle,
     foco: FocusHandle,
-    /// Jid da conversa aberta; a posição dela muda com o app aberto.
-    aberta: Option<String>,
-    /// Mensagens da conversa `aberta`.
-    painel: Carga<Rc<Vec<Mensagem>>>,
-    /// Trocar de conversa cancela a leitura anterior: o resultado dela não chega ao painel.
-    _leitura: Option<Task<()>>,
+    aberta: Option<Aberta>,
+    /// Rolagem da conversa aberta; tem sempre tantos itens quanto as mensagens carregadas.
     mensagens: ListState,
+    pedidos: async_channel::Sender<Pedido>,
+    /// A janela está em uso? Conversa aberta atrás de outra janela não conta como lida.
+    em_foco: bool,
     marcou: bool,
     /// Avisa quem sobe o domínio que o primeiro quadro com a lista já saiu.
     desenhou: mpsc::Sender<()>,
 }
 
 impl Inbox {
-    pub fn new(pasta: PathBuf, novidades: async_channel::Receiver<Novidade>, desenhou: mpsc::Sender<()>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        pasta: PathBuf, novidades: async_channel::Receiver<Novidade>, pedidos: async_channel::Sender<Pedido>, desenhou: mpsc::Sender<()>, window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Tema::de(window.appearance()).aplica(cx);
         cx.observe_window_appearance(window, |_, window, cx| {
             Tema::de(window.appearance()).aplica(cx);
             cx.notify();
+        })
+        .detach();
+        cx.observe_window_activation(window, |this, window, _| {
+            this.em_foco = window.is_window_active();
+            this.marca_lida();
         })
         .detach();
         let foco = cx.focus_handle();
@@ -66,20 +73,28 @@ impl Inbox {
             rolagem: UniformListScrollHandle::new(),
             foco,
             aberta: None,
-            painel: None,
-            _leitura: None,
             mensagens: ListState::new(0, ListAlignment::Bottom, px(400.)),
+            pedidos,
+            em_foco: window.is_window_active(),
             marcou: false,
             desenhou,
         };
+        let tela = cx.weak_entity();
+        // A lista ainda está em uso quando avisa que rolou.
+        this.mensagens.set_scroll_handler(move |_, _, cx| {
+            let tela = tela.clone();
+            cx.defer(move |cx| {
+                let _ = tela.update(cx, Self::rolou);
+            });
+        });
         // O banco é lido em paralelo com a abertura da janela e costuma terminar antes dela.
         if let Ok(n) = novidades.try_recv() {
-            this.recebe(n);
+            this.recebe(n, cx);
         }
         cx.spawn(async move |this, cx| {
             while let Ok(n) = novidades.recv().await {
                 let vivo = this.update(cx, |this, cx| {
-                    this.recebe(n);
+                    this.recebe(n, cx);
                     cx.notify();
                 });
                 if vivo.is_err() {
@@ -91,7 +106,11 @@ impl Inbox {
         this
     }
 
-    fn recebe(&mut self, novidade: Novidade) {
+    fn recebe(&mut self, novidade: Novidade, cx: &mut Context<Self>) {
+        let toca_a_aberta = match &novidade {
+            Novidade::Lista(lida) => lida.is_ok(),
+            Novidade::Conversa { jid, .. } => self.jid_aberto() == Some(jid.as_str()),
+        };
         let antes = self.lista.visiveis().clone();
         match novidade {
             Novidade::Lista(Ok(conversas)) => {
@@ -102,8 +121,8 @@ impl Inbox {
             Novidade::Lista(Err(f)) => self.estado = Some(Err(f)),
             Novidade::Conversa { jid, conversa } => self.lista.atualiza(&jid, conversa, now_ms()),
         }
-        if self.aberta.as_ref().is_some_and(|jid| self.lista.conversa(jid).is_none()) {
-            self.fecha();
+        if toca_a_aberta {
+            self.conversa_mudou(cx);
         }
         // Com a lista rolada, o que a pessoa está olhando fica parado mesmo que outra conversa suba.
         let rolagem = self.rolagem.0.borrow().base_handle.clone();
@@ -114,33 +133,6 @@ impl Inbox {
             let andou = deslocamento(&antes, self.lista.visiveis(), topo, quantas);
             rolagem.set_offset(point(px(0.), px(y - andou as f32 * lista::ALTURA_LINHA)));
         }
-    }
-
-    fn fecha(&mut self) {
-        self.aberta = None;
-        self.painel = None;
-        self._leitura = None;
-    }
-
-    fn abre(&mut self, jid: &str, cx: &mut Context<Self>) {
-        if self.aberta.as_deref() == Some(jid) && !matches!(self.painel, Some(Err(_))) {
-            return;
-        }
-        self.aberta = Some(jid.to_string());
-        self.painel = None;
-        cx.notify();
-        let (pasta, jid) = (self.pasta.clone(), jid.to_string());
-        let leitura = cx.background_executor().spawn(async move { dados::mensagens(&pasta, &jid) });
-        self._leitura = Some(cx.spawn(async move |this, cx| {
-            let resultado = leitura.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Ok(m) = &resultado {
-                    this.mensagens.reset(m.len());
-                }
-                this.painel = Some(resultado.map(Rc::new));
-                cx.notify();
-            });
-        }));
     }
 
     fn filtra(&mut self, status: Status, cx: &mut Context<Self>) {
@@ -200,7 +192,7 @@ impl Inbox {
         }
         let visiveis = self.lista.visiveis().clone();
         let Some(ultima) = visiveis.len().checked_sub(1) else { return };
-        let atual = self.aberta.as_ref().and_then(|jid| self.lista.posicao(jid));
+        let atual = self.jid_aberto().and_then(|jid| self.lista.posicao(jid));
         let ix = match (tecla, atual) {
             ("down", None) | ("home", _) => 0,
             ("down", Some(i)) => (i + 1).min(ultima),
@@ -249,6 +241,6 @@ impl Render for Inbox {
             .bg(rgb(tema.superficie))
             // Com outro Inbox aberto, a janela inteira é o aviso: nada é lido nem conectado.
             .when(ja_aberto, |d| d.child(aviso_de_falha(&Falha::JaAberto, tema)))
-            .when(!ja_aberto, |d| d.child(self.painel_lista(window, cx)).child(div().flex_1().min_w_0().h_full().child(self.painel_conversa(tema))))
+            .when(!ja_aberto, |d| d.child(self.painel_lista(window, cx)).child(div().flex_1().min_w_0().h_full().child(self.painel_conversa(window, cx))))
     }
 }
