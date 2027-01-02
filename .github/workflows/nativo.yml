@@ -22,13 +22,8 @@ jobs:
           workspaces: native
           shared-key: nativo-testes
           cache-on-failure: true
-      - run: cargo test
+      - run: cargo test --locked
         working-directory: native
-      - uses: actions/upload-artifact@v4
-        if: ${{ always() }}
-        with:
-          name: cargo-lock
-          path: native/Cargo.lock
   executavel:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -40,7 +35,7 @@ jobs:
           workspaces: native
           shared-key: nativo-release
           cache-on-failure: true
-      - run: cargo build --release
+      - run: cargo build --release --locked
         working-directory: native
       - uses: actions/upload-artifact@v4
         with:
