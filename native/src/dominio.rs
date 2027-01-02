@@ -1,13 +1,12 @@
 //! O domínio do Inbox (banco, regras e eventos do `inbox-server`) no mesmo processo da janela: o nativo chama
 //! `actions::*` direto e ouve os eventos tipados, sem HTTP no meio. Só sobe para quem segura a trava da pasta.
 use crate::modelo::Novidade;
-use crate::{dados, fases};
-use inbox_core::inputs::{ChatPatch, IncomingMessage};
+use crate::{dados, fases, prova};
 use inbox_server::evento::Evento;
-use inbox_server::{Config, actions, chat_lock, lock};
-use serde_json::{Value, json};
+use inbox_server::{Config, chat_lock, lock};
+use serde_json::Value;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
@@ -43,26 +42,19 @@ pub fn roda(usuario: &Path, pasta: &Path, envia: &async_channel::Sender<Novidade
         let mut eventos = no_ar.events();
         fases::marca("domínio no ar");
         fases::grava();
-        let prova = if std::env::var_os("NATIVO_PROVA_DOMINIO").is_some() { fixa_uma(&no_ar.state, usuario, pasta).await } else { None };
-        if let Some(pedido) = std::env::var_os("NATIVO_PROVA_MENSAGEM") {
-            tokio::spawn(recebe_ficticias(no_ar.state.clone(), pedido.into()));
+        let fixada = if prova::pedida("NATIVO_PROVA_DOMINIO").is_some() { prova::fixa_uma(&no_ar.state, usuario, pasta).await } else { None };
+        if let Some(pedido) = prova::pedida("NATIVO_PROVA_MENSAGEM") {
+            tokio::spawn(prova::recebe_ficticias(no_ar.state.clone(), pedido.into()));
         }
         let mut mudou = Mudou::default();
         loop {
-            let evento = if mudou.nada() {
-                eventos.recv().await
-            } else {
-                // A leitura anterior falhou: tenta de novo mesmo sem evento.
-                match tokio::time::timeout(Duration::from_secs(1), eventos.recv()).await {
-                    Ok(e) => e,
-                    Err(_) => Err(RecvError::Lagged(0)),
-                }
-            };
-            match evento {
-                Ok(e) => mudou.anota(&e.evento),
-                Err(RecvError::Lagged(0)) => {}
-                Err(RecvError::Lagged(_)) => mudou.tudo = true,
-                Err(RecvError::Closed) => break,
+            // Sobrou algo para ler: a leitura anterior falhou e é tentada de novo mesmo sem evento.
+            let espera = if mudou.nada() { Duration::MAX } else { Duration::from_secs(1) };
+            match tokio::time::timeout(espera, eventos.recv()).await {
+                Err(_) => {}
+                Ok(Ok(e)) => mudou.anota(&e.evento),
+                Ok(Err(RecvError::Lagged(_))) => mudou.tudo = true,
+                Ok(Err(RecvError::Closed)) => break,
             }
             // Uma rajada de eventos vira uma leitura só.
             loop {
@@ -75,11 +67,11 @@ pub fn roda(usuario: &Path, pasta: &Path, envia: &async_channel::Sender<Novidade
             if mudou.nada() {
                 continue;
             }
-            let provou = prova.as_ref().is_some_and(|jid| mudou.jids.contains(jid));
             let (u, p, m) = (usuario.to_path_buf(), pasta.to_path_buf(), mudou.clone());
             // Leitura que falha (banco ocupado por um instante) não apaga a lista da tela.
             let Ok(Ok(novidades)) = tokio::task::spawn_blocking(move || m.le(&u, &p)).await else { continue };
             mudou = Mudou::default();
+            let provou = fixada.as_ref().is_some_and(|jid| novidades.iter().any(|n| mostra_fixada(n, jid)));
             for n in novidades {
                 if envia.send(n).await.is_err() {
                     return;
@@ -124,7 +116,17 @@ impl Mudou {
         if self.tudo || self.jids.len() > UMA_A_UMA {
             return Ok(vec![Novidade::Lista(Ok(dados::conversas(usuario, pasta)?))]);
         }
+        dados::sem_senha(usuario)?;
         self.jids.iter().map(|jid| Ok(Novidade::Conversa { jid: jid.clone(), conversa: dados::conversa(pasta, jid)? })).collect()
+    }
+}
+
+/// A leitura que vai para a tela já traz a conversa fixada?
+fn mostra_fixada(novidade: &Novidade, jid: &str) -> bool {
+    match novidade {
+        Novidade::Conversa { conversa: Some(c), .. } => c.jid == jid && c.fixada_em.is_some(),
+        Novidade::Lista(Ok(conversas)) => conversas.iter().any(|c| c.jid == jid && c.fixada_em.is_some()),
+        _ => false,
     }
 }
 
@@ -133,58 +135,10 @@ fn falhou(erro: &str) {
     fases::grava();
 }
 
-/// Prova do CI: fixa uma conversa pela mesma ação que o `PATCH` do app atual chama. Devolve o jid.
-async fn fixa_uma(app: &inbox_server::app::Shared, usuario: &Path, pasta: &Path) -> Option<String> {
-    let mut conversas = dados::conversas(usuario, pasta).ok()?;
-    conversas.sort_by_key(|c| std::cmp::Reverse((c.fixada_em, c.em)));
-    let jid = conversas.get(1)?.jid.clone();
-    match actions::update_chat(app, &jid, ChatPatch { pinned: Some(true), ..Default::default() }, None).await {
-        Ok(_) => Some(jid),
-        Err(e) => {
-            fases::marca(&format!("ação pelo domínio: falhou ({})", e.message));
-            fases::grava();
-            None
-        }
-    }
-}
-
-/// Prova do CI: a cada vez que o arquivo `pedido` aparece, grava no banco fictício uma mensagem recebida na conversa
-/// escrita nele e avisa como a conexão do WhatsApp avisaria. Nada sai da máquina.
-async fn recebe_ficticias(app: inbox_server::app::Shared, pedido: PathBuf) {
-    for vez in 1.. {
-        let jid = loop {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            match std::fs::read_to_string(&pedido) {
-                Ok(t) if !t.trim().is_empty() => break t.trim().to_string(),
-                _ => {}
-            }
-        };
-        let _ = std::fs::remove_file(&pedido);
-        let mensagem = IncomingMessage {
-            raw_jid: jid.clone(),
-            chat_jid: jid,
-            id: format!("CHEGOU{vez}"),
-            at: crate::modelo::hora::agora_ms(),
-            text: "Mensagem fictícia que acabou de chegar".into(),
-            kind: "text".into(),
-            ..Default::default()
-        };
-        let resultado = match app.store.add_message(&mensagem, true) {
-            Ok(Some(m)) => {
-                app.broadcast("message", &json!({ "message": m.message, "chat": m.chat }));
-                "ok".to_string()
-            }
-            Ok(None) => "já existia".to_string(),
-            Err(e) => format!("falhou ({e})"),
-        };
-        fases::marca(&format!("mensagem recebida {vez}: {resultado}"));
-        fases::grava();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn evento_diz_qual_conversa_reler() {

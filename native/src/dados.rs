@@ -1,9 +1,9 @@
 //! Leitura do `inbox.db` do app atual, sempre em modo somente leitura.
 use crate::modelo::lista::{Status, normaliza, so_digitos};
 use anyhow::Result;
-use inbox_core::types::Chat;
 use inbox_core::schema::{CHAT_BASE_SELECT, MESSAGE_COLUMNS, NOT_LOCKED};
 use inbox_core::store::{decorate, person_name, query_rows, to_chat};
+use inbox_core::types::Chat;
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -92,12 +92,14 @@ fn abre(pasta: &Path) -> Result<Connection, Falha> {
 /// Trancadas e arquivadas ficam fora da lista, como no app atual.
 const NA_LISTA: &str = "c.last_at > 0 and c.archived = 0 and c.jid not in (select jid from locked_jids)";
 
+/// O protótipo não tem a tela de senha; sem ela, não mostra dados de quem protegeu o app.
+pub fn sem_senha(usuario: &Path) -> Result<(), Falha> {
+    if usuario.join(inbox_server::lock::FILE).exists() { Err(Falha::ComSenha) } else { Ok(()) }
+}
+
 /// Todas as conversas da lista; quem ordena é o `modelo`.
 pub fn conversas(usuario: &Path, pasta: &Path) -> Result<Vec<Conversa>, Falha> {
-    // O protótipo não tem a tela de senha; sem ela, não mostra dados de quem protegeu o app.
-    if usuario.join("app-lock.json").exists() {
-        return Err(Falha::ComSenha);
-    }
+    sem_senha(usuario)?;
     let conn = abre(pasta)?;
     let mut fotos: HashMap<String, String> = conn
         .prepare("select jid, file from photos where file is not null")?

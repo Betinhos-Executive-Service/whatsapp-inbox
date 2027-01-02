@@ -1,10 +1,5 @@
 //! Datas no horário de São Paulo; sem horário de verão desde 2019.
 use chrono::{DateTime, FixedOffset};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-pub fn agora_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
-}
 
 fn data(ms: i64) -> DateTime<FixedOffset> {
     let fuso = FixedOffset::west_opt(3 * 3600).expect("fuso fixo válido");
@@ -13,6 +8,10 @@ fn data(ms: i64) -> DateTime<FixedOffset> {
 
 pub fn hora(ms: i64) -> String {
     data(ms).format("%H:%M").to_string()
+}
+
+pub fn no_mesmo_dia(a: i64, b: i64) -> bool {
+    data(a).date_naive() == data(b).date_naive()
 }
 
 pub fn dia(ms: i64, agora: i64) -> String {
@@ -25,10 +24,7 @@ pub fn dia(ms: i64, agora: i64) -> String {
 }
 
 pub fn hora_da_lista(ms: i64, agora: i64) -> String {
-    match dia(ms, agora) {
-        d if d == "Hoje" => hora(ms),
-        d => d,
-    }
+    if no_mesmo_dia(ms, agora) { hora(ms) } else { dia(ms, agora) }
 }
 
 #[cfg(test)]

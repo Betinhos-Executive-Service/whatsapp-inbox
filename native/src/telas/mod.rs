@@ -5,16 +5,16 @@ mod lista;
 use crate::dados::{self, Falha, Mensagem};
 use crate::fases;
 use crate::modelo::Novidade;
-use crate::modelo::hora::agora_ms;
 use crate::modelo::lista::{Lista, Status, deslocamento};
-use crate::pecas::aviso;
+use crate::pecas::aviso_de_falha;
+use crate::prova;
 use crate::tema::Tema;
 use gpui::{
     Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, ListAlignment, ListState, Role, ScrollStrategy, Task, UniformListScrollHandle, Window, div, point,
     prelude::*, px, rgb,
 };
 use gpui_base::input::{InputAccessibility, InputEvent, InputState};
-use inbox_core::trava;
+use inbox_core::js::now_ms;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -95,11 +95,12 @@ impl Inbox {
         let antes = self.lista.visiveis().clone();
         match novidade {
             Novidade::Lista(Ok(conversas)) => {
-                self.lista.substitui(conversas, agora_ms());
+                self.lista.substitui(conversas, now_ms());
                 self.estado = Some(Ok(()));
             }
+            Novidade::Lista(Err(_)) if matches!(self.estado, Some(Ok(()))) => {}
             Novidade::Lista(Err(f)) => self.estado = Some(Err(f)),
-            Novidade::Conversa { jid, conversa } => self.lista.atualiza(&jid, conversa, agora_ms()),
+            Novidade::Conversa { jid, conversa } => self.lista.atualiza(&jid, conversa, now_ms()),
         }
         if self.aberta.as_ref().is_some_and(|jid| self.lista.conversa(jid).is_none()) {
             self.fecha();
@@ -143,12 +144,12 @@ impl Inbox {
     }
 
     fn filtra(&mut self, status: Status, cx: &mut Context<Self>) {
-        self.lista.filtra(status, agora_ms());
+        self.lista.filtra(status, now_ms());
         self.ao_topo(cx);
     }
 
     fn procura(&mut self, texto: &str, cx: &mut Context<Self>) {
-        self.lista.procura(texto, agora_ms());
+        self.lista.procura(texto, now_ms());
         self.ao_topo(cx);
     }
 
@@ -169,7 +170,7 @@ impl Inbox {
                 let texto = campo.read(cx).value().to_string();
                 self.procura(&texto, cx);
             }
-            InputEvent::PressEnter { .. } => {
+            InputEvent::PressEnter { .. } if !campo.read(cx).value().trim().is_empty() => {
                 if let Some(c) = self.lista.visiveis().first().cloned() {
                     self.abre(&c.jid, cx);
                     window.focus(&self.foco, cx);
@@ -191,6 +192,11 @@ impl Inbox {
             "tab" if e.keystroke.modifiers.shift => return window.focus_prev(cx),
             "tab" => return window.focus_next(cx),
             _ => {}
+        }
+        // Shift e Ctrl com seta são seleção de texto; Alt+↑/↓ troca de conversa, como no app atual.
+        let m = e.keystroke.modifiers;
+        if m.shift || m.control || m.platform {
+            return;
         }
         let visiveis = self.lista.visiveis().clone();
         let Some(ultima) = visiveis.len().checked_sub(1) else { return };
@@ -214,14 +220,14 @@ impl Render for Inbox {
         if !self.marcou && self.estado.is_some() {
             self.marcou = true;
             fases::marca("lista pronta para desenhar");
-            let rolagem = std::env::var_os("NATIVO_PROVA_ROLAGEM").map(|_| self.rolagem.clone());
+            let rolagem = prova::pedida("NATIVO_PROVA_ROLAGEM").map(|_| self.rolagem.clone());
             let desenhou = self.desenhou.clone();
             window.on_next_frame(move |window, _| {
                 fases::marca("quadro com a lista");
                 fases::grava();
                 let _ = desenhou.send(());
                 if let Some(rolagem) = rolagem {
-                    lista::prova_rolagem(window, rolagem);
+                    prova::rolagem(window, rolagem);
                 }
             });
         }
@@ -242,7 +248,7 @@ impl Render for Inbox {
             .text_color(rgb(tema.texto))
             .bg(rgb(tema.superficie))
             // Com outro Inbox aberto, a janela inteira é o aviso: nada é lido nem conectado.
-            .when(ja_aberto, |d| d.child(aviso(trava::JA_ABERTO, trava::JA_ABERTO_DETALHE, tema)))
+            .when(ja_aberto, |d| d.child(aviso_de_falha(&Falha::JaAberto, tema)))
             .when(!ja_aberto, |d| d.child(self.painel_lista(window, cx)).child(div().flex_1().min_w_0().h_full().child(self.painel_conversa(tema))))
     }
 }

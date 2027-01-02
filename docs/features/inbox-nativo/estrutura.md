@@ -24,6 +24,7 @@ native/src/
   modelo/        estado da interface: conversas, conversa aberta, rascunhos, envios em curso
   telas/         lista, conversa, campo de mensagem, bandeja de anexos
   pecas/         foto, bolha, faixa de áudio, botão, pílula, menu
+  prova.rs       provas que o CI pede por variável de ambiente; só valem com a pasta de dados trocada
   tema.rs        cores do protótipo aprovado (`prototipo.html`), claro e escuro; a cor de ação é a de `ui/design-tokens.css`
 ```
 Regras:

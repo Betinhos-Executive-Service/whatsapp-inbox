@@ -1,14 +1,13 @@
 //! Painel da esquerda: título, busca, filtro de status e as conversas.
 use super::Inbox;
 use crate::dados::Conversa;
-use crate::fases;
-use crate::modelo::hora::{agora_ms, hora_da_lista};
+use crate::modelo::hora::hora_da_lista;
 use crate::modelo::lista::Status;
 use crate::pecas::{avatar, aviso, aviso_de_falha, icone};
 use crate::tema::Tema;
-use gpui::{AnyElement, Context, Focusable, FontWeight, Role, SharedString, UniformListScrollHandle, Window, div, point, prelude::*, px, rgb, transparent_black, uniform_list};
+use gpui::{AnyElement, Context, Focusable, FontWeight, Role, SharedString, Window, div, prelude::*, px, rgb, transparent_black, uniform_list};
 use gpui_base::input::Input;
-use std::time::Instant;
+use inbox_core::js::now_ms;
 
 pub const ALTURA_LINHA: f32 = 60.;
 /// Título, busca e filtros. O `ci/mede.ps1` conta com ela para saber onde clicar.
@@ -145,7 +144,7 @@ impl Inbox {
             "conversas",
             conversas.len(),
             cx.processor(move |this, faixa: std::ops::Range<usize>, _, cx| {
-                let agora = agora_ms();
+                let agora = now_ms();
                 faixa.map(|ix| this.linha(ix, &conversas[ix], conversas.len(), agora, tema, cx)).collect::<Vec<_>>()
             }),
         )
@@ -181,7 +180,6 @@ impl Inbox {
             true => d.text_color(rgb(tema.acao)).font_weight(FontWeight::BOLD),
             false => d.text_color(rgb(tema.texto_3)),
         });
-        let contador = div().flex_shrink_0().h(px(18.)).min_w(px(18.)).px(px(5.)).flex().items_center().justify_center().rounded_full().bg(rgb(tema.acao));
         div()
             .w_full()
             .h(px(ALTURA_LINHA))
@@ -227,35 +225,29 @@ impl Inbox {
                                     .gap(px(6.))
                                     .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(rgb(tema.texto_2)).child(c.resumo.clone()))
                                     .when(c.fixada_em.is_some(), |d| d.child(icone("pin", 12., tema.texto_3)))
-                                    .when(nova && c.nao_lidas == 0, |d| d.child(div().flex_shrink_0().size(px(10.)).rounded_full().bg(rgb(tema.acao))))
+                                    .when(c.marcada_nao_lida && c.nao_lidas == 0, |d| d.child(div().flex_shrink_0().size(px(10.)).rounded_full().bg(rgb(tema.acao))))
                                     .when(c.nao_lidas > 0, |d| {
                                         let quantas = if c.nao_lidas > 99 { "99+".to_string() } else { c.nao_lidas.to_string() };
-                                        d.child(contador.text_color(rgb(tema.sobre_acao)).text_size(px(11.)).font_weight(FontWeight::BOLD).child(quantas))
+                                        d.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .h(px(18.))
+                                                .min_w(px(18.))
+                                                .px(px(5.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded_full()
+                                                .bg(rgb(tema.acao))
+                                                .text_color(rgb(tema.sobre_acao))
+                                                .text_size(px(11.))
+                                                .font_weight(FontWeight::BOLD)
+                                                .child(quantas),
+                                        )
                                     }),
                             ),
                     ),
             )
             .into_any_element()
     }
-}
-
-/// Prova do CI: rola as conversas até o fim e volta, em 400 quadros de 180 px, e anota o intervalo entre quadros.
-pub fn prova_rolagem(window: &mut Window, alca: UniformListScrollHandle) {
-    rola(window, alca, Instant::now(), Vec::new());
-}
-
-fn rola(window: &mut Window, alca: UniformListScrollHandle, antes: Instant, mut quadros: Vec<f64>) {
-    let base = alca.0.borrow().base_handle.clone();
-    let passo = if quadros.len() < 200 { -180. } else { 180. };
-    base.set_offset(point(px(0.), base.offset().y + px(passo)));
-    window.refresh();
-    window.on_next_frame(move |window, _| {
-        quadros.push(antes.elapsed().as_secs_f64() * 1000.);
-        if quadros.len() < 400 {
-            return rola(window, alca, Instant::now(), quadros);
-        }
-        quadros.sort_by(f64::total_cmp);
-        fases::marca(&format!("rolagem: mediana {:.1} ms, p95 {:.1} ms, pior {:.1} ms por quadro; fim", quadros[200], quadros[380], quadros[399]));
-        fases::grava();
-    });
 }

@@ -1,10 +1,11 @@
 //! Painel da direita: cabeçalho e mensagens da conversa aberta.
 use super::Inbox;
 use crate::dados::{Falha, Mensagem};
-use crate::modelo::hora::{agora_ms, dia, hora};
+use crate::modelo::hora::{dia, hora, no_mesmo_dia};
 use crate::pecas::{avatar, aviso, aviso_de_falha};
 use crate::tema::Tema;
 use gpui::{AnyElement, FontWeight, Role, div, list, prelude::*, px, relative, rgb};
+use inbox_core::js::now_ms;
 
 impl Inbox {
     pub(super) fn painel_conversa(&self, tema: Tema) -> AnyElement {
@@ -18,17 +19,16 @@ impl Inbox {
             Some(Ok(m)) if m.is_empty() => aviso("Nenhuma mensagem nesta conversa", "", tema),
             Some(Ok(m)) => {
                 let mensagens = m.clone();
-                let agora = agora_ms();
+                let agora = now_ms();
                 list(self.mensagens.clone(), move |ix, _, _| {
                     let m = &mensagens[ix];
                     let anterior = ix.checked_sub(1).map(|i| &mensagens[i]);
-                    let hoje = dia(m.em, agora);
-                    let novo_dia = anterior.is_none_or(|a| dia(a.em, agora) != hoje);
+                    let novo_dia = anterior.is_none_or(|a| !no_mesmo_dia(a.em, m.em));
                     div()
                         .px(px(16.))
                         .pt(px(if anterior.is_some_and(|a| a.minha == m.minha) { 3. } else { 10. }))
                         .when(ix + 1 == mensagens.len(), |d| d.pb(px(12.)))
-                        .when(novo_dia, |d| d.child(pilula_do_dia(hoje, tema)))
+                        .when(novo_dia, |d| d.child(pilula_do_dia(dia(m.em, agora), tema)))
                         .child(bolha(ix, m, tema))
                         .into_any_element()
                 })

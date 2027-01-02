@@ -171,7 +171,7 @@ Cena 'conversa' "$raiz\dados-nativo" { [Olho]::Clica($x, $y + 30); Start-Sleep -
 Cena 'conversa-grupo-rolada' "$raiz\dados-nativo" { [Olho]::Clica($x, $y + 270); Start-Sleep -Milliseconds 600; [Olho]::Aponta($j[2] - 200, $y + 200); [Olho]::Roda(20); [Olho]::Aponta($x, $y + 200); [Olho]::Roda(-15); Start-Sleep -Milliseconds 600 }
 # C1 no tema escuro do Windows.
 $temas = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
-New-Item -Force $temas -ErrorAction SilentlyContinue | Out-Null
+if (-not (Test-Path $temas)) { New-Item -Force $temas | Out-Null }
 Set-ItemProperty $temas AppsUseLightTheme 0 -Type DWord
 try { Cena 'escuro' "$raiz\dados-nativo" { [Olho]::Clica($x, $y + 270); Start-Sleep -Milliseconds 900 } } finally { Set-ItemProperty $temas AppsUseLightTheme 1 -Type DWord }
 

@@ -8,6 +8,7 @@ mod dominio;
 mod fases;
 mod modelo;
 mod pecas;
+mod prova;
 mod telas;
 mod tema;
 
