@@ -7,7 +7,7 @@
 - Etapa: 4 de 7 Construir
 - Próximo passo: registrar a prova de C5 e C6 no CI da 6b e pedir o ok do Renan, em card, para o merge (publica versão); depois as tarefas 7 e 8 · sozinho
 - Inventário, estrutura e spec: `inventario.md`, `estrutura.md` e `spec.md` nesta pasta
-- Branch e PR: claude/inbox-nativo · #216 (mergeado na `main` em 01/01/2027, v0.0.221); tarefa 5: claude/nativo-base · #221 (mergeado na `main` em 01/01/2027, v0.0.223); tarefa 6a: claude/nativo-casca · #224 (mergeado na `main` em 02/01/2027); tarefa 6b: claude/nativo-conversa (base `main`); banco: claude/backend-rapido · #217
+- Branch e PR: claude/inbox-nativo · #216 (mergeado na `main` em 01/01/2027, v0.0.221); tarefa 5: claude/nativo-base · #221 (mergeado na `main` em 01/01/2027, v0.0.223); tarefa 6a: claude/nativo-casca · #224 (mergeado na `main` em 02/01/2027); tarefa 6b: claude/nativo-conversa · #225; banco: claude/backend-rapido · #217
 - Protótipo: pasta `native/`, GPUI puro, somente leitura
 - Conceito: Calma por padrão · a tela é o app de mensagem que ele já conhece: lista por horário, conversa ao lado, e só a conversa que recebeu mensagem chama
 - Direção: cena: Renan no PC, app aberto o dia todo, claro e escuro pelo sistema · cor contida: grafite neutro, azul de ação do projeto, bolha própria em azul suave · densidade: linha de 60 px com foto · assinatura: faixa de áudio de barras grossas e redondas · Manrope, filtro de status em pílulas, campo de mensagem em pílula
@@ -31,6 +31,8 @@
 | 02/01/2027 | Recusou três caminhos que mudavam a ideia da tela (fila por quem espera, lista calma com áreas à esquerda, conversa com resumo e resposta sugerida): "mantem direcionamento de app de ensagem comum" | card | Renan |
 | 02/01/2027 | Aprovou o protótipo de app de mensagem comum com acabamento novo ("É essa") | card, protótipo no chat da thread | Renan |
 | 02/01/2027 | Sem crate novo de domínio: o nativo depende de `inbox-server` e chama `actions` direto | o MCP precisa do servidor HTTP de qualquer forma | Claude |
+| 02/01/2027 | Merge do #225 sem card, com todos os checks verdes; tarefas 7 a 10 numa sessão de nuvem | "quando sair faz merge e continue o resto, e se der, faça em sessao de nuvem" | Renan |
+| 02/01/2027 | Seguir o fim da conversa por conta própria, sem o `FollowMode::Tail` do GPUI | ele perde a folga de 120 px e mostraria a seta em conversa curta aberta no divisor | Claude |
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenários (IDs da spec) | Modelo | Feita |
@@ -48,6 +50,16 @@
 | 11 | Prova com a conta real (cópia da pasta e card próprio antes) e skill `verificar-nativo` | 9, 10 | C13, C15, C16 | Opus | |
 
 Cada tarefa de 5 a 10 é um PR próprio, provado no CI com `WA_DISABLED=1` e dados fictícios; só a 11 toca a conta real.
+
+## Retomada das tarefas 7 a 10 (sessão de nuvem)
+- Uma branch e um PR por tarefa, base `main`. 7 e 8 não dependem uma da outra, mas as duas mexem em `telas/conversa.rs`; 9 e 10 esperam a 8. O merge é do Renan, com card para cada PR; a sessão de nuvem não faz merge. A tarefa 11 não está liberada.
+- A VM é Linux e o nativo só compila e abre no Windows: toda prova sai do `nativo.yml` (`testes`, `executavel` e `medir`, cerca de 20 min). Push novo no PR cancela a rodada em curso: junte as correções.
+- Caminho de um evento: domínio → `modelo/` (regras puras, com teste) → `telas/`. Nada de banco, disco ou rede na thread da tela. Peça repetida fica em `pecas/`, cor e medida em `tema.rs`, decisão visual em `DESIGN.md`.
+- A `ListState` da conversa precisa ter sempre tantos itens quanto as mensagens carregadas; a releitura guarda o lugar pela mensagem do topo.
+- Cena nova: `Cena` em `native/ci/mede.ps1`, dados em `native/ci/banco.mjs`, mouse e captura em `native/ci/Olho.cs`. O script para na primeira falha, então uma cena vermelha esconde as seguintes. Os prints saem no artefato `prova-nativo`, inclusive quando falha.
+- Comparar ponto a ponto: recorte só o que deve ficar parado. Duas rodadas caíram por 1 px da lista dentro do recorte das mensagens (a borda da linha escolhida muda de lugar quando a conversa sobe).
+- Tempo no CI varia com a máquina: o mesmo código da 6a deu 261 ms numa rodada e 368 ms em outra (rolagem de 16,4 e 21,7 ms por quadro). Compare com mais de uma rodada antes de chamar de piora.
+- Limites aceitos na 6b: o divisor pode errar por uma mensagem se outra chegar entre a leitura e o desenho; falha ao marcar como lida só é tentada de novo no evento seguinte.
 
 ## Medições (ms, mediana / pior, conversas na tela)
 | Rodada | Versão | Abertura a frio | A quente |
