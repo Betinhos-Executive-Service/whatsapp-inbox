@@ -1,19 +1,19 @@
 # Inbox nativo (sem WebView)
 
-- Objetivo: descobrir, com medição, se um Inbox sem WebView abre do zero com as conversas na tela em até 1,3 s; deixar banco e backend mais rápidos
-- Pronto quando: o CI mostra mediana e pior caso do protótipo ao lado do app publicado, na mesma máquina e com 600 conversas fictícias, com fotos da lista e de uma conversa com acentos e emoji; depois, conferência no PC do Renan com o ok dele. Acima de 1,3 s: "não atingiu" e onde o tempo foi
-- Fora do escopo: conectar ao WhatsApp, enviar mensagem, telas definitivas, PR #215, publicar versão, RenanDock
+- Objetivo: um plano aprovado do Inbox nativo, com a estrutura nova do código, a UI repensada e a spec da 1ª fatia (contrato anterior, da medição, cumprido em 01/01/2027)
+- Pronto quando: o Renan viu a UI nova num protótipo e escolheu a direção; a estrutura do código e a spec da 1ª fatia estão no repositório; ele deu o Go num card
+- Fora do escopo: construir (depois do Go), conectar ao WhatsApp real, publicar versão, mexer no app atual, as outras fatias (grupos, chamadas, IA, configurações)
 - Nível: 2 (reescrita de interface, decisão de tecnologia)
 - Etapa: 3 de 7 Spec e plano
-- Próximo passo: card do contrato novo (plano: estrutura do código, UI repensada, spec da 1ª fatia) · com o Renan
-- Inventário: `inventario.md` nesta pasta
+- Próximo passo: card do Go · com o Renan. Com o Go, a construção começa pela tarefa 5, em thread nova
+- Inventário, estrutura e spec: `inventario.md`, `estrutura.md` e `spec.md` nesta pasta
 - Branch e PR: claude/inbox-nativo · #216; banco: claude/backend-rapido · #217
 - Protótipo: pasta `native/`, GPUI puro, somente leitura
-- Conceito: conceito da tela atual
-- Direção: sistema denso, tokens de `ui/design-tokens.css`, linha de 60 px
+- Conceito: Calma por padrão · a tela é o app de mensagem que ele já conhece: lista por horário, conversa ao lado, e só a conversa que recebeu mensagem chama
+- Direção: cena: Renan no PC, app aberto o dia todo, claro e escuro pelo sistema · cor contida: grafite neutro, azul de ação do projeto, bolha própria em azul suave · densidade: linha de 60 px com foto · assinatura: faixa de áudio de barras grossas e redondas · Manrope, filtro de status em pílulas, campo de mensagem em pílula
 - Go: pendente
 - PROD: ainda não
-- Atualizado: 02/01/2027 00:30
+- Atualizado: 02/01/2027 01:05
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -27,6 +27,10 @@
 | 01/01/2027 | "Resolve, planejar": refazer o app por partes | nativo 235 ms contra 1.138 ms do instalado, no PC dele | Renan |
 | 01/01/2027 | O plano inclui repensar a estrutura do código e a UI, não só portar as telas | "ja vamos entao repensar a estrutura do codigo e a UI" | Renan |
 | 02/01/2027 | Um único dono da pasta de dados por vez, com trava de arquivo; o nativo chama o domínio no mesmo processo, sem HTTP (proposta, vale com o Go) | dois apps na mesma sessão derrubam a conexão um do outro | Claude |
+| 02/01/2027 | Contrato do plano confirmado; incômodo da UI atual: "visual datado" | card | Renan |
+| 02/01/2027 | Recusou três caminhos que mudavam a ideia da tela (fila por quem espera, lista calma com áreas à esquerda, conversa com resumo e resposta sugerida): "mantem direcionamento de app de ensagem comum" | card | Renan |
+| 02/01/2027 | Aprovou o protótipo de app de mensagem comum com acabamento novo ("É essa") | card, protótipo no chat da thread | Renan |
+| 02/01/2027 | Sem crate novo de domínio: o nativo depende de `inbox-server` e chama `actions` direto | o MCP precisa do servidor HTTP de qualquer forma | Claude |
 
 ## Tarefas e provas
 | # | Tarefa | Depende de | Cenários (IDs da spec) | Modelo | Feita |
@@ -35,6 +39,15 @@
 | 2 | Medir no CI ao lado do publicado | 1 | | Opus | sim (35ff70a) |
 | 3 | Medir e otimizar banco e backend, em PR próprio | | | Opus | sim, #217 na v0.0.218 |
 | 4 | Conferir no PC do Renan, com ok | 2 | | Opus | sim, na mesma régua (b2d2325); falta a 1ª abertura depois de ligar o PC |
+| 5 | Base: trava de pasta nos dois apps, regras de `routes.rs` para `actions`, eventos tipados, nativo sobe o domínio no mesmo processo | | C2, C16 | Opus | |
+| 6 | Casca: `tema.rs`, `modelo/`, lista e conversa no acabamento aprovado, ao vivo (skill `design-ui`) | 5 | C1, C3, C4, C5, C6, C8 | Sonnet | |
+| 7 | Tipos de mensagem da fatia: foto, documento, linha-resumo (`design-ui`) | 6 | C7 | Sonnet | |
+| 8 | Campo de texto: enviar, envio otimista, reenviar, rascunho (`design-ui`); decide GPUI ou plano B | 6 | C9, C10, C11 | Opus | |
+| 9 | Áudio: tocar e gravar em Ogg/Opus (`design-ui` na faixa e no gravador) | 8 | C12, C13 | Opus | |
+| 10 | Anexos: escolher, arrastar, colar, bandeja, álbum (`design-ui`) | 8 | C14, C15 | Sonnet | |
+| 11 | Prova com a conta real (cópia da pasta e card próprio antes) e skill `verificar-nativo` | 9, 10 | C13, C15, C16 | Opus | |
+
+Cada tarefa de 5 a 10 é um PR próprio, provado no CI com `WA_DISABLED=1` e dados fictícios; só a 11 toca a conta real.
 
 ## Medições (ms, mediana / pior, conversas na tela)
 | Rodada | Versão | Abertura a frio | A quente |
