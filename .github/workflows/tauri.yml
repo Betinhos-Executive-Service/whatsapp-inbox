@@ -19,7 +19,7 @@ concurrency:
 env:
   WA_DISABLED: "1"
   ELECTRON_VERSION: "0.0.169"
-  # Perfil release mais leve só no CI de PR: sem LTO "fat", 16 codegen-units e opt-level 1.
+  # Perfil release mais leve só no CI de PR: sem LTO, 16 codegen-units e opt-level 1.
   # Continua sem debug-assertions e com panic = "abort" e strip, como o Cargo.toml: o app se
   # comporta igual nas provas, só compila em menos da metade do tempo. O instalador publicado
   # sai do release.yml, que não define estas variáveis e usa o [profile.release] inteiro.
