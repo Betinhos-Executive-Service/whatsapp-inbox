@@ -4,14 +4,14 @@
 - Pronto quando: o Renan viu a UI nova num protótipo e escolheu a direção; a estrutura do código e a spec da 1ª fatia estão no repositório; ele deu o Go num card
 - Fora do escopo: construir (depois do Go), conectar ao WhatsApp real, publicar versão, mexer no app atual, as outras fatias (grupos, chamadas, IA, configurações)
 - Nível: 2 (reescrita de interface, decisão de tecnologia)
-- Etapa: 3 de 7 Spec e plano
-- Próximo passo: card do Go · com o Renan. Com o Go, a construção começa pela tarefa 5, em thread nova
+- Etapa: 4 de 7 Construir
+- Próximo passo: tarefa 5 (base), em thread nova, a partir desta branch · sozinho
 - Inventário, estrutura e spec: `inventario.md`, `estrutura.md` e `spec.md` nesta pasta
 - Branch e PR: claude/inbox-nativo · #216; banco: claude/backend-rapido · #217
 - Protótipo: pasta `native/`, GPUI puro, somente leitura
 - Conceito: Calma por padrão · a tela é o app de mensagem que ele já conhece: lista por horário, conversa ao lado, e só a conversa que recebeu mensagem chama
 - Direção: cena: Renan no PC, app aberto o dia todo, claro e escuro pelo sistema · cor contida: grafite neutro, azul de ação do projeto, bolha própria em azul suave · densidade: linha de 60 px com foto · assinatura: faixa de áudio de barras grossas e redondas · Manrope, filtro de status em pílulas, campo de mensagem em pílula
-- Go: pendente
+- Go: 02/01/2027, Renan, em card: tarefas 5 a 10 (dados fictícios, cada merge com ok). A tarefa 11 (conta real) não está liberada: card próprio antes
 - PROD: ainda não
 - Atualizado: 02/01/2027 01:05
 
