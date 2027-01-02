@@ -1,0 +1,73 @@
+# Protótipo nativo (pasta native/): testes, executável otimizado e tempo de abertura ao lado do app publicado.
+name: nativo
+on:
+  pull_request:
+    paths: ["native/**", ".github/workflows/nativo.yml"]
+  workflow_dispatch:
+concurrency:
+  group: nativo-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  testes:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          shared-key: nativo-testes
+          cache-on-failure: true
+      - run: cargo test --locked
+        working-directory: native
+  executavel:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+          shared-key: nativo-release
+          cache-on-failure: true
+      - run: cargo build --release --locked
+        working-directory: native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inbox-nativo-windows
+          path: native/target/release/inbox-nativo.exe
+          retention-days: 7
+  medir:
+    needs: executavel
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: inbox-nativo-windows
+          path: nativo-exe
+      - name: Medir ao lado do publicado
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download -R "${{ github.repository }}" -p 'WhatsApp-Inbox-Setup-*.exe' -D "$env:RUNNER_TEMP\publicada"
+          $publicado = (Get-ChildItem "$env:RUNNER_TEMP\publicada\*.exe" | Select-Object -First 1).FullName
+          # A última versão antes da abertura rápida (v0.0.217) é o ponto de partida da comparação.
+          gh release download v0.0.216 -R "${{ github.repository }}" -p 'WhatsApp-Inbox-Setup-*.exe' -D "$env:RUNNER_TEMP\anterior"
+          $anterior = (Get-ChildItem "$env:RUNNER_TEMP\anterior\*.exe" | Select-Object -First 1).FullName
+          ./native/ci/mede.ps1 -Publicado $publicado -Nativo "$PWD\nativo-exe\inbox-nativo.exe" -Anterior $anterior
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: prova-nativo
+          path: prova/
+          retention-days: 7
