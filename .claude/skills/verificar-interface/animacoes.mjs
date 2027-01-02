@@ -10,6 +10,9 @@
 // Durações e curvas vêm de ui/motion.ts (MOTION e STAGGER): o roteiro não tem tempo de animação próprio.
 // ESTILO=classico|minimal|glass: estilo visual da passada (padrão classico). O Clássico roda todas as cenas;
 // Minimalista e Vidro rodam só as principais (`principal: true`). A preferência volta ao valor de antes no fim.
+// FATIA=movimento|reduzido: roda só parte da passada (sem ela, tudo). "movimento" são as cenas com animações ligadas;
+// "reduzido", as de "Reduzir animações". As duas juntas são a passada inteira: o CI roda cada uma num job.
+// Cada servidor atende uma passada por vez (o estilo fica gravado nele): em paralelo, só com um servidor para cada.
 // SEM_VIDEO=1 não grava (a gravação pesa: para medir quadros com folga, rode também sem ela).
 // QUADROS=relatar: o tempo de quadro é só relatado, sem reprovar (máquina do CI, sem placa de vídeo, não
 // serve de régua de fluidez); as conferências de comportamento continuam valendo.
@@ -50,7 +53,12 @@ const chosen = STYLES[process.env.ESTILO || "classico"];
 if (!chosen) throw new Error(`ESTILO inválido: ${process.env.ESTILO}. Use ${Object.keys(STYLES).join(", ")}.`);
 const [uiStyle, styleName] = chosen;
 const full = uiStyle === "classic";
-const passName = `estilo ${styleName} (${full ? "todas as cenas" : "cenas principais"})`;
+const fatia = process.env.FATIA || "tudo";
+const FATIAS = { tudo: "", movimento: ", só com movimento", reduzido: ", só com animações reduzidas" };
+if (!Object.hasOwn(FATIAS, fatia)) throw new Error(`FATIA inválida: ${fatia}. Use movimento ou reduzido.`);
+const comMovimento = fatia !== "reduzido";
+const comReduzido = fatia !== "movimento";
+const passName = `estilo ${styleName} (${full ? "todas as cenas" : "cenas principais"}${FATIAS[fatia]})`;
 
 // A preferência de estilo é do servidor: grava a da passada e devolve a anterior no fim, mesmo se o roteiro quebrar.
 async function api(path, body) {
@@ -501,8 +509,9 @@ async function recompoe(p) {
 
 // `info: true`: os quadros são só relatados (montar uma conversa longa custa um quadro maior e não é animação).
 // `principal: true`: roda também nos estilos Minimalista e Vidro.
+// Sem página (`p`), a cena é de uma parte que esta passada não roda (FATIA).
 async function scene(p, name, fn, { info = false, principal = false } = {}) {
-  if (!full && !principal) return;
+  if (!p || (!full && !principal)) return;
   const checks = [];
   const check = (ok, text, extra, prazo = false) => { checks.push({ ok: !!ok, text, ...(extra === undefined ? {} : { extra }), ...(prazo ? { prazo } : {}) }); if (!ok) failed++; };
   // `check.aoSair(fn)`: o que a cena muda (rota, tamanho da janela, estilo) volta no fim, mesmo se ela quebrar.
@@ -666,9 +675,11 @@ const swallowToast = (p) => p.evaluate(() => document.querySelectorAll(".toast")
 const exitScene = (nome, fn, options) => scene(p, `8 saídas animadas · ${nome}`, fn, options);
 
 // ---------- conversa e lista, com animações ligadas ----------
-let p = await open("animacoes");
-let jid = await openChat(p, "Mariana");
-await esperaFicha(p, "bubble");
+// Com FATIA=reduzido esta parte não abre página: as cenas daqui são puladas, mas as funções que elas definem
+// continuam valendo para as cenas reduzidas do fim. Preparo solto entre cenas fica sempre dentro de `if (p)`.
+let p = comMovimento ? await open("animacoes") : null;
+let jid = p && await openChat(p, "Mariana");
+if (p) await esperaFicha(p, "bubble");
 
 // No Minimalista todas as mensagens ficam à esquerda, as minhas também.
 const meuLado = uiStyle === "minimal" ? "esquerda" : "direita";
@@ -1141,7 +1152,7 @@ await scene(p, "11 abas: o destaque desliza (lista e Configurações)", async (c
 }, { principal: true });
 
 // Abrir a conversa fica fora da medida (é a cena 4): aqui os quadros são só do visualizador.
-await openWithMedia(p, "Carlos");
+if (p) await openWithMedia(p, "Carlos");
 await scene(p, "7 abrir e fechar imagem", async (check) => {
   await p.evaluate(() => window.__mark("abrir a imagem"));
   const seen = [];
@@ -1239,9 +1250,11 @@ await scene(p, "7 abrir e fechar imagem", async (check) => {
 }, { principal: true });
 
 // Cenário 8: modais, painéis, menus, seletor de emoji e avisos saem animados, sem clique nem tecla durante a saída.
-await p.locator(".chat-item", { hasText: "Carlos" }).first().click();
-await p.waitForSelector(".message-row");
-await esperaFicha(p, "bubble");
+if (p) {
+  await p.locator(".chat-item", { hasText: "Carlos" }).first().click();
+  await p.waitForSelector(".message-row");
+  await esperaFicha(p, "bubble");
+}
 const chatStill = chatOpen(p);
 
 await exitScene("Configurações", async (check) => {
@@ -1867,9 +1880,11 @@ async function medeFresta(p) {
   return { ...pico, ...diferentes };
 }
 
-await p.setViewportSize({ width: 1280, height: 800 });
-await irPara(p, "Carlos");
-await esperaFicha(p, "bubble", 8);
+if (p) {
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await irPara(p, "Carlos");
+  await esperaFicha(p, "bubble", 8);
+}
 await scene(p, "13 modais e painéis: entrada, cascata e interrupção", async (check) => {
   const fechar = async (alvo) => {
     if (alvo.fecha === "Escape") await p.keyboard.press("Escape");
@@ -2353,11 +2368,13 @@ await scene(p, "14 avisos: pilha", async (check) => {
 // Só animam na troca feita com a tela aberta; nada aqui pode rodar ao abrir a conversa ou a tela.
 const update = (p, m) => p.evaluate((m) => window.dispatchEvent(new CustomEvent("inbox:update", { detail: m })), m);
 const script = (list) => list.filter((x) => !x.css);
-await p.route("**/star", (r) => r.fulfill({ json: { message: null, synced: true } }));
-await p.locator(".chat-item", { hasText: "Mariana" }).first().click();
-await p.waitForSelector(".message-row");
-await esperaFicha(p, "bubble", 8);
-jid = (await p.evaluate(() => fetch("/api/chats").then((x) => x.json()))).find((c) => c.name.startsWith("Mariana")).jid;
+if (p) {
+  await p.route("**/star", (r) => r.fulfill({ json: { message: null, synced: true } }));
+  await p.locator(".chat-item", { hasText: "Mariana" }).first().click();
+  await p.waitForSelector(".message-row");
+  await esperaFicha(p, "bubble", 8);
+  jid = (await p.evaluate(() => fetch("/api/chats").then((x) => x.json()))).find((c) => c.name.startsWith("Mariana")).jid;
+}
 
 const ENVIAR = ".composer button[type=submit]";
 
@@ -2793,7 +2810,7 @@ await scene(p, "15b faixa de chamada", async (check) => {
 }, { principal: true, info: true });
 
 // ---------- prints do meio do movimento (PRINTS=1) ----------
-if (process.env.PRINTS) {
+if (p && process.env.PRINTS) {
   mkdirSync(`${out}/prints`, { recursive: true });
   // Para todas as animações no instante `ms` do movimento, tira o print e solta.
   const freeze = async (name, ms, wait = 40) => {
@@ -2854,8 +2871,11 @@ if (process.env.PRINTS) {
   await esperaFicha(p, "exit");
 }
 
-const errors = [...p.errors];
-await close(p);
+const errors = [];
+if (p) {
+  errors.push(...p.errors);
+  await close(p);
+}
 
 // ---------- "Reduzir animações": nada pode rodar ----------
 /** Sai sem `data-closing` nem animação (vale sempre) e em até 100 ms (só relatado com LENTO). */
@@ -2863,7 +2883,7 @@ const naHora = (check, nome, out) => {
   check(out.gone !== null && out.anims === 0 && !out.closing, nome, out);
   noPrazo(check, out.gone !== null && out.gone <= 100, `${nome} (até 100 ms)`, out.gone);
 };
-for (const how of ["sistema", "app"]) {
+for (const how of comReduzido ? ["sistema", "app"] : []) {
   p = await open(how === "sistema" ? "reduzido" : "reduzido-app", { reduced: how === "sistema", appReduced: how === "app" });
   p.reduced = true;
   if (how === "app") await p.evaluate(() => { document.documentElement.dataset.motion = "reduced"; });
@@ -3059,6 +3079,7 @@ for (const how of ["sistema", "app"]) {
   await close(p);
 }
 
+if (!results.length) { failed++; results.push({ cena: "passada", erro: "nenhuma cena rodou", conferencias: [] }); console.log("FALHOU: nenhuma cena rodou."); }
 results.push({ cena: "console", conferencias: [{ ok: errors.length === 0, text: "sem erros no console", extra: errors }] });
 if (errors.length) { failed++; console.log(`FALHOU console · ${errors.join(" | ")}`); }
 await restoreStyle();
