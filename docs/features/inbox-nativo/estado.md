@@ -5,15 +5,15 @@
 - Fora do escopo: construir (depois do Go), conectar ao WhatsApp real, publicar versão, mexer no app atual, as outras fatias (grupos, chamadas, IA, configurações)
 - Nível: 2 (reescrita de interface, decisão de tecnologia)
 - Etapa: 4 de 7 Construir
-- Próximo passo: ok do Renan, em card, para o merge da tarefa 5 (#221, base `main`: o merge publica versão); depois a tarefa 6 (casca), em PR próprio · sozinho
+- Próximo passo: provar a fatia 6a (lista ao vivo) no CI e pedir o ok do merge em card; em paralelo, a 6b (conversa ao vivo: C5 e C6) · sozinho
 - Inventário, estrutura e spec: `inventario.md`, `estrutura.md` e `spec.md` nesta pasta
-- Branch e PR: claude/inbox-nativo · #216 (mergeado na `main` em 01/01/2027, v0.0.221); tarefa 5: claude/nativo-base · #221 (base `main`); banco: claude/backend-rapido · #217
+- Branch e PR: claude/inbox-nativo · #216 (mergeado na `main` em 01/01/2027, v0.0.221); tarefa 5: claude/nativo-base · #221 (mergeado na `main` em 01/01/2027, v0.0.223); tarefa 6a: claude/nativo-casca (base `main`); banco: claude/backend-rapido · #217
 - Protótipo: pasta `native/`, GPUI puro, somente leitura
 - Conceito: Calma por padrão · a tela é o app de mensagem que ele já conhece: lista por horário, conversa ao lado, e só a conversa que recebeu mensagem chama
 - Direção: cena: Renan no PC, app aberto o dia todo, claro e escuro pelo sistema · cor contida: grafite neutro, azul de ação do projeto, bolha própria em azul suave · densidade: linha de 60 px com foto · assinatura: faixa de áudio de barras grossas e redondas · Manrope, filtro de status em pílulas, campo de mensagem em pílula
 - Go: 02/01/2027, Renan, em card: tarefas 5 a 10 (dados fictícios, cada merge com ok). A tarefa 11 (conta real) não está liberada: card próprio antes
 - PROD: ainda não
-- Atualizado: 01/01/2027 22:30
+- Atualizado: 01/01/2027 23:50
 
 ## Decisões
 | Data | Decisão | Por quê | Quem decidiu |
@@ -39,8 +39,8 @@
 | 2 | Medir no CI ao lado do publicado | 1 | | Opus | sim (35ff70a) |
 | 3 | Medir e otimizar banco e backend, em PR próprio | | | Opus | sim, #217 na v0.0.218 |
 | 4 | Conferir no PC do Renan, com ok | 2 | | Opus | sim, na mesma régua (b2d2325); falta a 1ª abertura depois de ligar o PC |
-| 5 | Base: trava de pasta nos dois apps, regras de `routes.rs` para `actions`, eventos tipados, nativo sobe o domínio no mesmo processo | | C2, C16 | Opus | sim, #221 com CI verde em fa1de8e (C2 provado nos dois apps; abertura do nativo a frio 347 ms de mediana, com o domínio junto); espera o ok do merge |
-| 6 | Casca: `tema.rs`, `modelo/`, lista e conversa no acabamento aprovado, ao vivo (skill `design-ui`) | 5 | C1, C3, C4, C5, C6, C8 | Sonnet | |
+| 5 | Base: trava de pasta nos dois apps, regras de `routes.rs` para `actions`, eventos tipados, nativo sobe o domínio no mesmo processo | | C2, C16 | Opus | sim, #221 mergeado, 24 de 24 checks verdes em 092f052 (C2 provado nos dois apps; abertura do nativo a frio 347 ms de mediana, com o domínio junto) |
+| 6 | Casca: `tema.rs`, `modelo/`, lista e conversa no acabamento aprovado, ao vivo (skill `design-ui`) | 5 | C1, C3, C4, C5, C6, C8 | Sonnet | em andamento, em duas fatias: 6a lista ao vivo (C1, C3, C4, C8) e 6b conversa ao vivo (C5, C6) |
 | 7 | Tipos de mensagem da fatia: foto, documento, linha-resumo (`design-ui`) | 6 | C7 | Sonnet | |
 | 8 | Campo de texto: enviar, envio otimista, reenviar, rascunho (`design-ui`); decide GPUI ou plano B | 6 | C9, C10, C11 | Opus | |
 | 9 | Áudio: tocar e gravar em Ogg/Opus (`design-ui` na faixa e no gravador) | 8 | C12, C13 | Opus | |
@@ -92,6 +92,7 @@ Sete aberturas até a lista na tela: 1844 (primeira), 1094, 966, 1065, 1004, 151
 - Sem medição depois de reiniciar o PC nem de horas fechado.
 
 ## Pendências e fora de escopo
+- Tarefa 6: o protótipo usava um cinza abaixo de 4,5:1 na hora da mensagem; o nativo usa um tom mais escuro (claro) e mais claro (escuro). Botões do protótipo ainda sem função (nova conversa, busca na conversa, menu) ficam fora até terem o que fazer.
 - Tarefa 5: o nativo sobe o domínio com o WhatsApp desligado (`wa_disabled` fixo em `native/src/dominio.rs`); quem liga é a tarefa 11, com card próprio.
 - Tarefa 5: o app atual espera até 2 s pela pasta antes de avisar "O Inbox já está aberto", porque ao se reiniciar sozinho ele abre o novo antes de o antigo soltar a trava.
 - Tarefa 5: o #221 nasceu empilhado sobre o #216; com o #216 mergeado, a base passou para a `main` em 01/01/2027 e o `pr.yml` (testes de `tests/`) passou a rodar nele.

@@ -1,12 +1,15 @@
 //! Leitura do `inbox.db` do app atual, sempre em modo somente leitura.
+use crate::modelo::lista::{Status, normaliza, so_digitos};
 use anyhow::Result;
+use inbox_core::types::Chat;
 use inbox_core::schema::{CHAT_BASE_SELECT, MESSAGE_COLUMNS, NOT_LOCKED};
 use inbox_core::store::{decorate, person_name, query_rows, to_chat};
-use rusqlite::{Connection, ErrorCode, OpenFlags, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, params};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[derive(Default)]
 pub struct Conversa {
     pub jid: String,
     pub nome: String,
@@ -14,8 +17,14 @@ pub struct Conversa {
     pub em: i64,
     pub nao_lidas: i64,
     pub marcada_nao_lida: bool,
-    pub fixada: bool,
+    pub status: Status,
+    pub fixada_em: Option<i64>,
+    pub adiada_ate: Option<i64>,
     pub foto: Option<PathBuf>,
+    /// Nome em minúsculas e sem acento, para a busca.
+    pub procura: String,
+    /// Telefone só com dígitos, para a busca.
+    pub digitos: String,
 }
 
 pub struct Mensagem {
@@ -80,39 +89,56 @@ fn abre(pasta: &Path) -> Result<Connection, Falha> {
     Ok(conn)
 }
 
-/// Conversas da lista: trancadas e arquivadas ficam fora; fixadas primeiro, como no app atual.
+/// Trancadas e arquivadas ficam fora da lista, como no app atual.
+const NA_LISTA: &str = "c.last_at > 0 and c.archived = 0 and c.jid not in (select jid from locked_jids)";
+
+/// Todas as conversas da lista; quem ordena é o `modelo`.
 pub fn conversas(usuario: &Path, pasta: &Path) -> Result<Vec<Conversa>, Falha> {
     // O protótipo não tem a tela de senha; sem ela, não mostra dados de quem protegeu o app.
     if usuario.join("app-lock.json").exists() {
         return Err(Falha::ComSenha);
     }
     let conn = abre(pasta)?;
-    let fotos: HashMap<String, String> = conn
+    let mut fotos: HashMap<String, String> = conn
         .prepare("select jid, file from photos where file is not null")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    let dir_fotos = pasta.join("photos");
-    let mut stmt = conn.prepare(&format!(
-        "{CHAT_BASE_SELECT} where c.last_at > 0 and c.archived = 0 and c.jid not in (select jid from locked_jids)
-         order by c.pinned_at is null, c.pinned_at desc, c.last_at desc"
-    ))?;
+    let mut stmt = conn.prepare(&format!("{CHAT_BASE_SELECT} where {NA_LISTA}"))?;
     let linhas = stmt.query_map([], to_chat)?;
-    let mut saida = Vec::new();
-    for chat in linhas {
-        let c = chat?;
-        let texto = uma_linha(&c.last_text.unwrap_or_default().chars().take(200).collect::<String>());
-        saida.push(Conversa {
-            foto: fotos.get(&c.jid).map(|f| dir_fotos.join(f)),
-            resumo: if c.last_from_me && !texto.is_empty() { format!("Você: {texto}") } else { texto },
-            nome: uma_linha(&c.name),
-            jid: c.jid,
-            em: c.last_at,
-            nao_lidas: c.unread,
-            marcada_nao_lida: c.marked_unread,
-            fixada: c.pinned_at.is_some(),
-        });
+    linhas
+        .map(|chat| {
+            let chat = chat?;
+            let foto = fotos.remove(&chat.jid);
+            Ok(monta(pasta, chat, foto))
+        })
+        .collect()
+}
+
+/// Uma conversa só, para a mudança que não relê a lista; `None` se ela saiu da lista.
+pub fn conversa(pasta: &Path, jid: &str) -> Result<Option<Conversa>, Falha> {
+    let conn = abre(pasta)?;
+    let chat = conn.query_row(&format!("{CHAT_BASE_SELECT} where {NA_LISTA} and c.jid = ?"), [jid], to_chat).optional()?;
+    let foto = conn.query_row("select file from photos where jid = ? and file is not null", [jid], |r| r.get(0)).optional()?;
+    Ok(chat.map(|c| monta(pasta, c, foto)))
+}
+
+fn monta(pasta: &Path, c: Chat, foto: Option<String>) -> Conversa {
+    let texto = uma_linha(&c.last_text.unwrap_or_default().chars().take(200).collect::<String>());
+    let nome = uma_linha(&c.name);
+    Conversa {
+        foto: foto.map(|f| pasta.join("photos").join(f)),
+        resumo: if c.last_from_me && !texto.is_empty() { format!("Você: {texto}") } else { texto },
+        procura: normaliza(&nome),
+        nome,
+        digitos: so_digitos(c.phone.as_deref().unwrap_or_default()),
+        jid: c.jid,
+        em: c.last_at,
+        nao_lidas: c.unread,
+        marcada_nao_lida: c.marked_unread,
+        status: Status::do_banco(&c.status),
+        fixada_em: c.pinned_at,
+        adiada_ate: c.snoozed_until,
     }
-    Ok(saida)
 }
 
 pub const MENSAGENS: i64 = 200;
@@ -205,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn ordem_trancadas_e_arquivadas() {
+    fn trancadas_e_arquivadas_fora_da_lista() {
         let p = com_banco(
             "ordem",
             "insert into chats (jid, saved_name, last_at, last_text, last_from_me, archived, pinned_at) values
@@ -221,8 +247,14 @@ mod tests {
              insert into locked_chats (jid) values ('5@s.whatsapp.net');",
         );
         let lista = conversas(&p, &p).unwrap();
-        assert_eq!(lista.iter().map(|c| c.nome.as_str()).collect::<Vec<_>>(), ["Fixada", "Nova", "Antiga"]);
-        assert_eq!(lista[1].resumo, "Você: linha um linha dois");
+        let mut nomes: Vec<_> = lista.iter().map(|c| c.nome.as_str()).collect();
+        nomes.sort_unstable();
+        assert_eq!(nomes, ["Antiga", "Fixada", "Nova"]);
+        let uma = |jid| conversa(&p, jid).unwrap();
+        assert_eq!(uma("2@s.whatsapp.net").unwrap().resumo, "Você: linha um linha dois");
+        assert_eq!(uma("3@s.whatsapp.net").unwrap().fixada_em, Some(1));
+        assert!(uma("4@s.whatsapp.net").is_none(), "arquivada");
+        assert!(uma("5@s.whatsapp.net").is_none(), "trancada");
         let textos = |jid| mensagens(&p, jid).unwrap().into_iter().map(|m| m.texto).collect::<Vec<_>>();
         assert_eq!(textos("1@s.whatsapp.net"), ["primeira", "segunda"]);
         assert!(textos("5@s.whatsapp.net").is_empty());

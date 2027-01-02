@@ -31,6 +31,15 @@ public class Olho {
   public static void Aponta(int x, int y) { SetCursorPos(x, y); }
   public static void Roda(int cliques) { for (int i = 0; i < Math.Abs(cliques); i++) { mouse_event(0x800, 0, 0, cliques < 0 ? -120 : 120, IntPtr.Zero); Thread.Sleep(15); } }
 
+  // Recorte da tela agora, e quantos pontos mudaram entre dois recortes do mesmo tamanho.
+  public static int[] Recorte(int x, int y, int w, int h) {
+    IntPtr tela = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(tela), bits;
+    SelectObject(mem, CreateDIBSection(tela, new[] { 40, w, -h, 1 | (32 << 16), 0, 0, 0, 0, 0, 0 }, 0, out bits, IntPtr.Zero, 0));
+    BitBlt(mem, 0, 0, w, h, tela, x, y, 0x00CC0020);
+    var cru = new int[w * h]; Marshal.Copy(bits, cru, 0, cru.Length); return cru;
+  }
+  public static int Diferentes(int[] a, int[] b) { int n = 0; for (int i = 0; i < a.Length; i++) if (((a[i] ^ b[i]) & 0xffffff) != 0) n++; return n; }
+
   const int Passo = 2;
   readonly int pid, larg, alt, c, l;
   readonly long inicio;

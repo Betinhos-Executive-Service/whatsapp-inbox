@@ -166,9 +166,58 @@ function Cena($nome, $dados, [scriptblock] $faz) {
 $env:NATIVO_PROVA_ROLAGEM = '1'
 Cena 'rolagem' "$raiz\dados-nativo" { EsperaArquivo $env:NATIVO_LOG 'fim' 60; Get-Content $env:NATIVO_LOG | Where-Object { $_ -like 'rolagem*' } | Tee-Object -Append prova\tempos.md }
 Remove-Item Env:NATIVO_PROVA_ROLAGEM
-$j = $olho.Janela; $x = $j[0] + 200; $y = $j[1] + 32 + 56
+$j = $olho.Janela; $x = $j[0] + 200; $y = $j[1] + 32 + 120
 Cena 'conversa' "$raiz\dados-nativo" { [Olho]::Clica($x, $y + 30); Start-Sleep -Milliseconds 900 }
 Cena 'conversa-grupo-rolada' "$raiz\dados-nativo" { [Olho]::Clica($x, $y + 270); Start-Sleep -Milliseconds 600; [Olho]::Aponta($j[2] - 200, $y + 200); [Olho]::Roda(20); [Olho]::Aponta($x, $y + 200); [Olho]::Roda(-15); Start-Sleep -Milliseconds 600 }
+# C1 no tema escuro do Windows.
+$temas = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+New-Item -Force $temas -ErrorAction SilentlyContinue | Out-Null
+Set-ItemProperty $temas AppsUseLightTheme 0 -Type DWord
+try { Cena 'escuro' "$raiz\dados-nativo" { [Olho]::Clica($x, $y + 270); Start-Sleep -Milliseconds 900 } } finally { Set-ItemProperty $temas AppsUseLightTheme 1 -Type DWord }
+
+# C8: busca por nome sem acento e por telefone, busca sem resultado e filtro de status.
+function Busca($texto) { [Olho]::Clica($j[0] + 150, $y - 61); Start-Sleep -Milliseconds 200; [System.Windows.Forms.SendKeys]::SendWait($texto); Start-Sleep -Milliseconds 500 }
+Cena 'busca-nome' "$raiz\dados-nativo" { Busca 'assuncao'; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 900 }
+Cena 'busca-telefone' "$raiz\dados-nativo" { Busca '00-0123' }
+Cena 'busca-sem-resultado' "$raiz\dados-nativo" { Busca 'zzz' }
+Cena 'aguardando' "$raiz\dados-nativo" { [Olho]::Clica($j[0] + 160, $y - 25); Start-Sleep -Milliseconds 500 }
+
+# C3 e C4: a mensagem entra pelo domínio, como a conexão do WhatsApp entregaria, e só a linha dela se mexe.
+Copy-Item -Recurse $base "$raiz\dados-mensagem"; Aponta-Contas "$raiz\dados-mensagem"
+$env:NATIVO_PROVA_MENSAGEM = "$raiz\pedido.txt"
+$laLista = $j[0] + 10
+function Chega($c) {
+  [IO.File]::WriteAllText($env:NATIVO_PROVA_MENSAGEM, ('55110000{0:d5}@s.whatsapp.net' -f $c))
+  EsperaArquivo $env:NATIVO_LOG 'mensagem recebida 1: ok' 30
+  Start-Sleep -Milliseconds 800
+}
+function Iguais($oque, $antes, $depois) {
+  $n = [Olho]::Diferentes($antes, $depois)
+  if ($n -ne 0) { throw "$oque`: $n pontos mudaram na tela." }
+}
+Cena 'mensagem-depois' "$raiz\dados-mensagem" {
+  EsperaArquivo $env:NATIVO_LOG 'domínio no ar' 60
+  [Olho]::Aponta(2, 2); Start-Sleep -Milliseconds 500
+  Foto 'mensagem-antes'
+  # A conversa 7 é a sexta linha; a primeira é fixada, então ela sobe para a segunda.
+  $acima = [Olho]::Recorte($laLista, $y + 60, 330, 240); $abaixo = [Olho]::Recorte($laLista, $y + 360, 330, 150); $fixada = [Olho]::Recorte($laLista, $y, 330, 60)
+  Chega 7
+  Iguais 'C3, conversa fixada' $fixada ([Olho]::Recorte($laLista, $y, 330, 60))
+  Iguais 'C3, conversas que desceram uma linha' $acima ([Olho]::Recorte($laLista, $y + 120, 330, 240))
+  Iguais 'C3, conversas abaixo' $abaixo ([Olho]::Recorte($laLista, $y + 360, 330, 150))
+}
+Cena 'mensagem-rolada' "$raiz\dados-mensagem" {
+  EsperaArquivo $env:NATIVO_LOG 'domínio no ar' 60
+  $topo = [Olho]::Recorte($laLista, $y, 330, 500)
+  [Olho]::Aponta($x, $y + 200); [Olho]::Roda(-10); [Olho]::Aponta(2, 2); Start-Sleep -Milliseconds 800
+  $antes = [Olho]::Recorte($laLista, $y, 330, 500)
+  if ([Olho]::Diferentes($topo, $antes) -eq 0) { throw 'C4: a lista não rolou.' }
+  Chega 401
+  Iguais 'C4, lista rolada' $antes ([Olho]::Recorte($laLista, $y, 330, 500))
+}
+Remove-Item Env:NATIVO_PROVA_MENSAGEM
+'C3: a mensagem numa conversa de baixo levou só a linha dela para o topo; as outras ficaram iguais, ponto a ponto. C4: com a lista rolada, nenhum ponto da lista mudou quando chegou mensagem em outra conversa.' | Tee-Object -Append prova\tempos.md
+
 Cena 'vazio' "$raiz\dados-vazio" {}
 New-Item -ItemType Directory -Force "$raiz\dados-ausente" | Out-Null
 Cena 'ausente' "$raiz\dados-ausente" {}
@@ -179,7 +228,7 @@ Start-Sleep -Seconds 2
 Cena 'ocupado' "$raiz\dados-ocupado" {}
 taskkill /PID $dono.Id /T /F | Out-Null
 
-# C2, um Inbox por pasta: o primeiro sobe o domínio e fixa a segunda conversa por ele; o segundo só avisa.
+# C2, um Inbox por pasta: o primeiro sobe o domínio e fixa uma conversa por ele; o segundo só avisa.
 Copy-Item -Recurse $base "$raiz\dados-trava"; Aponta-Contas "$raiz\dados-trava"
 $env:INBOX_USER_DATA = "$raiz\dados-trava"
 $env:NATIVO_PROVA_DOMINIO = '1'
