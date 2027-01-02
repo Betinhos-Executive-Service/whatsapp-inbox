@@ -227,8 +227,8 @@ function EsperaLida($oque, $c) {
   for ($i = 0; $i -lt 20; $i++) { if ((NaoLidas $c) -eq 0) { return }; Start-Sleep -Milliseconds 250 }
   throw "$oque`: a conversa $c continua com $(NaoLidas $c) não lidas."
 }
-# Miolo das mensagens, sem a seta do canto.
-function Mensagens { [Olho]::Recorte($j[0] + 360, $j[1] + 100, 560, $j[3] - $j[1] - 120) }
+# Miolo das mensagens, sem a seta do canto nem a borda da linha escolhida na lista (ela muda de lugar quando a conversa sobe).
+function Mensagens { [Olho]::Recorte($j[0] + 372, $j[1] + 100, 548, $j[3] - $j[1] - 120) }
 function NasMensagens($cliques) { [Olho]::Aponta($j[2] - 200, $y + 200); [Olho]::Roda($cliques); [Olho]::Aponta(2, 2); Start-Sleep -Milliseconds 800 }
 Cena 'conversa-nao-lidas' "$raiz\dados-conversa" {
   EsperaArquivo $env:NATIVO_LOG 'domínio no ar' 60
