@@ -56,7 +56,38 @@ jobs:
         env:
           TZ: America/Sao_Paulo
         run: pnpm exe:tauri
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador-tauri-windows
+          path: |
+            release/*.exe
+            release/latest.yml
+          retention-days: 7
+
+  # As provas no Windows, em duas máquinas ao mesmo tempo, com o instalador do job acima.
+  # "migracao": Electron → Tauri → Tauri e as provas de entrada, microfone e bloqueio.
+  # "arquivos": Tauri em máquina limpa; downloads, arrastar, links, janela e atualização pelo botão.
+  # Dentro de cada parte a ordem importa: um passo usa o app deixado aberto pelo anterior.
+  provas:
+    name: provas (${{ matrix.parte }})
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [migracao, arquivos]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: instalador-tauri-windows
+          path: release
       - name: Instalar o Electron publicado e preparar dados
+        if: ${{ matrix.parte == 'migracao' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -80,6 +111,7 @@ jobs:
           if (-not (Get-Process -Name 'WhatsApp Inbox' -ErrorAction SilentlyContinue)) { throw 'O Electron não abriu.' }
           "Electron v$env:ELECTRON_VERSION instalado e aberto."
       - name: Migrar como o electron-updater (--updated /S --force-run)
+        if: ${{ matrix.parte == 'migracao' }}
         shell: pwsh
         run: |
           $setup = Get-ChildItem release\WhatsApp-Inbox-Setup-*.exe | Select-Object -First 1
@@ -124,6 +156,7 @@ jobs:
           if ($erros) { $erros | ForEach-Object { Write-Error $_ -ErrorAction Continue }; exit 1 }
           'Migração Electron → Tauri conferida.'
       - name: Atualizar Tauri → Tauri (/S /R --updated --force-run)
+        if: ${{ matrix.parte == 'migracao' }}
         shell: pwsh
         run: |
           $setup = Get-ChildItem release\WhatsApp-Inbox-Setup-*.exe | Select-Object -First 1
@@ -137,6 +170,7 @@ jobs:
           if ($proc.Count -ne 1) { throw "Esperava 1 processo do app aberto, há $($proc.Count)." }
           'Atualização Tauri → Tauri conferida.'
       - name: Roda do mouse e teclado na página (entrada real do Windows)
+        if: ${{ matrix.parte == 'migracao' }}
         shell: pwsh
         run: |
           $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
@@ -210,6 +244,7 @@ jobs:
           if ($erros) { throw ($erros -join ' ') }
           'Roda e teclado conferidos.'
       - name: Microfone liberado na página da conta (paridade, cenário 4)
+        if: ${{ matrix.parte == 'migracao' }}
         shell: pwsh
         run: |
           # O app sobe no CI com microfone falso; sem a permissão liberada pelo app o pedido fica sem resposta
@@ -219,6 +254,7 @@ jobs:
           if ($r -ne '"ok"' -and $r -ne '"NotFoundError"') { throw "O microfone não foi liberado na página da conta: $r." }
           'Microfone conferido.'
       - name: Bloqueio do app pelo atalho e pela senha (entrada real do Windows)
+        if: ${{ matrix.parte == 'migracao' }}
         shell: pwsh
         run: |
           # Prova no app instalado: Ctrl+Shift+L bloqueia a janela e a senha digitada desbloqueia.
@@ -288,7 +324,32 @@ jobs:
           if ($fim -ne '"sem senha, aberto"') { $erros += "O passo deveria terminar sem senha ($fim)." }
           if ($erros) { throw ($erros -join ' ') }
           'Bloqueio conferido no app instalado.'
+      - name: Instalar o Tauri numa máquina limpa e abrir com o DevTools
+        if: ${{ matrix.parte == 'arquivos' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force prova | Out-Null
+          $setup = Get-ChildItem release\WhatsApp-Inbox-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process -PassThru $setup.FullName -ArgumentList '/S'
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw "Instalador Tauri terminou com código $($p.ExitCode)." }
+          $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
+          if (-not (Test-Path $novo)) { throw "O Tauri não instalou em $novo." }
+          $env:INBOX_DEVTOOLS_PORT = '9222'
+          $app = Start-Process -PassThru $novo
+          $PSNativeCommandUseErrorActionPreference = $false # até a página subir, a sonda abaixo falha mesmo
+          $pronto = $false
+          for ($i = 0; $i -lt 60 -and -not $pronto; $i++) {
+            Start-Sleep -Seconds 1
+            $app.Refresh()
+            # A janela nasce em about:blank e só recebe a página da conta quando o servidor local sobe.
+            $pagina = node scripts/ci/webview-eval.mjs "document.readyState === 'complete' && !!document.querySelector('#root > *')" 2>$null
+            $pronto = $pagina -eq 'true' -and $app.MainWindowHandle -ne 0
+          }
+          if (-not $pronto) { throw 'O app não abriu a janela com a página da conta (DevTools na porta 9222).' }
+          'Tauri instalado sem Electron e aberto.'
       - name: Download da página abre "Salvar como" e cancelar não baixa (paridade, cenário 8)
+        if: ${{ matrix.parte == 'arquivos' }}
         shell: pwsh
         run: |
           $novo = "$env:LOCALAPPDATA\WhatsApp Inbox\WhatsApp Inbox.exe"
@@ -333,7 +394,6 @@ jobs:
             $titulo = $partes[1]
             "Diálogo do app: $titulo"
             if ($titulo -ne 'Salvar como') { $erros += "O diálogo aberto foi '$titulo', não 'Salvar como'." }
-            New-Item -ItemType Directory -Force prova | Out-Null
             $tela = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $img = New-Object System.Drawing.Bitmap($tela.Width, $tela.Height)
             [System.Drawing.Graphics]::FromImage($img).CopyFromScreen($tela.Location, [System.Drawing.Point]::Empty, $tela.Size)
@@ -358,6 +418,7 @@ jobs:
           if ($erros) { throw ($erros -join ' ') }
           '"Salvar como" conferido: abre no download e cancelar não baixa nada.'
       - name: Arrastar arquivo para a página (paridade, cenário 2)
+        if: ${{ matrix.parte == 'arquivos' }}
         # Windows PowerShell 5.1: o C# com Windows Forms compila sem referências extras.
         shell: powershell
         run: |
@@ -419,6 +480,7 @@ jobs:
           # O arrasto sintético não chegou a soltar na página: limitação do runner, não do app.
           "::warning::Arrasto sintético não terminou em drop na página (efeito $efeito, dragenter $($visto.enter)x); cenário 2 sem prova neste run."
       - name: Clique em link abre o navegador padrão
+        if: ${{ matrix.parte == 'arquivos' }}
         shell: pwsh
         run: |
           # Clique real do mouse num link da conversa (target=_blank, como em ui/wa-format.tsx), num link sem target
@@ -482,6 +544,7 @@ jobs:
           if ($erros) { throw ($erros -join ' ') }
           'Links conferidos: canal direto, target=_blank e link comum abriram o navegador padrão.'
       - name: Janela reabre na mesma posição e tamanho
+        if: ${{ matrix.parte == 'arquivos' }}
         shell: pwsh
         run: |
           # Move e redimensiona a janela, encerra o app à força (como o instalador faz) e confere que reabre igual.
@@ -535,6 +598,7 @@ jobs:
           if ($dif) { throw 'A janela não voltou na mesma posição e tamanho.' }
           'Posição e tamanho da janela conferidos.'
       - name: Atualizar pelo botão do app (update:install-version)
+        if: ${{ matrix.parte == 'arquivos' }}
         shell: pwsh
         run: |
           # Mesmo caminho do "Atualizar agora": o app baixa, fecha as contas e roda o instalador (v0.0.173 travava aqui).
@@ -577,15 +641,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: prova-migracao-windows
+          name: prova-${{ matrix.parte }}-windows
           path: prova/
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        with:
-          name: instalador-tauri-windows
-          path: |
-            release/*.exe
-            release/latest.yml
           retention-days: 7
 
   # Tempo de abertura: a última versão publicada contra a deste PR, no mesmo Windows, a frio e com um banco
@@ -627,6 +684,8 @@ jobs:
       # Igual ao job "test" do rust.yml, que salva o cache "linux" na main. Aqui só se confere o
       # AppImage e o feed (o app não abre), então o unwind não muda nenhuma prova.
       CARGO_PROFILE_RELEASE_PANIC: unwind
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -638,6 +697,7 @@ jobs:
       - name: Dependências do Tauri (WebKitGTK)
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf libfuse2t64 libasound2-dev
       - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
