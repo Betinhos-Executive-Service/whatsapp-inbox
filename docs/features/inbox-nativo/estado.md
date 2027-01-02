@@ -29,8 +29,8 @@
 |---|---|---|---|---|---|
 | 1 | Protótipo de lista e conversa | | | Opus | sim |
 | 2 | Medir no CI ao lado do publicado | 1 | | Opus | sim (35ff70a) |
-| 3 | Medir e otimizar banco e backend, em PR próprio | | | Opus | #217, falta a última medição |
-| 4 | Conferir no PC do Renan, com ok | 2 | | Opus | 1ª medição feita em bee785a; faltam a frio e a mesma régua do publicado |
+| 3 | Medir e otimizar banco e backend, em PR próprio | | | Opus | sim, #217 na v0.0.218 |
+| 4 | Conferir no PC do Renan, com ok | 2 | | Opus | sim, na mesma régua (b2d2325); falta a 1ª abertura depois de ligar o PC |
 
 ## Medições (ms, mediana / pior, conversas na tela)
 | Rodada | Versão | Abertura a frio | A quente |
@@ -41,10 +41,25 @@
 | 35ff70a | publicado (v0.0.217, com a abertura rápida) | 2.764 / 3.855 | 1.136 / 3.099 |
 | 35ff70a | v0.0.216 | 4.498 / 5.339 | 1.452 / 3.022 |
 | 35ff70a | nativo | **368 / 469** | 205 / 213 |
+| b2d2325 | publicado (v0.0.217) | 2.954 / 3.128 | 946 / 2.866 |
+| b2d2325 | nativo | **310 / 368** | 174 / 205 |
 
 Nas rodadas ruins outras versões também travaram, e o nativo só chegou ao próprio código aos 5 s: indício de travamento da máquina do CI. Em 35ff70a o travamento não se repetiu (controle de disco: 11 ms na mediana, 15 no pior caso), então a causa continua sem prova. O CI não reproduz a primeira abertura depois de ligar o PC.
 
-### PC do Renan (bee785a, banco real só leitura, sem esvaziar o cache)
+### PC do Renan, mesma régua (b2d2325, banco fictício, `native/ci/mede-pc.ps1`)
+Sete rodadas alternadas, com o Inbox fechado antes, até a lista existir na tela. O cache do Windows não foi esvaziado.
+
+| Versão | Mediana / pior | Duas primeiras rodadas |
+|---|---|---|
+| Instalado (v0.0.218) | 1.138 / 1.708 | 1.708 e 1.523 |
+| Nativo | **235 / 446** | 446 e 442 |
+| Nativo com vídeo em paralelo | 194 / 324 | 324 e 234 |
+
+- Até "gpui criado" (fontes e COM) vão cerca de 100 ms depois do `main`; o driver de vídeo, cerca de 35 ms. Nenhum dos dois repetiu os 0,7 s da medição anterior, feita com o app publicado aberto e o banco real: a causa daquela diferença não foi isolada.
+- O ganho do vídeo em paralelo pode estar inflado: essa variante sempre rodou logo depois do nativo comum. Fica desligada.
+- Os tempos vêm das marcas internas. No CI, a do nativo sai uns 40 ms antes de a lista aparecer na tela.
+
+### PC do Renan, primeira medição (bee785a, banco real só leitura, sem esvaziar o cache)
 Sete aberturas até a lista na tela: 1844 (primeira), 1094, 966, 1065, 1004, 1518 e 461 ms; mediana 1065. Rolagem: mediana 8,8 ms por quadro.
 
 | Trecho | Mediana |
