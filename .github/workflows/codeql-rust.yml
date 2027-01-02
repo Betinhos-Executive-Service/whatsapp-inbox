@@ -1,0 +1,37 @@
+# Análise de segurança (CodeQL) do Rust: só quando o PR ou a main mexe em rust/**, e toda semana
+# para pegar regra nova do CodeQL em código parado. As outras linguagens ficam no codeql.yml.
+name: codeql-rust
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ["rust/**", ".github/workflows/codeql-rust.yml"]
+  push:
+    branches: [main]
+    paths: ["rust/**", ".github/workflows/codeql-rust.yml"]
+  schedule:
+    - cron: "47 7 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-rust-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: rust
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:rust"

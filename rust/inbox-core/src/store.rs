@@ -454,18 +454,19 @@ impl Store {
     }
 
     fn ai_totals(&self, conn: &Connection) -> Result<Arc<HashMap<String, AiUsageTotals>>> {
+        // Assinatura e soma leem o mesmo índice, que tem todas as colunas: a tabela nunca sai do disco.
         let sig: (i64, i64, i64) = conn
-            .prepare_cached("select count(*), coalesce(max(rowid), 0), coalesce(sum(rowid), 0) from ai_usage")?
+            .prepare_cached("select count(*), coalesce(max(rowid), 0), coalesce(sum(rowid), 0) from ai_usage indexed by ai_usage_chat_totals")?
             .query_row([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         if let Some((s, map)) = self.ai_totals.lock().unwrap().as_ref() {
             if *s == sig {
                 return Ok(map.clone());
             }
         }
-        // Soma na ordem do índice (conversa, rowid), a mesma da subconsulta: o total em ponto flutuante não muda.
+        // Soma na ordem do índice, a mesma da subconsulta do `CHAT_SELECT`: o total em ponto flutuante não muda.
         let mut stmt = conn.prepare_cached(
             "select chat_jid, count(*), coalesce(sum(input_tokens + output_tokens), 0), coalesce(sum(cost_usd), 0)
-               from ai_usage indexed by ai_usage_chat where chat_jid is not null group by chat_jid",
+               from ai_usage indexed by ai_usage_chat_totals where chat_jid is not null group by chat_jid",
         )?;
         let map: HashMap<String, AiUsageTotals> = stmt
             .query_map([], |r| {
@@ -742,36 +743,38 @@ fn migrate_usage_providers(conn: &Connection) -> Result<()> {
       drop table ai_usage_old;
       create index if not exists ai_usage_at on ai_usage(at desc);
       create index if not exists ai_usage_chat on ai_usage(chat_jid);
+      create index if not exists ai_usage_chat_totals on ai_usage(chat_jid, input_tokens, output_tokens, cost_usd);
       commit;",
         &SCHEMA[start..end]
     ))?;
     Ok(())
 }
 
-/// Índice de busca ao abrir: monta na primeira vez e refaz se a contagem ou a última linha não bater com as
-/// mensagens (linha sobrando além da última faria a próxima mensagem falhar ao gravar). A conferência
-/// linha a linha lê o banco inteiro (segundos com o disco frio) e fica para depois, em `Store::check_search`.
+/// Índice de busca ao abrir: monta na primeira vez e refaz se a última linha não bater com a última mensagem
+/// (linha sobrando além dela faria a próxima mensagem falhar ao gravar). Contar as linhas ou conferir uma a uma
+/// lê megabytes do disco e segura a abertura: fica para depois, em `Store::check_search`.
 fn setup_search(conn: &Connection) -> Result<()> {
     conn.execute_batch(SEARCH_SCHEMA)?;
     // `messages_fts_docsize` é a tabela do FTS5 com uma linha por texto indexado.
     let same: bool = conn.query_row(
-        "select (select count(*) from messages) = (select count(*) from messages_fts_docsize)
-            and (select max(rowid) from messages) is (select max(id) from messages_fts_docsize)",
+        "select (select max(rowid) from messages) is (select max(id) from messages_fts_docsize)",
         [],
         |r| r.get(0),
     )?;
     if same { Ok(()) } else { rebuild_search(conn) }
 }
 
-/// Cada mensagem está no índice na linha certa?
+/// Cada mensagem está no índice na linha certa, sem linha sobrando? A que sobra no meio faria falhar a gravação
+/// de uma mensagem nova quando o número da linha voltasse a ser usado.
 fn search_matches(conn: &Connection) -> Result<bool> {
-    let (messages, indexed): (i64, i64) = conn.query_row(
+    let (messages, rows, indexed): (i64, i64, i64) = conn.query_row(
         "select (select count(*) from messages) as messages,
+                (select count(*) from messages_fts_docsize) as rows_indexed,
                 (select count(*) from messages_fts f join messages m on m.rowid = f.rowid and m.id = f.id and m.chat_jid = f.chat_jid) as indexed",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    Ok(messages == indexed)
+    Ok(messages == indexed && messages == rows)
 }
 
 /// Falhou no meio (disco cheio): a transação é desfeita ao soltar `tx`. Com `begin` solto ela ficaria aberta na
@@ -1331,8 +1334,8 @@ mod cache_tests {
         }
     }
 
-    /// Falta de linhas aparece na contagem e é refeita já ao abrir; linha trocada, com a contagem certa, só na
-    /// conferência completa que o servidor roda depois.
+    /// Diferença na última linha é refeita já ao abrir; linha que falta no meio ou trocada, só na conferência
+    /// completa que o servidor roda depois.
     #[test]
     fn indice_de_busca_volta_a_bater_com_as_mensagens() {
         let (s, dir) = open("indice");
@@ -1345,12 +1348,13 @@ mod cache_tests {
         drop(s);
 
         let s = Store::open(&path).unwrap();
-        assert!(search_matches(&s.read()).unwrap(), "linha que faltava volta ao abrir");
+        assert!(!search_matches(&s.read()).unwrap(), "a abertura só olha a última linha");
+        assert!(s.check_search().unwrap(), "linha que faltava volta na conferência");
         s.write().execute("update messages_fts set id = 'trocada' where id = '3'", []).unwrap();
         drop(s);
 
         let s = Store::open(&path).unwrap();
-        assert!(!search_matches(&s.read()).unwrap(), "a contagem sozinha não vê a linha trocada");
+        assert!(!search_matches(&s.read()).unwrap(), "a abertura não vê a linha trocada");
         assert!(s.check_search().unwrap());
         assert!(search_matches(&s.read()).unwrap());
         s.write().execute_batch("delete from messages_fts where id = '4'; insert into messages_fts (rowid, text, chat_jid, id) values (6, 'sobra', 'a@s.whatsapp.net', 'sobra');").unwrap();
@@ -1359,6 +1363,11 @@ mod cache_tests {
         let s = Store::open(&path).unwrap();
         assert!(search_matches(&s.read()).unwrap(), "linha sobrando no fim é vista ao abrir, com a contagem certa");
         s.add_message(&msg("a@s.whatsapp.net", "5", 1005), true).unwrap();
+
+        // Linha sobrando no meio: a mensagem saiu e a linha dela no índice ficou.
+        s.write().execute_batch("delete from messages where id = '1'; insert into messages_fts (rowid, text, chat_jid, id) values (2, 'sobra', 'a@s.whatsapp.net', '1');").unwrap();
+        assert!(s.check_search().unwrap(), "linha sobrando no meio sai na conferência");
+        assert!(search_matches(&s.read()).unwrap());
         drop(s);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Mesmo perfil leve do tauri.yml (sem LTO "fat", 16 codegen-units, opt-level 1); o release.yml
+  # Mesmo perfil leve do tauri.yml (sem LTO, 16 codegen-units, opt-level 1); o release.yml
   # não usa. As variáveis entram na chave do rust-cache: têm de ser iguais nos dois arquivos.
   CARGO_PROFILE_RELEASE_LTO: "false"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -38,17 +38,22 @@ jobs:
       # panic = "abort" do Cargo.toml obriga o cargo test a recompilar todas as dependências com
       # unwind (o harness de testes exige); com unwind já no build, o passo Testes reaproveita tudo.
       CARGO_PROFILE_RELEASE_PANIC: unwind
+      # Mudança no Cargo.lock troca a chave do rust-cache e as dependências recompilavam todas
+      # (~10 min); o sccache guarda crate por crate. Iguais ao linux do tauri.yml: entram na chave.
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
     defaults:
       run:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
       - name: Dependências do Tauri (WebKitGTK)
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev
       - name: Pasta da interface (o Tauri exige dist/ como recurso; o conteúdo não importa para o build)
         shell: bash
         run: mkdir -p ../dist && touch ../dist/index.html
       - uses: dtolnay/rust-toolchain@stable
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -59,8 +64,9 @@ jobs:
         run: cargo build --release --workspace --features tauri/custom-protocol
         env:
           RUSTFLAGS: -D warnings
+      # A mesma feature do build: sem ela o cargo recompila o tauri e quem depende dele.
       - name: Testes
-        run: cargo test --release --workspace
+        run: cargo test --release --workspace --features tauri/custom-protocol
         env:
           RUSTFLAGS: -D warnings
 

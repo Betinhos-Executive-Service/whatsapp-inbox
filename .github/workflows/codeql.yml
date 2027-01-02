@@ -1,0 +1,42 @@
+# Análise de segurança (CodeQL) de tudo que não é Rust, em todo PR, na main e toda semana.
+# O Rust leva ~10 min e fica no codeql-rust.yml, que só roda quando o PR mexe nele.
+# Estes arquivos só valem com a configuração padrão do CodeQL desligada no GitHub (Settings →
+# Advanced Security → CodeQL analysis): com ela ligada, o GitHub recusa o envio do resultado.
+name: codeql
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 7 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          # Mesma categoria da configuração padrão, para manter a continuidade dos alertas.
+          category: "/language:${{ matrix.language }}"

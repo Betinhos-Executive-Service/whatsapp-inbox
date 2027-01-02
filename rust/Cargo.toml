@@ -30,7 +30,8 @@ rand = "0.9"
 mimalloc = "0.1"
 
 [profile.release]
-lto = "fat"
+# thin: build do app 30% (Windows) a 40% (Linux) mais rápido que o fat, sem diferença medida no servidor.
+lto = "thin"
 codegen-units = 1
 opt-level = 3
 panic = "abort"
