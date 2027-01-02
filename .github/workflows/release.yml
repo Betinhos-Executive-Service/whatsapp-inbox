@@ -90,6 +90,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          # O rust-cache não põe o [profile.release] na chave: sem isto, mudar o perfil restaura um
+          # cache que não serve e nunca é regravado, e toda release recompila as dependências.
+          key: ${{ hashFiles('rust/Cargo.toml') }}
       - name: Gerar e enviar instalador
         shell: bash
         env:

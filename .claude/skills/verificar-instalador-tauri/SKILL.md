@@ -33,6 +33,7 @@ description: "Verifica os instaladores do app Tauri e a migração Electron → 
 - O nome do exe é o mesmo nos dois apps (`WhatsApp Inbox.exe`): o `taskkill` do hook também encerra os servidores MCP do Electron.
 - `--force-run` sem `/R` (electron-updater): quem reabre é o hook. Com `/R` (atualizador do Tauri): quem reabre é o Tauri, e o hook não abre um segundo app.
 - O feed não tem `.blockmap`: o electron-updater baixa o arquivo inteiro.
+- Mudou o `[profile.release]` ou o `rust-cache` do `release.yml`: a 1ª release recompila tudo (~500 linhas `Compiling`) e tem de salvar o cache; a 2ª tem de compilar só os crates `inbox-*`. "full match: true" com centenas de `Compiling` é cache que não serve (v0.0.222).
 
 ## Evidência obrigatória
 - Link da execução do workflow `tauri`, mais o print `depois-migracao.png` em `.verificacao/<data>-<branch>/`.
